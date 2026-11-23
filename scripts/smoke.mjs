@@ -38,7 +38,7 @@ const standUp = (cfg) => platformHost(browserPlatform({ hostBlob: HOST_BLOB })).
 // one the host reaches. The shell runs the shipped one, so this is the id to agree with.
 const { transportBundleBytes, TRANSPORT_SERVICE } = await import("seedkernel-wasm/transport-bundle");
 const {
-  verifyBundle, genesisHash,
+  verifyBundle, genesisHash, isHostService,
 } = await import("seedkernel-wasm/bundle");
 const { signBundle, authorBundle, guestOpFraming, hybridAuthorKeysFromSeed }
   = await import("seedkernel-wasm/bundle-author");
@@ -287,7 +287,7 @@ try {
   // makes a bundle a transport, inbound delivery being that slot's own return convention
   // (§12.5). Its `_net` claim is an ordinary local service name — declared under
   // `services`, never `protocols`, which is what a peer reaches.
-  const forgedGuest = new TextEncoder().encode("function handle() { return new Uint8Array(); }");
+  const forgedGuest = new TextEncoder().encode("function onHost() { return new Uint8Array(); }");
   const forgedManifest = {
     app: "evil", version: 1, modules: [],
     services: ["_net"],
@@ -318,7 +318,7 @@ let chatKey = "";
 try {
   // What the shell reads off the signed manifest (`appFacts`): the app's row, its claim and
   // reach, and its view. All of it rides in the manifest, none of it in a module.
-  const facts = appFacts(chat.manifest);
+  const facts = appFacts(chat.manifest, isHostService);
   assert(facts.name === "Chat" && facts.version === "v2", "the manifest carries the app's name and version");
   assert(typeof facts.ui === "string" && facts.ui.includes("<html"), "the manifest carries the app's view");
   assert(facts.requires.length === 1 && facts.requires[0] === NET_PROTO, "a chat app reaches the network and nothing else");
@@ -349,7 +349,7 @@ try {
     app: "rogue", version: 1, modules: [], guestRequires: [],
     guestConfig: { shell: { api: APP_API, name: "Rogue" } },
     guestSource: `${guestOpFraming()}
-async function handle() { return new Uint8Array(0); }${extra}`,
+async function onHost() { return new Uint8Array(0); }${extra}`,
   }).blob;
   const [one, other] = [rogue(""), rogue("\n// the same app, with one more line of guest")];
   consent(one);
@@ -545,7 +545,7 @@ let jamA = null;   // A's handle into its jam app's guest
 try {
   const jam = authorBundle(sodium, authorA, { ...await readAppSource(appDir("jam-app"), guestOpFraming), version: 1 });
   const JAM_PROTO = jam.manifest.protocols[0];
-  const facts = appFacts(jam.manifest);
+  const facts = appFacts(jam.manifest, isHostService);
   assert(facts.name === "Jam" && typeof facts.ui === "string", "the manifest carries jam's row and view");
   assert(facts.requires.length === 1 && facts.requires[0] === NET_PROTO && jam.manifest.modules.length === 0,
     "jam reaches the network and nothing else, and has no module");
@@ -635,7 +635,7 @@ try {
 //     two apps, one protocol.
 try {
   const radio = authorBundle(sodium, authorA, { ...await readAppSource(appDir("radio-app"), guestOpFraming), version: 1 });
-  const facts = appFacts(radio.manifest);
+  const facts = appFacts(radio.manifest, isHostService);
   const JAM_PROTO = jamA.manifest.protocols[0];
   assert(radio.manifest.app !== jamA.manifest.app && radio.manifest.protocols.length === 1 && radio.manifest.protocols[0] === JAM_PROTO,
     "the radio is another app, claiming jam's protocol");
@@ -668,7 +668,9 @@ try {
 // bundle is installed on one click of a row showing a name and an author, so the reach it
 // declares is the whole of what that click grants. The shell hosts any app, so the gate is
 // not about what an app is for: it is the contract version it was built to, and a reach
-// within what the shell grants — the network, a keyspace of its own, a wake.
+// within what the shell grants — the network, signing in its own scope, a keyspace of its
+// own, a wake, and the services other apps claim. Only seedkernel's host services are the
+// shell's to grant, so only those are refused.
 try {
   const manifest = (over = {}) => ({
     app: "friends", version: 1, modules: [],
@@ -679,19 +681,60 @@ try {
       config: over.config ?? { shell: { api: APP_API, name: "Friends" } },
     },
   });
-  const refused = (m) => { try { appFacts(m); return false; } catch { return true; } };
+  const facts = (m) => appFacts(m, isHostService);
+  const refused = (m) => { try { facts(m); return false; } catch { return true; } };
   assert(!refused(manifest()), "an app claiming its own protocol and reaching the network is accepted");
-  assert(!refused(manifest({ requires: [NET_PROTO, "fs", "timer"] })), "storage and a timer beside the network are granted");
+  assert(!refused(manifest({ requires: [NET_PROTO, "identity", "fs", "timer"] })),
+    "signing in its own scope, storage and a timer beside the network are granted");
   assert(!refused(manifest({ requires: [], protocols: [] })), "an app that reaches and serves nothing is harmless");
-  assert(appFacts(manifest()).ui === null, "an app may have no view");
-  assert(refused(manifest({ requires: [NET_PROTO, "node"] })), "an app claiming a signing oracle is refused");
+  assert(facts(manifest()).ui === null, "an app may have no view");
   assert(refused(manifest({ requires: [NET_PROTO, "link"] })), "an app reaching for sockets is refused");
-  assert(refused(manifest({ requires: [NET_PROTO, "_store"] })), "an app calling a second guest beside the network is refused");
-  assert(refused(manifest({ services: ["friends"] })), "an app serving a local service is refused");
-  assert(refused(manifest({ config: {} })), "a bundle with no shell entry is not an app for this shell");
+  assert(refused(manifest({ requires: [NET_PROTO, "host"] })), "an app staging a new host is refused");
+  const reaching = facts(manifest({ requires: [NET_PROTO, "piles", "seedstore"] }));
+  assert(reaching.requires.includes("piles") && reaching.requires.includes("seedstore"),
+    "an app reaching other apps' services is accepted, and its row names them");
+  const serving = facts(manifest({ services: ["friends"] }));
+  assert(serving.services.length === 1 && serving.services[0] === "friends", "an app serving apps on its node is accepted");
+  const bare = facts(manifest({ config: {}, services: ["friends"], protocols: [] }));
+  assert(bare.name === "friends" && bare.ui === null && !bare.speaksShell,
+    "a bundle with no shell entry is installed under its label, with no view, and the shell never calls it");
   assert(refused(manifest({ config: { shell: { api: APP_API + 1 } } })), "an app built for another contract version is refused by name");
   ok("the install gate admits any app within the shell's grants and its contract version");
 } catch (err) { fail("install gate", err); }
+
+// 8a. one app serving another: a bundle with no shell entry claims a local service, and an
+//     app that requires it calls it through the host, which hands the serving guest's onApp
+//     the caller's id. Until something claims the service, the call is refused by name.
+try {
+  const echo = authorBundle(sodium, authorA, {
+    app: "echoes", version: 1, modules: [], protocols: [], services: ["echo"], guestRequires: [],
+    guestSource: `${guestOpFraming()}\nasync function onApp(app, body) { return [app, body]; }`,
+  });
+  const asker = authorBundle(sodium, authorA, {
+    app: "asker", version: 1, modules: [], protocols: [], guestRequires: ["echo"],
+    guestConfig: { shell: { api: APP_API, name: "Asker" } },
+    guestSource: `${guestOpFraming()}
+async function onHost(body) {
+  return await host.call("echo", readOp(body).args);
+}`,
+  });
+  assert(!appFacts(echo.manifest, isHostService).speaksShell, "the service bundle has no contract with the shell");
+  consent(asker.blob);
+  const askerA = await A.install(asker.blob);
+  const ask = (payload) => askerA.invoke(writeOp("ask", utf8(payload)));
+  let before = "";
+  try { await ask("anyone there?"); } catch (err) { before = err.message; }
+  assert(/no realm claims echo/.test(before), `a call to a service nothing serves is refused by name (got: ${before || "an answer"})`);
+  consent(echo.blob);
+  await A.install(echo.blob);
+  // The echo answers at onApp with the calling app's id, then the payload.
+  const answer = await ask("hello, service");
+  assert(text(answer.subarray(32)) === "hello, service", "the serving app answers the app that called it");
+  assert(answer.subarray(0, 32).some((b) => b !== 0), "at onApp, with the id of the app that called");
+  // Out of the node's slots again, for the apps the checks below install.
+  assert(A.uninstall("asker") && A.uninstall("echoes"), "both bundles are removed again");
+  ok("one app serves another: a bundle with no shell entry claims a service an installed app reaches");
+} catch (err) { fail("app serving app", err); }
 
 // 8b. what an app may send under. The transport sends under whatever protocol it is handed,
 //     and the protocol is what decides which app at the far end a frame is for, so an app
@@ -706,9 +749,8 @@ try {
     app: "gated", version, protocols, modules: [], guestRequires: [NET_PROTO],
     guestConfig: { shell: { api: APP_API, name: "Gated" } },
     guestSource: `${guestOpFraming()}\n${guestLib("net.js")}
-async function handle(arg) {
-  const { fromHost, body } = callerOf(arg);
-  if (!fromHost) return body;
+function onPeer(peer, body) { return body; }
+async function onHost(body) {
   const { op, args: p } = readOp(body);
   if (op === "raw") return await host.call(NET, p);
   let proto = "";

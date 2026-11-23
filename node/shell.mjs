@@ -22,7 +22,7 @@ import { runInThisContext } from "node:vm";
 import { bootShell } from "seedkernel-wasm/shell-core";
 import { transportBundleBytes } from "seedkernel-wasm/transport-bundle";
 import { writeOp } from "seedkernel-wasm/op-frame";
-import { verifyBundle, genesisHash } from "seedkernel-wasm/bundle";
+import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle";
 import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { MemoryFs } from "seedkernel-wasm/fs-memory";
 
@@ -106,7 +106,10 @@ export async function hostApp({ sodium, identity, nick = "", relay, relaySecret 
 
   // ── the app, and its head ─────────────────────────────────────────────────
   const verified = verifyBundle(sodium, bundle);
-  const facts = appFacts(verified.manifest);
+  const facts = appFacts(verified.manifest, isHostService);
+  // A head drives its app through the shell's two ops, which a bundle with no `shell` entry
+  // does not answer.
+  if (!facts.speaksShell) throw new Error(`${facts.name} has no shell entry, so there is nothing for a head to drive`);
   consents.add(toHex(bundleDigest(verified, digest)));
   const guest = await shell.install(bundle, { onInbound: (claim, from, answer) => render(answer) });
 

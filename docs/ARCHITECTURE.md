@@ -6,8 +6,8 @@ is, and the seedkernel surface it stands on. The [README](../README.md) says how
 ## Trust model
 
 **An app is trusted code, as a browser extension is.** Installing one is the decision, and
-the row on the Apps tab is the permission prompt: who wrote it, the protocols it **serves**
-and what it **reaches**, all read off its signed manifest. Dropping a file, or clicking
+the row on the Apps tab is the permission prompt: who wrote it, the protocols and services
+it **serves** and what it **reaches**, all read off its signed manifest. Dropping a file, or clicking
 install on an Offer, says you trust that author with what the row lists. The shell does not
 try to contain an app that misuses what it was granted; it keeps the row true, and it
 treats peers, who are not asked, as strangers.
@@ -16,17 +16,29 @@ treats peers, who are not asked, as strangers.
 
 - `_net`, the network: it sends to any peer this node is linked to, as this node, under the
   protocols it claims and no other, and receives the frames of those protocols.
+- `identity`, signing as this node in its own scope, its label (seedkernel §12.2), with
+  Ed25519 or the hybrid Ed25519 + ML-DSA-65 signature. What it signs verifies as that app's
+  record and as nothing else: not as a handshake, and not as another app's. The keys never
+  reach it.
 - `fs`, a keyspace of its own in the one storage backend the shell runs.
 - `timer`, one wake.
+- Another app's local service, by the id that app claims (`services`): it calls that app's
+  guest, which is told the caller's id and decides what to answer.
 
-Its view is part of the app and is granted nothing of its own. Every app is also told the
-context: this node's rooms (with the ids that join them), the linked peers, the contacts and
-each peer's nick.
+Every other seedkernel host service is refused: `link` would make the app the network, and
+`host` would hand the loader a new host. Which names are host services is seedkernel's to
+say (`isHostService`), so a service it gains later is refused until the shell grants it,
+never read as another app's.
+
+Its view is part of the app and is granted nothing of its own. Every app with a `shell`
+entry is also told the context: this node's rooms (with the ids that join them), the linked
+peers, the contacts and each peer's nick. A bundle without one, such as a storage service,
+is installed and runs, but the shell never calls it and it has no view.
 
 **What the shell enforces, so that the row is true:**
 
-- An app cannot reach the node's signing key or the sockets, and a bundle that asks is not
-  installed (`appFacts`, `browser/app-api.js`).
+- An app cannot reach the node's keys or the sockets, and a bundle that asks for a host
+  service the shell does not grant is not installed (`appFacts`, `browser/app-api.js`).
 - A consent names the whole bundle, guest and view, so an update that changes behaviour is a
   new consent, and a bundle from a different author under an installed label asks first.
 - A view reaches nothing but its own guest: no request of any kind, no WebRTC, no frame it
@@ -42,7 +54,8 @@ each peer's nick.
 **What it does not defend against.** An app with `_net` can:
 
 - claim a protocol id before the app that would use it is installed, and receive what peers
-  send under it;
+  send under it. Any app can do the same with a service id, and answer the apps that call
+  it; the row of an app reaching a service says when nothing installed serves it;
 - fill the shared storage or the send queue, and so starve every other app, or spend what
   its CPU and memory budgets allow;
 - read every room, peer and nick in the context, and hand them to any peer it is linked to;
@@ -150,7 +163,7 @@ What each one is and does is seedkernel's to document, in its
 | `seedkernel-wasm/platform` | `platformHost`, the host the page's node is stood up by |
 | `seedkernel-wasm/host-web.skb` | The host blob without its script, vendored beside the page and read by the smoke test |
 | `seedkernel-wasm/shell-core` | `bootShell`, the headless shell's node |
-| `seedkernel-wasm/bundle` | `verifyBundle` on a dropped or offered bundle, and `genesisHash` for the digest a consent names |
+| `seedkernel-wasm/bundle` | `verifyBundle` on a dropped or offered bundle, `genesisHash` for the digest a consent names, and `isHostService` to tell a host service from another app's service in `requires` |
 | `seedkernel-wasm/bundle-author` | Signing, in the offline builders only |
 | `seedkernel-wasm/net-ws`, `net-rtc`, `socket-seam` | The page's sockets: a WebSocket to the relay and WebRTC to peers, combined as `transport.channels`. The headless shell takes `net-ws` alone |
 | `seedkernel-wasm/fs-memory` | `MemoryFs`, the headless shell's store |

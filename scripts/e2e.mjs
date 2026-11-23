@@ -556,12 +556,12 @@ try {
     /^[0-9a-f]{64}$/.test(await ownSecret(A)) && (await heldFor(A, keyB)) === (await ownSecret(B)) &&
     (await heldFor(B, keyA)) === (await ownSecret(A)));
 
-  // 10. a bundle that is not an app for this shell (the transport's has no `shell` entry)
+  // 10. a bundle reaching for what the shell grants no app (the transport's sockets, `link`)
   //     is refused, saying why, and changes nothing
   const notAnApp = join(profile, "transport.skb");
   writeFileSync(notAnApp, transportBundleBytes());
   await drop(A, notAnApp);
-  await waitFor("A: a bundle that is not an app is refused, saying why", async () => /not an app for this shell/.test(await page(A, text("apps-notice"))));
+  await waitFor("A: a bundle reaching for sockets is refused, saying why", async () => /reaches "link", which this shell grants no app/.test(await page(A, text("apps-notice"))));
   check((await appShown(A)) === "Chat v2", "A: the refused bundle changed nothing");
   await page(A, click("tab-app"));
 

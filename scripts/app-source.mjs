@@ -9,7 +9,10 @@
 //   name, version, description   shown on its row in the shell
 //   protocols     protocol ids it claims; default: [app]. Also given to the guest as
 //                 `APP.protocols`
-//   requires      what its guest may reach (`_net`, `fs`, `timer`); default: ["_net"]
+//   services      local service ids it claims, which other apps on the node may call;
+//                 default: none
+//   requires      what its guest may reach: `_net`, `identity`, `fs`, `timer`, or a service
+//                 id another app claims; default: ["_net"]
 //   guest         guest source files, concatenated in order after seedkernel's op-frame.
 //                 Default: the room pipe (assembly/guest-lib)
 //   ui            its view, an HTML page; omit for no UI. Linked CSS/JS is inlined
@@ -21,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isHostService } from "seedkernel-wasm/bundle";
 import { NET_PROTO, appFacts } from "../browser/app-api.js";
 
 /** Allowed labels. The label names the version file, so it must be filename-safe. */
@@ -91,6 +95,7 @@ export async function readAppSource(appDir, guestOpFraming) {
     boot: app.boot === true,
     app: app.app,
     protocols,
+    ...(app.services ? { services: app.services } : {}),
     modules,
     guestSource: [guestOpFraming(), ...(app.guest ? app.guest.map(text) : PIPE_GUEST.map(guestLib))].join("\n"),
     guestRequires: app.requires ?? [NET_PROTO],
@@ -109,6 +114,7 @@ export async function readAppSource(appDir, guestOpFraming) {
     },
   };
   // Refuse to sign what the shell would refuse to run.
-  appFacts({ app: source.app, protocols: source.protocols, guest: { requires: source.guestRequires, config: source.guestConfig } });
+  appFacts({ app: source.app, protocols: source.protocols, services: source.services,
+    guest: { requires: source.guestRequires, config: source.guestConfig } }, isHostService);
   return source;
 }

@@ -1,6 +1,6 @@
 // Shared guest source for any guest that uses the network: the transport's `send`, and hex
 // helpers. The builder concatenates it after seedkernel's op-frame prelude (which provides
-// `callerOf`, `readOp`, `writeOp`, `utf8Encode` and `utf8Decode`), so it is signed into each
+// `readOp`, `writeOp`, `utf8Encode` and `utf8Decode`), so it is signed into each
 // bundle that lists it rather than imported.
 
 /** The transport's service name (browser/app-api.js `NET_PROTO`). */

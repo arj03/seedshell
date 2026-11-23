@@ -9,7 +9,7 @@ import { browserPlatform } from "seedkernel-wasm/platform-web";
 import { platformHost } from "seedkernel-wasm/platform";
 import { hostBlob } from "./host-blob.js";
 import { writeOp, OpArgs } from "seedkernel-wasm/op-frame";
-import { verifyBundle, genesisHash } from "seedkernel-wasm/bundle";
+import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle";
 // Sockets: a WebSocket for the relay, and WebRTC for the direct links the transport moves to.
 import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { RtcNetwork } from "seedkernel-wasm/net-rtc";
@@ -450,8 +450,10 @@ let activeAppKey = null;
 const STORE = "apps.v3";
 
 // ── an app's guest ──────────────────────────────────────────────────────
-// The shell only ever calls a guest's two ops, `ctx` and `ui` (app-api.js). Peer frames
-// reach the guest directly under its claimed protocols, never through the shell.
+// The shell only ever calls a guest's two ops, `ctx` and `ui` (app-api.js), and only a
+// guest whose bundle has a `shell` entry (`speaksShell`). Peer frames reach the guest
+// directly under its claimed protocols, and other apps' calls under its claimed services,
+// never through the shell.
 
 /** Call op `op` on `rec`'s guest. */
 function invokeApp(rec, op, bytes) {
@@ -477,7 +479,7 @@ async function tellContext(rec) {
 function postContext() {
   const json = peers.context();
   for (const rec of installedApps.values()) {
-    if (rec.ctx !== json) void tellContext(rec).then((answer) => deliverRender(rec, answer, { isContext: true }));
+    if (rec.speaksShell && rec.ctx !== json) void tellContext(rec).then((answer) => deliverRender(rec, answer, { isContext: true }));
   }
 }
 
@@ -562,7 +564,7 @@ function peekBundle(bundleBytes) {
     authorPk: v.author.slice(),
     // What a consent names; also tells two bundles apart.
     hash: toHex(bundleDigest(v, digest)),
-    ...appFacts(v.manifest),
+    ...appFacts(v.manifest, isHostService),
   };
 }
 
@@ -828,8 +830,10 @@ function appRowMeta(li, pairs) {
   li.appendChild(meta);
 }
 
-/** What the bundle serves (claimed protocols, §12.10) and reaches (`requires`, §12.2), from
- *  its signed manifest. On an offer row, this is exactly what Install grants. */
+/** What the bundle serves (claimed protocols and local services, §12.10) and reaches
+ *  (`requires`, §12.2), from its signed manifest. On an offer row, this is exactly what
+ *  Install grants. A service it reaches that no installed app serves is said to be missing:
+ *  its calls fail until one is installed. */
 function appRowClaims(li, app) {
   const line = document.createElement("div");
   line.className = "app-row-meta";
@@ -841,10 +845,15 @@ function appRowClaims(li, app) {
     span.append(b, document.createTextNode(` ${value}`));
     line.appendChild(span);
   };
-  if (app.protocols.length === 0) say("serves", "no protocol — receives nothing");
+  if (app.protocols.length === 0 && app.services.length === 0) say("serves", "nothing — receives nothing");
   for (const proto of app.protocols) say("serves", `“${proto}”`);
+  for (const id of app.services) say("serves", `“${id}” to apps on this node`);
   if (app.requires.length === 0) say("reaches", "nothing");
-  for (const r of app.requires) say("reaches", APP_GRANTS[r]);
+  for (const r of app.requires) {
+    if (Object.hasOwn(APP_GRANTS, r)) { say("reaches", APP_GRANTS[r]); continue; }
+    const served = [...installedApps.values()].some((rec) => rec.services.includes(r));
+    say("reaches", `the “${r}” app service${served ? "" : " (not installed)"}`);
+  }
   li.appendChild(line);
 }
 

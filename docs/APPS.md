@@ -52,7 +52,8 @@ One file beside the app's sources. Every path in it is relative to it, and only 
 | `api` | The version of the shell contract the app was built for. The shell refuses any other by name, so a bundle from before a contract change is never installed and left silent. |
 | `name`, `version`, `description` | What the app's row in the shell says. The name is the label unless given. |
 | `protocols` | The protocol ids the app claims. A peer's frame under one of them reaches its guest, and they are the only ids its guest may send under. The builder tells the guest them too, as `APP.protocols`, since a guest is handed its config and not its manifest's claims. Left out, the one id the label spells, which is what chat and jam claim. |
-| `requires` | Everything its guest reaches: `_net` (the network), `fs` (a keyspace of its own), `timer` (one wake). The shell grants nothing else, and the consent row shows the list. Left out, `_net`. |
+| `services` | The local service ids the app claims: other apps on the node that require one of them call its guest. Each id has one holder on a node. May be left out. |
+| `requires` | Everything its guest reaches: `_net` (the network), `identity` (signing as this node, in its own scope), `fs` (a keyspace of its own), `timer` (one wake), or a service id another app claims. The shell grants no other host service, and the consent row shows the list, saying of a service when nothing installed serves it. Left out, `_net`. |
 | `guest` | The guest's source files, joined in order behind seedkernel's op-frame. A library two apps share is one more path. Left out, the guest is the room pipe: the three files in `assembly/guest-lib/`, which are a guest by themselves. |
 | `ui` | The view, an HTML page, with any stylesheets and scripts it names. Left out for an app with nothing to show. |
 | `modules` | Pure WASM modules, by the name the guest calls each: a built `.wasm`, or an AssemblyScript entry (`.ts`), which the builder compiles. May be left out. |
@@ -61,22 +62,33 @@ One file beside the app's sources. Every path in it is relative to it, and only 
 description and view go into the signed manifest (`guest.config.shell`), so they are
 vouched for by the same key as the code.
 
+A bundle signed elsewhere need not have that entry. One without it, such as a storage
+service built by its own repo, is installed like any other: its row names it by its label
+and shows what it serves and reaches, it has no view, and the shell never calls its guest.
+It is reached by peers under its protocols and by other apps under its services.
+
 ## 2. The guest: the app's behaviour
 
-Confined JS with one entrypoint, `handle(bytes)`, and one way out, `host.call(name,
-bytes)` (seedkernel §12.2). The shell hands it three things and reads none of the
-answers. Each answer goes to the view, or is nothing.
+Confined JS with one way out, `host.call(name, bytes)` (seedkernel §12.2), and an
+entrypoint for each kind of caller it takes (seedkernel §12.3). The shell hands it three
+things and reads none of the answers. Each answer goes to the view, or is nothing.
 
-| Caller | `handle` receives | Sent | Its answer |
+| Caller | Entrypoint | Sent | Its answer |
 | --- | --- | --- | --- |
-| A peer | `[sender 32][frame …]` under a protocol the app claims. The sender's key is put in front by the transport once the channel has authenticated the peer; the guest never verifies anything. | When the frame arrives. | **Render bytes**, for the view. |
-| The shell, op `ctx` | `[zero 32][3]["ctx"][JSON]`: the node's context, below. | After the install, when the context changes, and when the view says it is ready. | Render bytes too. |
-| The shell, op `ui` | `[zero 32][2]["ui"][bytes …]`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
+| A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | **Render bytes**, for the view. |
+| The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, when the context changes, and when the view says it is ready. | Render bytes too. |
+| The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
+| Another app | `onApp(app id, bytes)` under a service the app claims. | When that app calls. | The **answer** to that call, which goes back to that app's guest and nowhere else. |
 
-The 32-byte caller id tells a peer from the shell, and `callerOf`/`readOp` from
-seedkernel's op-frame split both. `assembly/guest-lib/context.js` does that once, as the
-`handle` of any guest that names it, so a guest is written as what it does with each
-caller:
+The shell calls only a guest whose bundle has a `shell` entry, so the last row is the only
+caller of one without.
+
+A caller the guest defines no entrypoint for is refused, so a guest never tells its callers
+apart: what reaches `onApp` came from an app on this node, and what reaches `onPeer` from a
+peer. An install is refused when the guest cannot serve what its manifest claims: `onPeer`
+for its protocols, `onApp` or `onHost` for its services, and `onHost` for the timer.
+`assembly/guest-lib/context.js` defines `onHost` and `onPeer` for any guest that names
+it, so a guest is written as what it does with each caller:
 
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: render bytes, or EMPTY

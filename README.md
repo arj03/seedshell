@@ -82,10 +82,11 @@ nick* on the **Network** tab is what the node calls itself to its peers and thei
 is a peer's own word: the key is what the channel authenticated.
 
 **Apps.** Drop a `.skb` on the **Apps** tab to install it, or a newer one of an installed
-app to upgrade it. The row is the permission prompt: who wrote the app, the protocols it
-**serves** and what it **reaches** (the network, a keyspace of its own, a timer), read off
-its signed manifest. A bundle reaching for anything else is refused. **Open** puts an app's
-view in front. A node holds six apps beside the shell's own two bundles. What an app
+app to upgrade it. The row is the permission prompt: who wrote the app, the protocols and
+services it **serves** and what it **reaches** (the network, signing in its own name, a
+keyspace of its own, a timer, or another app's service), read off its signed manifest. A
+bundle reaching for the node's sockets or host is refused. **Open** puts an app's view in
+front; a bundle that only serves other apps has none. A node holds six apps beside the shell's own two bundles. What an app
 stores lasts until the tab is reloaded.
 
 **Offers.** Peers hand each other bundles. An offer shows the same row, is verified
@@ -125,8 +126,8 @@ machine. Another device needs the page over HTTPS and a relay it can reach (`wss
 ## Trust model
 
 **An app is trusted code, as a browser extension is.** Installing it is the decision. The
-shell keeps the consent row true: an app cannot reach the node's signing key or the
-sockets, its view can make no request of its own, and it sends only under the protocols it
+shell keeps the consent row true: an app cannot reach the node's keys or the sockets, it
+signs only in its own scope, its view can make no request of its own, and it sends only under the protocols it
 claims. It does not contain an app that misuses what it was granted, so install apps from
 authors you trust. **Peers are strangers**: what one sends is attributed to its
 authenticated key and nothing more. The full model is in
@@ -178,8 +179,7 @@ next time. Node has no WebRTC, so its links stay on the relay. How it works is i
   secret this node didn't present. Enter its secret on its row and **Connect**.
 - **A dropped `.skb` is refused, or an offer never shows.** The notice says why, and the
   App tab's **Diagnostics** for an offer: it failed verification, or it is not an app this
-  shell runs (no `shell` entry, another contract version, or it reaches something no app
-  is granted).
+  shell runs (another contract version, or it reaches a host service no app is granted).
 - **`this node already holds its 8 app slots`.** Remove an app to install another.
 - **A button in a view does nothing, or a font or image is missing.** Views run with no
   network and no inline handlers; see [The view](docs/APPS.md#3-the-view-uihtml).

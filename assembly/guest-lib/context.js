@@ -47,10 +47,11 @@ function linkedIn(room) {
  *  room-pipe.js's. */
 const guest = { peer: () => EMPTY, view: () => EMPTY };
 
-/** The guest entrypoint (§12.2): dispatches a peer's frame or one of the shell's ops. */
-async function handle(arg) {
-  const { fromHost, caller, body } = callerOf(arg);
-  if (!fromHost) return await guest.peer(caller, body);
+/** The guest's entrypoints (seedkernel §12.3): a peer's frame, and the shell's ops. An app
+ *  that names this file claims no service, so it defines no onApp, and no app reaches it. */
+async function onPeer(peer, frame) { return await guest.peer(peer, frame); }
+
+async function onHost(body) {
   const { op, args } = readOp(body);
   if (op === OP_CONTEXT) return setContext(args);
   return op === OP_UI ? await guest.view(args) : EMPTY;

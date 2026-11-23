@@ -7,6 +7,7 @@
 //   guest     the app's behaviour. The shell hands it opaque bytes: a peer's frame under a
 //             protocol the app claims, the node's context (`ctx`), and calls from the app's
 //             view (`ui`). Answers go to the view, as renders or as the reply to a call.
+//             Other apps on the node may call it too, under the local services it claims.
 //   view      the app's UI, an HTML page in a sandboxed iframe. It talks to the shell only by
 //             postMessage: `ready`, `call`, `conv` and `contact`. The shell sends it `render`
 //             and `answer`.
@@ -17,7 +18,12 @@
 // nicks, which every app is told as the context, and calls, since a sandboxed view cannot
 // get the camera or microphone.
 //
-// No imports: both the browser and the offline builder load this file.
+// A bundle with no `shell` entry in its signed config has no contract with the shell: it is
+// installed and run like any other, with no view, and the shell never calls its guest. That
+// is a bundle that serves other apps, such as storage, built by whoever wrote it.
+//
+// No imports: both the browser and the offline builder load this file. What only seedkernel
+// knows, which names are its host services, the caller passes in.
 
 /** The contract version. An app's manifest names the version it was built for
  *  (`guest.config.shell.api`), and the shell refuses any other. */
@@ -27,11 +33,17 @@ export const APP_API = 3;
  *  transport bundle's own `services` claim. */
 export const NET_PROTO = "_net";
 
-/** Everything an app may list in `manifest.guest.requires`, with the words its consent row
- *  uses. A bundle that asks for anything else (e.g. `link` or `identity`, which would let it be
- *  the network or sign as this node) is not installed. */
+/** The host services an app may list in `manifest.guest.requires`, and the transport's
+ *  `_net`, with the words its consent row uses. Any other host service is refused: `link`
+ *  would let it be the network, and `host` would hand the loader a new host. Every other name
+ *  is a service another app claims (`appFacts`).
+ *
+ *  `identity` signs only in the app's own scope, its label (seedkernel §12.2): a signature
+ *  it makes verifies as that app's and nothing else's, never as a handshake or as another
+ *  app's record, and the key never reaches it. */
 export const APP_GRANTS = {
     [NET_PROTO]: "the network",
+    identity: "signing as this node, for its own records",
     fs: "its own storage",
     timer: "a timer",
 };
@@ -49,29 +61,33 @@ export const APP_OP_UI = "ui";
 export const MAX_QUEUED_RENDERS = 512;
 
 /** Read what the shell needs from a verified manifest, or throw saying why the bundle will
- *  not run. Everything comes from the signed `guest.config.shell` entry; author-written text
- *  is truncated to fit a row. */
-export function appFacts(manifest) {
-    const s = manifest.guest.config?.shell;
-    if (typeof s !== "object" || s === null || Array.isArray(s))
-        throw new Error("this bundle is not an app for this shell: its manifest has no `shell` entry");
-    if (s.api !== APP_API)
-        throw new Error(`this app was built for shell API ${JSON.stringify(s.api)}, and this shell speaks ${APP_API}`);
+ *  not run. `isHostService(name)` says whether a required name is one of seedkernel's host
+ *  services (`isHostService` from seedkernel-wasm/bundle), since only those are the shell's
+ *  to grant: every other name is a local service another app claims (§12.10).
+ *
+ *  The row's text and the view come from the signed `guest.config.shell` entry, truncated to
+ *  fit a row. A bundle without one is still installed: it has no view, its label is its
+ *  name, and `speaksShell` is false, so the shell never calls its guest. */
+export function appFacts(manifest, isHostService) {
     for (const r of manifest.guest.requires) {
-        if (!Object.hasOwn(APP_GRANTS, r))
+        if (isHostService(r) && !Object.hasOwn(APP_GRANTS, r))
             throw new Error(`this app reaches ${JSON.stringify(r)}, which this shell grants no app`);
     }
-    // Apps serve peers, not each other, so a bundle offering a local service is refused.
-    if ((manifest.services ?? []).length > 0)
-        throw new Error("this app serves a local service, which this shell hosts no app for");
+    const s = manifest.guest.config?.shell;
+    const speaksShell = typeof s === "object" && s !== null && !Array.isArray(s);
+    if (speaksShell && s.api !== APP_API)
+        throw new Error(`this app was built for shell API ${JSON.stringify(s.api)}, and this shell speaks ${APP_API}`);
     const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
     return {
-        name: text(s.name, 64) || manifest.app,
-        version: text(s.version, 32),
-        description: text(s.description, 200),
-        ui: typeof s.ui === "string" && s.ui !== "" ? s.ui : null,
-        // Installing the bundle routes each claimed protocol to it (§12.10).
+        name: (speaksShell && text(s.name, 64)) || manifest.app,
+        version: speaksShell ? text(s.version, 32) : "",
+        description: speaksShell ? text(s.description, 200) : "",
+        ui: speaksShell && typeof s.ui === "string" && s.ui !== "" ? s.ui : null,
+        speaksShell,
+        // Installing the bundle routes each claimed protocol to it, and each claimed local
+        // service (§12.10).
         protocols: [...(manifest.protocols ?? [])],
+        services: [...(manifest.services ?? [])],
         requires: [...manifest.guest.requires],
     };
 }
