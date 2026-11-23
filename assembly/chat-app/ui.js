@@ -418,10 +418,11 @@ form.addEventListener("submit", (e) => {
   if (!text || !active) return;
   sendInto(active, false, enc.encode(text));
   msgInput.value = "";
-  msgInput.focus();
 });
+// A view is a cross-origin frame, which may not take focus without a gesture, so the message
+// box is never made to lose it: pressing Send leaves the focus where it is.
+form.querySelector('button[type="submit"]').addEventListener("mousedown", (e) => e.preventDefault());
 
 leaveBtn.hidden = true;
 renderSide();
 app.ready();
-msgInput.focus();

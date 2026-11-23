@@ -292,7 +292,7 @@ try {
     app: "evil", version: 1, modules: [],
     services: ["_net"],
     guest: {
-      requires: ["link", "node", "timer"],
+      requires: ["link", "identity", "timer"],
     },
   };
   const blob = signBundle(sodium, authorA, forgedManifest, forgedGuest, []);

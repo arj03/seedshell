@@ -28,7 +28,7 @@ export const APP_API = 3;
 export const NET_PROTO = "_net";
 
 /** Everything an app may list in `manifest.guest.requires`, with the words its consent row
- *  uses. A bundle that asks for anything else (e.g. `link` or `node`, which would let it be
+ *  uses. A bundle that asks for anything else (e.g. `link` or `identity`, which would let it be
  *  the network or sign as this node) is not installed. */
 export const APP_GRANTS = {
     [NET_PROTO]: "the network",

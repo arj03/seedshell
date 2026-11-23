@@ -1243,8 +1243,10 @@ form.addEventListener("submit", (e) => {
   post(active, text);
   msgInput.value = "";
   logs.scrollTop = logs.scrollHeight;
-  msgInput.focus();
 });
+// A view is a cross-origin frame, which may not take focus without a gesture, so the message
+// box is never made to lose it: pressing Send leaves the focus where it is.
+form.querySelector('button[type="submit"]').addEventListener("mousedown", (e) => e.preventDefault());
 emojiBtn.addEventListener("click", () => openPicker(emojiBtn, (emoji) => {
   const at = msgInput.selectionStart ?? msgInput.value.length;
   msgInput.setRangeText(emoji, at, msgInput.selectionEnd ?? at, "end");
