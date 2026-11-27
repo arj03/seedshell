@@ -81,6 +81,14 @@ seedkernel's release and vendors it in place of the one a checkout signs.
 nick* on the **Network** tab is what the node calls itself to its peers and their apps. It
 is a peer's own word: the key is what the channel authenticated.
 
+**A key from a seed.** An app may ask to restart the tab as the node a seed of its own gives,
+as a persona app does to make the tab one epoch of a persona, a name that outlives keys,
+restored from a recovery phrase when a browser loses its state. The shell asks you first,
+keeps the seed for the tab or, if the app asks, on the device, and *My key* on the
+**Network** tab says where the key came from, with a way back to one of the tab's own. A
+seed kept on the device is the key of every tab of this browser, so two tabs open at once
+are the same node to their peers, and the way back in one forgets it for all of them.
+
 **Apps.** Drop a `.skb` on the **Apps** tab to install it, or a newer one of an installed
 app to upgrade it. The row is the permission prompt: who wrote the app, the protocols and
 services it **serves** and what it **reaches** (the network, signing in its own name, a

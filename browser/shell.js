@@ -9,6 +9,7 @@ import { browserPlatform } from "seedkernel-wasm/platform-web";
 import { platformHost } from "seedkernel-wasm/platform";
 import { hostBlob } from "./host-blob.js";
 import { writeOp, OpArgs } from "seedkernel-wasm/op-frame";
+import { deriveNodeKey, deriveHybridKey } from "seedkernel-wasm/subkeys";
 import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle";
 // Sockets: a WebSocket for the relay, and WebRTC for the direct links the transport moves to.
 import { WsNetwork } from "seedkernel-wasm/net-ws";
@@ -16,7 +17,7 @@ import { RtcNetwork } from "seedkernel-wasm/net-rtc";
 import { combineChannels } from "seedkernel-wasm/socket-seam";
 import { Peers, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
 import { MediaCalls } from "./media-rtc.js";
-import { APP_GRANTS, APP_OP_CONTEXT, APP_OP_UI, MAX_QUEUED_RENDERS, admitGate, appFacts, bundleDigest, toHex, fromHex } from "./app-api.js";
+import { APP_GRANTS, APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, admitGate, appFacts, bundleDigest, toHex, fromHex } from "./app-api.js";
 import { guardView } from "./view-guard.js";
 import { CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SHELL_OP_OFFER } from "./shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "./shell-bundle.js";
@@ -162,11 +163,32 @@ const digest = (bytes) => genesisHash(sodium, bytes);
 // peer is linked (`tellPeers`).
 const untoldPeers = new Map();
 
-// ─── per-tab Ed25519 identity ──────────────────────────────────────────
+// ─── this node's identity: its own per tab, or from a seed an app asked for ───
+// An app may have the node boot from a master seed of its own (app-api.js, `boot`), as the
+// persona app does for a persona's epoch: the user agrees, and the seed is kept with the
+// app's label and a note for it, for the tab, or in localStorage when the app asked that it
+// be remembered on this device. The node's key is then what seedkernel derives from the seed
+// (§12.6.2b). What the seed is for is the app's; the shell hands its note back after each
+// boot. Otherwise each tab mints a key of its own.
+const SEED_STORE = "shell.seed";
+/** The seed this tab boots from, if any: `{ seed, app, note }` (hex) and where it is kept. */
+function storedSeed() {
+  for (const [where, store] of [["tab", sessionStorage], ["device", localStorage]]) {
+    try {
+      const b = JSON.parse(store.getItem(SEED_STORE) ?? "null");
+      if (b && HEX32_RE.test(b.seed) && typeof b.app === "string" && typeof b.note === "string" && /^([0-9a-f]{2})*$/.test(b.note)) return { ...b, where };
+    } catch {}
+  }
+  return null;
+}
+const booted = storedSeed();
 let myKeys;
 // FIXME: this is just a demo
 const stored = sessionStorage.getItem("shell.identity");
-if (stored) {
+if (booted) {
+  const kp = deriveNodeKey(sodium, fromHex(booted.seed));
+  myKeys = { publicKey: kp.publicKey, privateKey: kp.privateKey };
+} else if (stored) {
   const parsed = JSON.parse(stored);
   myKeys = {
     publicKey:  new Uint8Array(parsed.pk),
@@ -182,7 +204,19 @@ if (stored) {
 }
 const myPkHex = toHex(myKeys.publicKey);
 
-shellPrint(`I am ${myPkHex.slice(0, 8)}`, "sys");
+// Where this tab's key comes from, on the Network tab.
+document.getElementById("key-origin").textContent = booted
+  ? `This tab's key comes from a seed ${booted.app} gave it, kept ${booted.where === "device" ? "on this device" : "for this tab"}.`
+  : "This tab's key is its own, and goes when the tab closes.";
+document.getElementById("key-own-row").hidden = !booted;
+document.getElementById("key-own").addEventListener("click", () => {
+  const everywhere = booted.where === "device" ? " It is forgotten on this device, so other tabs get keys of their own when they next start." : "";
+  if (!confirm(`Forget the seed ${booted.app} gave, and restart this tab with a key of its own?${everywhere}`)) return;
+  forgetSeed();
+  location.reload();
+});
+
+shellPrint(`I am ${myPkHex.slice(0, 8)}${booted ? `, from a seed ${booted.app} keeps ${booted.where === "device" ? "on this device" : "for this tab"}` : ""}`, "sys");
 
 // ─── the contact secret ────────────────────────────────────────────────
 // This node's contact secret (see peers.js), as the transport answers it, or null for an
@@ -619,8 +653,9 @@ async function installApp(bundleBytes, peeked) {
     loaded = await shell.install(bundleBytes, {
       // Replacing an installed label must be explicit (§12.4).
       replaces: standing ? key : undefined,
-      // The guest's answer to a peer frame is render bytes for this app's view (§12.10).
-      onInbound: (claim, from, answer) => deliverRender(record, answer, { fromPeer: true }),
+      // The guest's answer to a one-way peer frame is render bytes for this app's view; its
+      // answer to a request is the peer's reply, and the view never sees it (§12.10).
+      onInbound: (claim, from, answer, oneWay) => { if (oneWay) deliverRender(record, answer, { fromPeer: true }); },
     });
   } finally {
     pendingApprovals.delete(peeked.hash);
@@ -634,6 +669,7 @@ async function installApp(bundleBytes, peeked) {
   postContext();
   keepApp(record);
   renderAppList();
+  void tellBooted(record);
   return record;
 }
 
@@ -668,6 +704,11 @@ function forgetApp(label) {
   try {
     sessionStorage.removeItem(appKey(label));
     sessionStorage.setItem(`${STORE}.order`, JSON.stringify(appOrder().filter((k) => k !== label)));
+    // The note this app kept with the seed is its alone, so it goes with it.
+    if (booted?.app === label) {
+      const store = booted.where === "device" ? localStorage : sessionStorage;
+      store.setItem(SEED_STORE, JSON.stringify({ seed: booted.seed, app: booted.app, note: "" }));
+    }
   } catch {}
 }
 
@@ -1028,8 +1069,73 @@ window.addEventListener("message", (ev) => {
       return;
     }
     addContact(msg.peer, null);
+    return;
   }
+
+  // The public node keys master seeds give: [ed pk 32][ml pk 1952] each, which only the
+  // shell's crypto derives. Nothing of this node's own goes back.
+  if (msg.type === "keys") {
+    const fine = Number.isSafeInteger(msg.id) && Array.isArray(msg.seeds) && msg.seeds.length <= MAX_KEY_SEEDS
+      && msg.seeds.every((x) => x instanceof Uint8Array && x.length === 32);
+    const reply = (fields) => rec.frame?.contentWindow.postMessage({ type: "keys", id: msg.id, ...fields }, "*");
+    if (!fine) { reply({ error: `keys takes up to ${MAX_KEY_SEEDS} seeds of 32 bytes` }); return; }
+    reply({ keys: msg.seeds.map((seed) => {
+      const identity = deriveNodeKey(sodium, seed), ml = deriveHybridKey(sodium, identity);
+      const key = new Uint8Array(32 + ml.publicKey.length);
+      key.set(identity.publicKey, 0);
+      key.set(ml.publicKey, 32);
+      identity.privateKey.fill(0);
+      ml.privateKey.fill(0);
+      return key;
+    }) });
+    return;
+  }
+
+  // Restart the tab as the node a seed gives (`bootFromSeed`).
+  if (msg.type === "boot") bootFromSeed(rec, msg);
 });
+
+/** If this node booted from a seed `rec`'s app asked for, hand it back the note it kept with
+ *  it, and its answer to the view. */
+async function tellBooted(rec) {
+  if (!booted || booted.app !== rec.key || !rec.speaksShell) return;
+  try { deliverRender(rec, await invokeApp(rec, APP_OP_BOOT, fromHex(booted.note))); }
+  catch (err) { shellPrint(`${rec.name}: ${err.message}`, "err"); }
+}
+
+/** An app asks to restart the tab as the node `msg.seed` gives, or, for null, as one of its
+ *  own again. The user decides: the key is who this node is to every peer and app. */
+function bootFromSeed(rec, msg) {
+  const seed = msg.seed;
+  const note = msg.note instanceof Uint8Array ? msg.note : new Uint8Array(0);
+  if (seed !== null && !(seed instanceof Uint8Array && seed.length === 32)) return;
+  if (note.length > MAX_BOOT_NOTE) return;
+  if (seed === null && !booted) return;
+  // Only from a click: otherwise a view could hold the shell in one confirm after another.
+  if (!navigator.userActivation.isActive) {
+    shellPrint(`${rec.name} asked to change this tab's key, but not from a click, so you were not asked.`, "sys");
+    return;
+  }
+  const key = seed && toHex(deriveNodeKey(sodium, seed).publicKey);
+  const asked = seed
+    ? `${rec.name} asks to restart this tab as the node key ${key.slice(0, 8)}…, from a seed it gives` +
+      `${msg.remember ? ", kept on this device" : ", kept for this tab"}. Peers and apps will know this tab by that key.`
+    : `${rec.name} asks to restart this tab with a key of its own, forgetting the one its seed gave.`;
+  if (!confirm(asked)) { shellPrint(`Declined: ${rec.name} asked to change this tab's key.`, "sys"); return; }
+  forgetSeed();
+  if (seed) {
+    const keep = { seed: toHex(seed), app: rec.key, note: toHex(note) };
+    (msg.remember ? localStorage : sessionStorage).setItem(SEED_STORE, JSON.stringify(keep));
+  }
+  location.reload();
+}
+
+/** Back to a key of the tab's own: the seed and the key it gave are forgotten. */
+function forgetSeed() {
+  sessionStorage.removeItem(SEED_STORE);
+  localStorage.removeItem(SEED_STORE);
+  sessionStorage.removeItem("shell.identity");
+}
 
 /** Whether `bytes` spans its whole buffer, so transferring the buffer exposes nothing else. */
 const ownsBuffer = (bytes) => bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;

@@ -10,7 +10,8 @@
 // list moved on, a peer held to a slow uplink, the list reordered and trimmed, a reload
 // that gets the room and its music back from the other tab, and a tab left alone in the
 // room. Then what the shell holds a view to: each view tries every way out to a server,
-// and asks for a contact the node has never met. Run it after a change to the shell or a
+// and asks for a contact the node has never met. Last, a third tab booted as the node a
+// view's seed gives, and back to a key of its own. Run it after a change to the shell or a
 // view:
 //
 //   npm run e2e            (after `npm run build`)
@@ -127,7 +128,7 @@ const radioHome = mkdtempSync(join(tmpdir(), "seedshell-e2e-radio-"));
 const radioSaid = [];
 const browser = spawn(browserPath, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
   "--no-first-run", "--disable-gpu", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-  "--autoplay-policy=no-user-gesture-required",
+  "--autoplay-policy=no-user-gesture-required", "--mute-audio",
   "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
 browser.on("error", (err) => {
   console.error(`e2e: could not start ${browserPath}: ${err.message}`);
@@ -200,8 +201,8 @@ listeners.push((m) => {
   if (m.method === "Log.entryAdded" && m.params.entry.level === "error") errors.push(m.params.entry.text);
 });
 
-async function evaluate(sessionId, expression, contextId) {
-  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) }, sessionId);
+async function evaluate(sessionId, expression, contextId, userGesture = false) {
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture, ...(contextId ? { contextId } : {}) }, sessionId);
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
   return r.result.value;
 }
@@ -224,15 +225,15 @@ const page = (tab, expression) => evaluate(tab.sid, expression);
  *  is another origin, so the page cannot be asked: the frame is reached as its own target
  *  when the browser gave it a process, and otherwise through an isolated world in it, which
  *  shares its DOM, so a click or a form submit there reaches the app's own listeners. */
-async function viewTitled(tab, title, expression) {
+async function viewTitled(tab, title, expression, gesture = false) {
   const isIt = title === null ? "true" : `document.title === ${JSON.stringify(title)}`;
   for (const sid of [...(frames.get(tab.sid) ?? [])].reverse()) {
-    if (await evaluate(sid, isIt).catch(() => false)) return evaluate(sid, expression);
+    if (await evaluate(sid, isIt).catch(() => false)) return evaluate(sid, expression, undefined, gesture);
   }
   const kids = (await send("Page.getFrameTree", {}, tab.sid)).frameTree.childFrames ?? [];
   for (const kid of kids.reverse()) {
     const { executionContextId } = await send("Page.createIsolatedWorld", { frameId: kid.frame.id, worldName: "e2e" }, tab.sid);
-    if (await evaluate(tab.sid, isIt, executionContextId)) return evaluate(tab.sid, expression, executionContextId);
+    if (await evaluate(tab.sid, isIt, executionContextId)) return evaluate(tab.sid, expression, executionContextId, gesture);
   }
   throw new Error(title === null ? "no app view" : `no ${title} view`);
 }
@@ -247,10 +248,12 @@ function check(cond, what) {
   if (!cond) throw new Failed(what);
   ok(what);
 }
-/** Wait until `fn` answers true, since everything here is a page reacting to a network. */
+/** Wait until `fn` answers true, since everything here is a page reacting to a network. An
+ *  answer that never comes, as from a call into a page that is going away, counts as a no
+ *  after a while, so the wait still times out rather than hanging the run. */
 async function waitFor(what, fn, ms = 20000) {
   for (const start = Date.now(); ; await sleep(150)) {
-    try { if (await fn()) { ok(what); return; } } catch {}
+    try { if (await Promise.race([fn(), sleep(10000).then(() => false)])) { ok(what); return; } } catch {}
     if (Date.now() - start > ms) throw new Failed(`${what} (timed out)`);
   }
 }
@@ -398,11 +401,11 @@ const jamUplink = (tab, rate) => jam(tab, `(() => {
 /** Run script in one of the tab's views as the view's own script: a script element put into
  *  its page, which runs in the page's world whichever one `viewTitled` reached it in. What
  *  it finds it leaves on the page for `viewTitled` to read. */
-const runInView = (tab, title, source) => viewTitled(tab, title, `(() => {
+const runInView = (tab, title, source, gesture = false) => viewTitled(tab, title, `(() => {
   const script = document.createElement("script");
   script.textContent = ${JSON.stringify(source)};
   document.body.appendChild(script);
-})()`);
+})()`, gesture);
 /** What a view would do to reach a server, each way tried and what came of it left in
  *  `data-reach`. At `post`, a server of another origin: a request, a socket, a peer
  *  connection, and a frame of its own with a script in it, which would be a realm the
@@ -474,10 +477,55 @@ const jamSeek = (tab, part) => jam(tab, `(() => {
   bar.dispatchEvent(new MouseEvent("click", { clientX: box.left + box.width * ${part}, bubbles: true }));
 })()`);
 
+/** Run `body`, the body of an async function, in hello's view as the view's own script, so
+ *  it reaches the view's `app`; answer what it returns, or throw what it threw. */
+let inHelloCount = 0;
+async function inHello(tab, body) {
+  const mark = `e2eAsk${++inHelloCount}`;
+  await runInView(tab, "Hello", `(async () => {
+    let out;
+    try { out = { value: await (async () => { ${body} })() }; } catch (e) { out = { error: String(e?.message ?? e) }; }
+    document.documentElement.dataset.${mark} = JSON.stringify(out);
+  })();`);
+  for (const start = Date.now(); Date.now() - start < 10000; await sleep(100)) {
+    const got = await viewTitled(tab, "Hello", `document.documentElement.dataset.${mark} ?? null`);
+    if (got === null) continue;
+    const out = JSON.parse(got);
+    if ("error" in out) throw new Error(out.error);
+    return out.value;
+  }
+  throw new Error("hello's view did not answer");
+}
+/** The node key hello's view was told is this node's, or null before it has been told. A
+ *  script put into the page runs as it is put in, so what it leaves is there at once. */
+const helloMe = async (tab) => {
+  await runInView(tab, "Hello", "document.documentElement.dataset.me = (typeof ctx === 'object' && ctx?.me) || '';");
+  return viewTitled(tab, "Hello", "document.documentElement.dataset.me || null");
+};
+/** Ask, from hello's view, to boot the tab as the node `fill`'s seed gives, a seed of 32
+ *  bytes each `fill`, as if clicked unless `clicked` is false. Once told yes the tab
+ *  reloads, so nothing comes back. */
+const helloBoot = (tab, fill, note, remember, clicked = true) => runInView(tab, "Hello",
+  `app.boot(new Uint8Array(32).fill(${fill}), new TextEncoder().encode(${JSON.stringify(note)}), { remember: ${remember} });`, clicked);
+const shellSaid = (tab) => page(tab, "[...document.querySelectorAll('#shell-log div')].map((d) => d.textContent)");
+/** Restart the tab by `restart`, and wait until the shell's page is a new one: nothing is
+ *  asked of the tab while it goes away, since a call then can go unanswered. */
+async function restartTab(tab, what, restart) {
+  await page(tab, "window.e2eBefore = true");
+  await restart();
+  await waitFor(what, async () => (await page(tab, "window.e2eBefore === undefined && document.readyState === 'complete'")), 30000);
+}
+const hexOf = (string) => Buffer.from(string, "utf8").toString("hex");
+/** What the tab keeps of the seed it boots from, for the tab and on the device. */
+const seedKept = (tab) => page(tab, `[sessionStorage.getItem("shell.seed"), localStorage.getItem("shell.seed")].map((s) => s && JSON.parse(s))`);
+/** The boot note hello's view was handed, by way of its guest's `boot` op, as text. */
+const helloNote = (tab) => inHello(tab, "return await new Promise((done) => app.onBoot((note) => done(new TextDecoder().decode(note))));");
+const diagnosticErrors = (tab) => page(tab, "[...document.querySelectorAll('#shell-log div.err')].map((d) => d.textContent)");
+
 // A whole run takes about a minute; a browser that hangs must not hang the caller.
 setTimeout(() => { console.error("\ne2e: gave up after 5 minutes"); void cleanup().then(() => process.exit(1)); }, 300000).unref();
 
-let A, B;
+let A, B, C;
 let failure = null;
 try {
   // 1. the shell boots in two tabs: two nodes
@@ -968,13 +1016,76 @@ try {
   await waitFor("A: and it plays, fetched from the radio", async () =>
     (await jam(A, text("np-title"))) === "01 Opening" && (await jamAudio(A)) > 0.2, 30000);
 
+  // 29. a view may have the tab boot as the node a seed of its own gives (app-api.js, `keys`
+  //     and `boot`), as the persona app does. In a third tab, which joins no room, hello's
+  //     view asks the shell for the public node keys seeds give, which only the shell's
+  //     crypto derives, then asks to boot from one. The shell's confirm is answered yes, and
+  //     the tab comes back as that key, the seed and hello's note kept for the tab, and the
+  //     note handed back to hello's view by way of its guest. It boots again from another
+  //     seed, kept on the device, and the Network tab's way back gives it a key of its own
+  //     again, forgetting the seed.
+  C = await openTab("C");
+  await waitFor("C: the shell boots", async () => /^id [0-9a-f]{8}$/.test(await page(C, text("identity-pill"))));
+  const ownC = await keyOf(C);
+  check(/key is its own/.test(await page(C, text("key-origin"))) && (await page(C, "document.getElementById('key-own-row').hidden")),
+    "C: the Network tab says its key is its own, with no way back to offer");
+  await drop(C, "hello.skb");
+  await waitFor("C: hello installs", async () => (await appShown(C)) === "hello" && (await helloMe(C)) === ownC);
+  const seedKeys = await inHello(C, `return (await app.keysOf([1, 2, 1].map((fill) => new Uint8Array(32).fill(fill)))).map(toHex);`);
+  check(seedKeys.length === 3 && seedKeys.every((k) => /^[0-9a-f]{3968}$/.test(k)),
+    "C: hello's view is given the public node key each seed gives, [ed 32][ml-dsa 1952]");
+  check(seedKeys[0] === seedKeys[2] && seedKeys[0] !== seedKeys[1] && !seedKeys.some((k) => k.startsWith(ownC)),
+    "C: the same seed gives the same key, another seed another, and none is the tab's own");
+  const refused = await inHello(C, "return await app.keysOf([new Uint8Array(31)]).then(() => 'given', (e) => e.message);");
+  check(/32 bytes/.test(refused), "C: a seed that is not 32 bytes is refused, saying so");
+  const [key1, key2] = [seedKeys[0].slice(0, 64), seedKeys[1].slice(0, 64)];
+
+  await helloBoot(C, 1, "unclicked", false, false);
+  await waitFor("C: a boot not from a click is turned away, and the user never asked", async () =>
+    (await shellSaid(C)).some((l) => /not from a click/.test(l)));
+  check((await helloMe(C)) === ownC && (await seedKept(C)).every((kept) => kept === null),
+    "C: and the tab is still its own key, with no seed kept");
+
+  await restartTab(C, "C: hello asks to boot from a seed, and once told yes the tab restarts", () => helloBoot(C, 1, "note one", false));
+  await waitFor("C: and comes back as the key that seed gives", async () =>
+    (await helloMe(C)) === key1, 30000);
+  check(/comes from a seed hello gave it, kept for this tab/.test(await page(C, text("key-origin")))
+    && !(await page(C, "document.getElementById('key-own-row').hidden")),
+    "C: the Network tab says where its key came from, and offers a way back");
+  {
+    const [tab, device] = await seedKept(C);
+    check(tab?.app === "hello" && tab.note === hexOf("note one") && device === null,
+      "C: the shell keeps the seed and hello's note for the tab, and nothing on the device");
+  }
+  check((await helloNote(C)) === "note one" && (await diagnosticErrors(C)).length === 0,
+    "C: hello's view is handed its note back, by way of its guest's boot op, without an error");
+
+  await restartTab(C, "C: hello asks to boot from another seed, kept on the device, and the tab restarts", () => helloBoot(C, 2, "note two", true));
+  await waitFor("C: and is the key that one gives", async () => (await helloMe(C)) === key2, 30000);
+  {
+    const [tab, device] = await seedKept(C);
+    check(tab === null && device?.app === "hello" && device.note === hexOf("note two")
+      && /kept on this device/.test(await page(C, text("key-origin"))),
+      "C: asked to remember it, the shell keeps the seed on the device in the one for the tab's place");
+  }
+  check((await helloNote(C)) === "note two", "C: and hello's view is handed the new note");
+
+  // Clicked from a timer, so this call is answered before the shell's confirm holds the page.
+  await restartTab(C, "C: the Network tab's way back restarts the tab", () => page(C, `setTimeout(() => ${click("key-own")})`));
+  await waitFor("C: with a key of its own", async () => {
+    const me = await helloMe(C);
+    return /^[0-9a-f]{64}$/.test(me) && me !== key1 && me !== key2 && me !== ownC;
+  }, 30000);
+  check((await seedKept(C)).every((kept) => kept === null) && /key is its own/.test(await page(C, text("key-origin"))),
+    "C: and the seed is forgotten, for the tab and on the device");
+
 } catch (err) {
   failure = err;
 }
 
 if (failure) {
   console.log(`  FAIL ${failure instanceof Failed ? failure.message : `the run stopped: ${failure.message}`}`);
-  for (const tab of [A, B]) {
+  for (const tab of [A, B, C]) {
     if (!tab) continue;
     const lines = await page(tab, "[...document.querySelectorAll('#shell-log div')].map((d) => d.textContent)").catch(() => []);
     console.log(`\n  ${tab.name}'s Diagnostics:\n${lines.map((l) => `      ${l}`).join("\n")}`);

@@ -45,7 +45,11 @@ is installed and runs, but the shell never calls it and it has no view.
   can run script in (`browser/view-guard.js`). So an app that did not ask for `_net` has no
   network through its view either. The doors a view has to the shell are held to what the
   row already says: it may make a contact only of a peer the node knows, and the call bar
-  says who a call would ring, since the camera and microphone go there.
+  says who a call would ring, since the camera and microphone go there. A view may ask, from
+  a click, that the tab restart as the node a seed of its own gives (`boot`), and the user
+  decides: the key is who the node is to every peer and app, so the shell asks every time,
+  says which app asked and what key it would be, and the Network tab says where the key
+  came from.
 - Each claim has one owner on a node, and the shell's own, `offer/v1`, `shell/v1` and
   `call/v1`, are held by the app it pinned at boot. An app sends only under the protocol ids it claims, so it
   cannot write another app's messages, or the shell's own, as you (seedkernel §12.10); an app
@@ -168,6 +172,7 @@ What each one is and does is seedkernel's to document, in its
 | `seedkernel-wasm/net-ws`, `net-rtc`, `socket-seam` | The page's sockets: a WebSocket to the relay and WebRTC to peers, combined as `transport.channels`. The headless shell takes `net-ws` alone |
 | `seedkernel-wasm/fs-memory` | `MemoryFs`, the headless shell's store |
 | `seedkernel-wasm/op-frame` | `writeOp` and `OpArgs`, for calls into an app's guest and into the transport |
+| `seedkernel-wasm/subkeys` | `deriveNodeKey` and `deriveHybridKey`: the node booted from a seed an app gave, and the public keys a view asks of seeds |
 | `seedkernel-wasm/transport-bundle` | `transportBundleBytes`, in the smoke and browser tests |
 
 What the shell builds on them:

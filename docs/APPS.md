@@ -71,13 +71,14 @@ It is reached by peers under its protocols and by other apps under its services.
 
 Confined JS with one way out, `host.call(name, bytes)` (seedkernel §12.2), and an
 entrypoint for each kind of caller it takes (seedkernel §12.3). The shell hands it three
-things and reads none of the answers. Each answer goes to the view, or is nothing.
+things and reads none of the answers. Each answer goes to the view, to the peer that asked, or is nothing.
 
 | Caller | Entrypoint | Sent | Its answer |
 | --- | --- | --- | --- |
-| A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | **Render bytes**, for the view. |
+| A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | To a request, the **reply**, for that peer alone. To a one-way frame, **render bytes**, for the view. |
 | The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, when the context changes, and when the view says it is ready. | Render bytes too. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
+| The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view). Only to that app. | After each boot, and each install of it. | Render bytes. |
 | Another app | `onApp(app id, bytes)` under a service the app claims. | When that app calls. | The **answer** to that call, which goes back to that app's guest and nowhere else. |
 
 The shell calls only a guest whose bundle has a `shell` entry, so the last row is the only
@@ -93,12 +94,15 @@ it, so a guest is written as what it does with each caller:
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: render bytes, or EMPTY
 guest.view = async (bytes) => …;     // the view's call: its answer, or EMPTY
+guest.boot = (note) => …;            // the boot note: render bytes; by default [255][note]
 ```
 
 The context it keeps itself: the rooms a guest decides with (`inRoom`), and all of it
-passed on to the view as render type 0. To send, a guest calls `_net` (`netSend` in
-`assembly/guest-lib/net.js`); to draw, it calls its own module by name, or builds the
-bytes itself.
+passed on to the view as render type 0. The note an app kept with the seed the node
+booted from goes on to the view too, as render type 255, unless `guest.boot` says
+otherwise. An app's own render types are 2 to 254. To send, a guest calls `_net`
+(`netSend` in `assembly/guest-lib/net.js`); to draw, it calls its own module by name, or
+builds the bytes itself.
 
 `assembly/guest-lib/room-pipe.js` sets both, and is a guest whole. A frame on the wire is
 `[room 32][body]` under the app's first protocol, and the pipe reads the room and never
@@ -118,12 +122,14 @@ An app that needs more than the pipe lists a guest file of its own behind it and
 `guest.peer` or `guest.view` again, handing the rest to `pipePeer` and `pipeView`. Jam's
 does: it hashes a block of audio on its way in, and answers one more ask.
 
-An answer to a peer's frame is **render bytes and nothing else**. The shell hands every
-one to the view (seedkernel's `onInbound`), so a guest that answered a peer's request with
-the reply itself would be drawing that reply on its own page. An app that asks a peer for
-something therefore has the peer send it back as a frame of its own, which is how jam moves
-audio. Asking its own guest is another matter: what a guest answers the `ui` op goes back
-to the call the view made, which is how jam's view learns what a block is called.
+A peer's frame is a request or a one-way frame, as its sender sent it (`netSend` with or
+without `reply`). The answer to a request is the reply: it goes back to the asking peer,
+and the view never sees it. The answer to a one-way frame reaches nobody else, so the shell
+hands it to the view as render bytes (seedkernel's `onInbound` says which it was). So an app
+asks a peer with a request and gets the answer back in the same call, and tells its view of
+a peer's news by answering a one-way frame. Asking its own guest is another matter: what a
+guest answers the `ui` op goes back to the call the view made, which is how jam's view
+learns what a block is called.
 
 The **context** is UTF-8 JSON, with every key and room id in lowercase hex and every list
 in order, so the same context is always the same bytes. A guest reads it with the op-frame
@@ -206,6 +212,9 @@ shell only via `postMessage`:
 | shell → view | `{ type: "render", payload: Uint8Array }` | Render bytes the app's guest answered: to a peer's frame, or to the context. The format is the app's. |
 | view → shell | `{ type: "conv", room?: hex, to?: hex }` | The conversation now open, a room or one peer, or neither for none. A call started from the shell is with it; an app that never says calls every linked peer. |
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
+| view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
+| shell → view | `{ type: "keys", id, keys }` | The answer, or `error`. |
+| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, remember }` | Restart the tab as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 1 KiB) for the tab, or on the device with `remember`, and hands the note back to this app (`boot` op) after every boot. A seed on the device boots every tab of the browser, so tabs open at once are one node. `seed: null` goes back to a key of the tab's own. |
 
 So a view learns of rooms, peers and nicks from its own guest, as a render, and the two
 never hold different pictures.
@@ -220,8 +229,11 @@ object, with `toHex`, `fromHex` and `concat` beside it:
 | `app.call(...parts)` | The parts, end to end, for the guest. A promise of its answer, rejected if the guest failed. |
 | `app.onRender(fn)` | `fn(bytes)` for each render. |
 | `app.onContext(fn)` | `fn(ctx)` for the context, which is taken out of what `onRender` hears. |
+| `app.onBoot(fn)` | `fn(note)` for the note this app kept with the seed the node booted from, taken out of what `onRender` hears. At once if it has come already. |
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open. |
 | `app.contact(peer)` | Make a peer a contact. |
+| `app.keysOf(seeds)` | A promise of the public node keys those seeds give. |
+| `app.boot(seed, note, { remember })` | Ask to restart the tab as the node `seed` gives, or with `null` as one of its own. |
 | `app.cast(room, ...parts)` | With the room pipe: a frame to every linked member of a room. |
 | `app.tell(room, to, ...parts)` | With the room pipe: a frame to one member of it. |
 | `app.onFrame(fn)` | With the room pipe: `fn(from, room, body)` for a peer's frame, taken out of what `onRender` hears. |

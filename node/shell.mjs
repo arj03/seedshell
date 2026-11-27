@@ -111,7 +111,9 @@ export async function hostApp({ sodium, identity, nick = "", relay, relaySecret 
   // does not answer.
   if (!facts.speaksShell) throw new Error(`${facts.name} has no shell entry, so there is nothing for a head to drive`);
   consents.add(toHex(bundleDigest(verified, digest)));
-  const guest = await shell.install(bundle, { onInbound: (claim, from, answer) => render(answer) });
+  // A guest's answer to a one-way peer frame is render bytes for the head; its answer to a
+  // request is the peer's reply, and the head never sees it (§12.10).
+  const guest = await shell.install(bundle, { onInbound: (claim, from, answer, oneWay) => { if (oneWay) render(answer); } });
 
   // The head's `window`. Its parent is this shell: what the head posts goes to `fromHead`,
   // and `toHead` delivers messages to its listeners as if from the parent.

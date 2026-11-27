@@ -9,8 +9,8 @@
 //             view (`ui`). Answers go to the view, as renders or as the reply to a call.
 //             Other apps on the node may call it too, under the local services it claims.
 //   view      the app's UI, an HTML page in a sandboxed iframe. It talks to the shell only by
-//             postMessage: `ready`, `call`, `conv` and `contact`. The shell sends it `render`
-//             and `answer`.
+//             postMessage: `ready`, `call`, `conv`, `contact`, `keys` and `boot`. The shell sends
+//             it `render`, `answer` and `keys`.
 //   modules   optional pure-compute wasm the guest drives. The shell never sees them.
 //
 // Frame, render and call formats are all the app's own, so a new app version never needs a
@@ -48,13 +48,26 @@ export const APP_GRANTS = {
     timer: "a timer",
 };
 
-/** The shell's two ops into an app's guest, sent by name with seedkernel's op-frame:
+/** The shell's ops into an app's guest, sent by name with seedkernel's op-frame:
  *
  *    ctx   the node's context as UTF-8 JSON (`contextJson`). Sent after install, whenever it
  *          changes, and when the view says it is ready. The answer is render bytes, or empty.
- *    ui    opaque bytes from the app's view (its `call`). The answer goes back to that call. */
+ *    ui    opaque bytes from the app's view (its `call`). The answer goes back to that call.
+ *    boot  the note an app left with the seed this node was booted from (`boot`, below),
+ *          sent to that app alone, after each boot and each install of it. The answer is
+ *          render bytes, or empty. */
 export const APP_OP_CONTEXT = "ctx";
 export const APP_OP_UI = "ui";
+export const APP_OP_BOOT = "boot";
+
+/** A view may have the node's key come from a seed of its own (an app's `boot` message): the
+ *  shell asks the user, keeps the seed (for the tab, or on the device if asked) and a note of
+ *  at most MAX_BOOT_NOTE bytes, and reloads as the node seedkernel derives from that seed
+ *  (deriveNodeKey). What a seed is for is the app's: the shell knows only that one app chose
+ *  this node's key, and which. A view may also ask the public node keys of up to
+ *  MAX_KEY_SEEDS seeds (`keys`), which only the shell's crypto can derive. */
+export const MAX_BOOT_NOTE = 1024;
+export const MAX_KEY_SEEDS = 16;
 
 /** Renders held for a view (or head) that is not ready yet. Bounded because peer frames keep
  *  arriving whether or not anything is drawing them; the oldest are dropped. */
