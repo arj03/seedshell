@@ -195,7 +195,7 @@ What it does not do:
 - **No direct links.** Node has no WebRTC, so a link between the radio and a tab stays on
   the relay, which forwards its encrypted bytes. seedkernel's UDP path reaches only other
   console nodes, and the headless shell does not use it.
-- **One app.** A headless shell hosts the app it was started with, and nothing else.
+- **One app.** The radio's headless shell hosts the app it was started with, and nothing else. (`hostNode` hosts several, with no head: that is a storage box's, not a radio's.)
 
 ## Troubleshooting
 
