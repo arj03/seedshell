@@ -36,7 +36,10 @@ import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle
 import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { MemoryFs } from "seedkernel-wasm/fs-memory";
 
-import { APP_OP_CONTEXT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex } from "../browser/app-api.js";
+import {
+  APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
+  admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex,
+} from "../browser/app-api.js";
 import { Peers } from "../browser/peers.js";
 
 export { toHex, fromHex };
@@ -134,6 +137,9 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
 
 const nameOf = (facts) => [facts.name, facts.version].filter(Boolean).join(" ");
 
+/** The `boot` op (app-api.js). A headless node's key is its own, so the note is empty. */
+const tellBooted = (guest) => guest.invoke(writeOp(APP_OP_BOOT, new Uint8Array(0)));
+
 /** Run a node hosting the app in `bundle` (.skb bytes). `head` lists the head's script
  *  paths in order; `grants` are extra globals for it. It runs alone, so it may require no
  *  other app's service, and nobody has a nick. The node uses `identity`, stores in `fs` (in
@@ -205,6 +211,9 @@ export async function hostApp({ sodium, identity, relay, relaySecret = null, roo
     }
   }
 
+  // Told how the node booted before the head can ask for the context, and its answer queued.
+  try { render(await tellBooted(guest)); } catch (err) { say(`${facts.name}: ${err.message}`); }
+
   // The head's scripts share this process's global scope, as a page's scripts share the
   // page's, so a process runs one head.
   Object.assign(globalThis, { window, ...grants });
@@ -220,9 +229,10 @@ export async function hostApp({ sodium, identity, relay, relaySecret = null, roo
 
 /** Run a node hosting the apps in `bundles` (.skb bytes each), installed in order, so an app
  *  that serves another goes before it. None has a head: each that speaks the shell's ops is
- *  told the context whenever it changes, and `invoke(label, op, bytes)` calls an app's guest
- *  with an op, `ui` say, and answers its answer. `onRender(label, bytes)` receives what a
- *  guest renders: its answers to the context and to one-way peer frames.
+ *  told an empty `boot` once installed, then the context whenever it changes, and
+ *  `invoke(label, op, bytes)` calls an app's guest with an op, `ui` say, and answers its
+ *  answer. `onRender(label, bytes)` receives what a guest renders: its answers to `boot`, to
+ *  the context and to one-way peer frames.
  *
  *  An app that requires an app service none before it serves is refused, and the node with
  *  it. One that serves `names` names peers, as in the page.
@@ -258,6 +268,11 @@ export async function hostNode({ sodium, identity, relay, relaySecret = null, ro
       },
     });
     apps.set(label, { label, facts, guest, told: null, busy: false, again: false });
+    if (!facts.speaksShell) continue;
+    try {
+      const answer = await tellBooted(guest);
+      if (answer.length) onRender(label, answer);
+    } catch (err) { say(`${facts.name}: ${err.message}`); }
   }
 
   /** Tell one app the context, if it changed since it was last told. One telling at a time

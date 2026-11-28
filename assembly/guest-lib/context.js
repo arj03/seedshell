@@ -49,9 +49,9 @@ function linkedIn(room) {
  *                                peer's reply; to a one-way frame, render bytes for the
  *                                view (delivered via the page's onInbound, §12.10).
  *    guest.view(bytes)           a `call` from the app's view. The answer is the call's reply.
- *    guest.boot(note)            the note this app kept with the seed the node booted from,
- *                                after each boot. The answer is render bytes for the view;
- *                                by default the note itself, as render type 255.
+ *    guest.boot(note)            the boot note (app-api.js `boot`). The answer is render
+ *                                bytes for the view; by default the note as render type
+ *                                255, or nothing for an empty one.
  *
  *  Later files in an app's `guest` list can override or wrap these, as jam's does with
  *  room-pipe.js's. */
@@ -59,6 +59,7 @@ const guest = {
   peer: () => EMPTY,
   view: () => EMPTY,
   boot: (note) => {
+    if (note.length === 0) return EMPTY;
     const out = new Uint8Array(1 + note.length);
     out[0] = RENDER_BOOT;
     out.set(note, 1);

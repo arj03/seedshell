@@ -56,9 +56,10 @@ export const APP_GRANTS = {
  *    ctx   the node's context as UTF-8 JSON (`contextJson`). Sent after install, whenever it
  *          changes, and when the view says it is ready. The answer is render bytes, or empty.
  *    ui    opaque bytes from the app's view (its `call`). The answer goes back to that call.
- *    boot  the note an app left with the seed this node was booted from (`boot`, below),
- *          sent to that app alone, after each boot and each install of it. The answer is
- *          render bytes, or empty. */
+ *    boot  how this node booted: the note this app left with the seed it was booted from
+ *          (`boot`, below), or empty when its key is the node's own or another app's seed
+ *          gave it. Sent once after each install, before the context. The answer is render
+ *          bytes, or empty. */
 export const APP_OP_CONTEXT = "ctx";
 export const APP_OP_UI = "ui";
 export const APP_OP_BOOT = "boot";

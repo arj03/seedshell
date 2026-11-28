@@ -681,11 +681,11 @@ async function installApp(bundleBytes, peeked) {
   if (standing) unmountView(standing);
   installedApps.set(key, record);
   mountView(record);
-  // Tell the new guest the context now, without waiting for its view.
+  // Tell the new guest how this node booted, then the context, without waiting for its view.
+  void tellBooted(record);
   postContext();
   keepApp(record);
   renderAppList();
-  void tellBooted(record);
   // A names app replaced by one that no longer names takes its nicks with it.
   if (standing && servesNames(standing)) void peers.rename();
   return record;
@@ -722,10 +722,10 @@ function forgetApp(label) {
   try {
     sessionStorage.removeItem(appKey(label));
     sessionStorage.setItem(`${STORE}.order`, JSON.stringify(appOrder().filter((k) => k !== label)));
-    // The note this app kept with the seed is its alone, so it goes with it.
+    // The seed this app gave goes with it: the tab starts next with a key of its own, as no
+    // app is left to say whose this one is.
     if (booted?.app === label) {
-      const store = booted.where === "device" ? localStorage : sessionStorage;
-      store.setItem(SEED_STORE, JSON.stringify({ seed: booted.seed, app: booted.app, note: "" }));
+      (booted.where === "device" ? localStorage : sessionStorage).removeItem(SEED_STORE);
     }
   } catch {}
 }
@@ -1147,11 +1147,11 @@ window.addEventListener("message", (ev) => {
   if (msg.type === "boot") bootFromSeed(rec, msg);
 });
 
-/** If this node booted from a seed `rec`'s app asked for, hand it back the note it kept with
- *  it, and its answer to the view. */
+/** Send `rec`'s guest the `boot` op (app-api.js); its answer goes to the view. */
 async function tellBooted(rec) {
-  if (!booted || booted.app !== rec.key || !rec.speaksShell) return;
-  try { deliverRender(rec, await invokeApp(rec, APP_OP_BOOT, fromHex(booted.note))); }
+  if (!rec.speaksShell) return;
+  const note = booted?.app === rec.key ? fromHex(booted.note) : new Uint8Array(0);
+  try { deliverRender(rec, await invokeApp(rec, APP_OP_BOOT, note)); }
   catch (err) { shellPrint(`${rec.name}: ${err.message}`, "err"); }
 }
 
@@ -1167,6 +1167,8 @@ function bootFromSeed(rec, msg) {
   };
   if (seed !== null && !(seed instanceof Uint8Array && seed.length === 32)) return refuse("its seed is not 32 bytes");
   if (note.length > MAX_BOOT_NOTE) return refuse(`its note is ${note.length} bytes, over the ${MAX_BOOT_NOTE} this shell keeps`);
+  // An empty note is what an app hears of a key it gave no seed of.
+  if (seed && note.length === 0) return refuse("its note is empty, which would say the key is not its");
   if (seed === null && !booted) return refuse("this tab's key is its own already");
   // Only from a click: otherwise a view could hold the shell in one confirm after another.
   if (!navigator.userActivation.isActive) return refuse("not from a click, so you were not asked");

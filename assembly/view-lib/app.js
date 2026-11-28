@@ -19,8 +19,9 @@
 //                                  [ed pk 32][ml pk 1952]: a promise, from the shell's crypto
 //   app.boot(seed, note, { remember })
 //                                  ask the shell to restart this tab as the node `seed` gives,
-//                                  keeping `note` for this app; `seed` null goes back to a key
-//                                  of the tab's own. Only from a click; the user is asked first
+//                                  keeping `note`, not empty, for this app; `seed` null goes
+//                                  back to a key of the tab's own. Only from a click; the
+//                                  user is asked first
 //
 // The view side of guest-lib/room-pipe.js:
 //

@@ -1034,6 +1034,9 @@ try {
   await helloBoot(C, 1, "unclicked", false, false);
   await waitFor("C: a boot not from a click is turned away, and the user never asked", async () =>
     (await shellSaid(C)).some((l) => /not from a click/.test(l)));
+  await helloBoot(C, 1, "", false, false);
+  await waitFor("C: a seed with an empty note is turned away, since empty says the key is not hello's",
+    async () => (await shellSaid(C)).some((l) => /note is empty/.test(l)));
   check((await helloMe(C)) === ownC && (await seedKept(C)).every((kept) => kept === null),
     "C: and the tab is still its own key, with no seed kept");
 

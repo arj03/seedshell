@@ -78,7 +78,7 @@ things and reads none of the answers. Each answer goes to the view, to the peer 
 | A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | To a request, the **reply**, for that peer alone. To a one-way frame, **render bytes**, for the view. |
 | The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, when the context changes, and when the view says it is ready. | Render bytes too. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
-| The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view). Only to that app. | After each boot, and each install of it. | Render bytes. |
+| The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view), or an empty one when the node's key is its own or another app's seed gave it. So an app knows from its first op whose key it holds. | Once after each install, before the context. | Render bytes. |
 | The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick }`: what it calls this node and each peer it can name. The shell puts them in the context (`nick`, `nicks`). |
 | Another app | `onApp(app id, bytes)` under a service the app claims. | When that app calls. | The **answer** to that call, which goes back to that app's guest and nowhere else. |
 
@@ -101,7 +101,7 @@ guest.boot = (note) => …;            // the boot note: render bytes; by defaul
 The context it keeps itself: the rooms a guest decides with (`inRoom`), and all of it
 passed on to the view as render type 0. The note an app kept with the seed the node
 booted from goes on to the view too, as render type 255, unless `guest.boot` says
-otherwise. An app's own render types are 2 to 254. To send, a guest calls `_net`
+otherwise; an empty one goes nowhere, since it says nothing. An app's own render types are 2 to 254. To send, a guest calls `_net`
 (`netSend` in `assembly/guest-lib/net.js`); to draw, it calls its own module by name, or
 builds the bytes itself.
 
@@ -218,7 +218,7 @@ shell only via `postMessage`:
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
 | shell → view | `{ type: "keys", id, keys }` | The answer, or `error`. |
-| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, remember }` | Restart the tab as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 1 KiB) for the tab, or on the device with `remember`, and hands the note back to this app (`boot` op) after every boot. A seed on the device boots every tab of the browser, so tabs open at once are one node. `seed: null` goes back to a key of the tab's own. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 1 KiB, an ask not made from a click, or one the user declined. |
+| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, remember }` | Restart the tab as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 1 KiB) for the tab, or on the device with `remember`, and hands the note back to this app (`boot` op) after every boot. A seed on the device boots every tab of the browser, so tabs open at once are one node. `seed: null` goes back to a key of the tab's own. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 1 KiB or an empty one with a seed (empty is what an app hears of a key it gave no seed of), an ask not made from a click, or one the user declined. |
 
 So a view learns of rooms, peers and nicks from its own guest, as a render, and the two
 never hold different pictures.
