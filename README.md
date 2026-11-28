@@ -76,20 +76,26 @@ seedkernel's release and vendors it in place of the one a checkout signs.
 
 ## Using the shell
 
-**Identity.** Each tab mints an Ed25519 identity and keeps it in `sessionStorage`, so two
-tabs are two peers and closing a tab discards its identity.
+**One node per browser.** The browser mints an Ed25519 identity on its first start and
+keeps it in `localStorage`, so it is the same peer after a reload or a restart. What the node
+keeps (its apps, their data, its rooms, contacts and relay) is in IndexedDB, one store per
+node key. One tab runs the node at a time: another tab says it is open elsewhere and offers
+**Use it here**, which moves it. For a second peer on one machine, use another browser
+profile or a private window.
 
 **Nicks are an app's.** The shell has none of its own. An installed app that serves
 `names`, such as a persona app, says what this node and its peers are called, and the shell
 hands that to every app in the context. Without one, every peer is the start of its key.
 
-**A key from a seed.** An app may ask to restart the tab as the node a seed of its own gives,
-as a persona app does to make the tab one epoch of a persona, a name that outlives keys,
-restored from a recovery phrase when a browser loses its state. The shell asks you first,
-keeps the seed for the tab or, if the app asks, on the device, and *My key* on the
-**Network** tab says where the key came from, with a way back to one of the tab's own. A
-seed kept on the device is the key of every tab of this browser, so two tabs open at once
-are the same node to their peers, and the way back in one forgets it for all of them.
+**A key from a seed.** An app may ask to restart the browser as the node a seed of its own
+gives, as a persona app does to make it one epoch of a persona, a name that outlives keys,
+restored from a recovery phrase on a new device. The shell asks you first, keeps the seed on
+the device, and *My key* on the **Network** tab says where the key came from, with a way back
+to the browser's own, which forgets the seed and what was kept for it.
+
+**What is kept.** *Kept in this browser* on the **Network** tab says whether the browser
+promised to keep the page's storage (with a button to ask it), how much it holds, and how
+much each app keeps. Removing an app deletes what it kept.
 
 **Apps.** Drop a `.skb` on the **Apps** tab to install it, or a newer one of an installed
 app to upgrade it. The row is the permission prompt: who wrote the app, the protocols and

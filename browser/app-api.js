@@ -46,7 +46,7 @@ export const NET_PROTO = "_net";
  *  app's record, and the key never reaches it. */
 export const APP_GRANTS = {
     [NET_PROTO]: "the network",
-    identity: "signing as this node, for its own records",
+    identity: "signing its own records",
     fs: "its own storage",
     timer: "a timer",
 };

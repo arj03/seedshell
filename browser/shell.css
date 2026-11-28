@@ -16,6 +16,8 @@
   }
 
   * { box-sizing: border-box; }
+  /* `hidden` hides, whatever display a class gives (`.row` is flex). */
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body {
     margin: 0;
@@ -679,3 +681,17 @@
     border-color: #2d4d3a;
     border-left: 3px solid var(--ok);
   }
+
+  /* Another tab runs this browser's node (shell.js `holdNode`). */
+  .parked {
+    position: fixed; inset: 0; z-index: 100;
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: var(--bg);
+  }
+  .parked[hidden] { display: none; }
+  .parked-card {
+    max-width: 28rem; padding: 1.5rem; border-radius: 8px;
+    background: var(--panel); border: 1px solid var(--line-2);
+  }
+  .parked-card h2 { margin: 0 0 0.5rem; font-size: 1.1rem; }
+  .parked-card p { color: var(--muted); margin: 0 0 1rem; }

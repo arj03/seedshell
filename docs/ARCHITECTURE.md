@@ -20,7 +20,10 @@ treats peers, who are not asked, as strangers.
   Ed25519 or the hybrid Ed25519 + ML-DSA-65 signature. What it signs verifies as that app's
   record and as nothing else: not as a handshake, and not as another app's. The keys never
   reach it.
-- `fs`, a keyspace of its own in the one storage backend the shell runs.
+- `fs`, a keyspace of its own in the one storage backend the shell runs: in the page,
+  IndexedDB, one store for the browser with a directory per node key, which lasts until the
+  user clears it or removes the app (seedkernel-wasm/fs-idb); in the headless shell, a
+  directory on disk or memory.
 - `timer`, one wake.
 - Another app's local service, by the id that app claims (`services`): it calls that app's
   guest, which is told the caller's id and decides what to answer.
@@ -49,7 +52,7 @@ is installed and runs, but the shell never calls it and it has no view.
   network through its view either. The doors a view has to the shell are held to what the
   row already says: it may make a contact only of a peer the node knows, and the call bar
   says who a call would ring, since the camera and microphone go there. A view may ask, from
-  a click, that the tab restart as the node a seed of its own gives (`boot`), and the user
+  a click, that the browser restart as the node a seed of its own gives (`boot`), and the user
   decides: the key is who the node is to every peer and app, so the shell asks every time,
   says which app asked and what key it would be, and the Network tab says where the key
   came from.
@@ -101,7 +104,7 @@ peers' own authenticated link, so no relay or room member sees SDP or candidates
 
 | Path | What it is |
 | --- | --- |
-| `browser/shell.*` | The browser shell: identity, the names app's nicks, admission policy, the transport, the shell boot load and offers, the sockets the transport's WebRTC mesh runs over, the rooms, peers and contacts as it draws them, and a sandboxed iframe for each installed app. The inline import map in `shell.html` names the seedkernel surface. |
+| `browser/shell.*` | The browser shell: identity, the store the node keeps in IndexedDB and the one tab that runs it, the names app's nicks, admission policy, the transport, the shell boot load and offers, the sockets the transport's WebRTC mesh runs over, the rooms, peers and contacts as it draws them, and a sandboxed iframe for each installed app. The inline import map in `shell.html` names the seedkernel surface. |
 | `browser/peers.js` | Who a shell is linked to, and why, with nothing of a page in it: the relay, its rooms and who is in each, the contacts, the nicks a names app gives, the node's context as apps are told it, and the transport ops that follow from them (`secrets`, `addr`, `dial`, `forget`, `ice`). The page and the headless shell both follow their peers through it. |
 | `browser/host-blob.js` | Fetches the vendored host blob from its own `<script>`, ahead of `shell.js`, so the download runs while `shell.js`'s imports load. |
 | `browser/app-api.js` | The contract between the shell and any app, in one place: the contract version, what an app may reach, what the shell reads off a signed manifest (`appFacts`), the digest a consent names, and the two ops the shell calls on an app's guest. The shell gates and drives every bundle through it, and the builder refuses to sign what it would refuse. |
@@ -176,6 +179,7 @@ What each one is and does is seedkernel's to document, in its
 | `seedkernel-wasm/fs-memory` | `MemoryFs`, the headless shell's store by default |
 | `seedkernel-wasm/fs-node` | `NodeFs`, a store on disk, which a headless node is given to keep its apps' data across restarts |
 | `seedkernel-wasm/op-frame` | `writeOp` and `OpArgs`, for calls into an app's guest and into the transport |
+| `seedkernel-wasm/fs-idb`, `seedkernel-wasm/fs-memory` | The page's store: files in IndexedDB, their names and sizes held in memory and their bytes read when asked for, or memory alone where the browser keeps nothing |
 | `seedkernel-wasm/subkeys` | `deriveNodeKey` and `deriveHybridKey`: the node booted from a seed an app gave, and the public keys a view asks of seeds |
 | `seedkernel-wasm/transport-bundle` | `transportBundleBytes`, in the smoke and browser tests |
 

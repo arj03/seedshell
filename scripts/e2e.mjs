@@ -181,6 +181,7 @@ function send(method, params = {}, sessionId) {
 // What the pages logged as an error, the frames that run in a process of their own, and
 // the files a view saved.
 const errors = [];
+const logged = new Set();
 const frames = new Map(); // tab session → sessions of its out-of-process frames
 const downloads = new Map(); // download id → { name, done }
 listeners.push((m) => {
@@ -198,7 +199,12 @@ listeners.push((m) => {
   if (m.method === "Page.javascriptDialogOpening") void send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
   if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
-  if (m.method === "Log.entryAdded" && m.params.entry.level === "error") errors.push(m.params.entry.text);
+  // A frame attached again (an app started afresh) replays what was logged before: an entry is
+  // counted once, by when it was logged.
+  if (m.method === "Log.entryAdded" && m.params.entry.level === "error" && !logged.has(`${m.params.entry.timestamp} ${m.params.entry.text}`)) {
+    logged.add(`${m.params.entry.timestamp} ${m.params.entry.text}`);
+    errors.push(m.params.entry.text);
+  }
 });
 
 async function evaluate(sessionId, expression, contextId, userGesture = false) {
@@ -207,14 +213,17 @@ async function evaluate(sessionId, expression, contextId, userGesture = false) {
   return r.result.value;
 }
 
-/** Open the shell in a new tab: a node of its own. */
-async function openTab(name) {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+/** Open the shell in a new tab. A browser is one node, so each tab is a browser of its own (a
+ *  context, which keeps its storage apart), unless `beside` names a tab whose browser it
+ *  opens in. */
+async function openTab(name, beside = null) {
+  const browserContextId = beside ? beside.context : (await send("Target.createBrowserContext", {})).browserContextId;
+  const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   for (const domain of ["Page", "Runtime", "Log", "DOM"]) await send(`${domain}.enable`, {}, sessionId);
   await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId);
   await send("Page.navigate", { url: `${origin}/shell.html` }, sessionId);
-  return { name, sid: sessionId };
+  return { name, sid: sessionId, context: browserContextId };
 }
 
 /** Evaluate in the shell's own page. */
@@ -273,8 +282,35 @@ async function drop(tab, file) {
 const appShown = (tab) => page(tab, text("app-status"));
 const frameCount = (tab) => page(tab, "document.querySelectorAll('iframe.app-frame').length");
 const peerPill = (tab) => page(tab, text("peer-pill-text"));
-const contactsOf = (tab) => page(tab, "sessionStorage.getItem('shell.contacts') ?? ''");
-const keyOf = (tab) => page(tab, "JSON.parse(sessionStorage.getItem('shell.identity')).pk.map((b) => b.toString(16).padStart(2, '0')).join('')");
+/** The browser's own key, kept on the device. */
+const keyOf = (tab) => page(tab, "localStorage.getItem('shell.identity').slice(64)");
+/** What the page in `tab` keeps under `name` (shell.js `kept`), read from the browser's
+ *  store, or null: its blocks under [path, n] (seedkernel fs-idb.ts). */
+const keptOf = (tab, name) => page(tab, `new Promise((done, fail) => {
+  const open = indexedDB.open("seedshell");
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const path = "page/${name}";
+    const get = open.result.transaction("blocks").objectStore("blocks")
+      .getAll(IDBKeyRange.bound([path, 0], [path, Infinity]));
+    get.onsuccess = () => {
+      open.result.close();
+      const text = get.result.map((c) => new TextDecoder().decode(c)).join("");
+      done(get.result.length ? text : null);
+    };
+    get.onerror = () => fail(get.error);
+  };
+})`);
+const contactsOf = async (tab) => (await keptOf(tab, "shell.contacts")) ?? "";
+/** Clear what the app `name` keeps in `tab`'s browser, from the Network tab's *Kept in this
+ *  browser*, which starts it afresh from its bundle. */
+async function clearKept(tab, name) {
+  await page(tab, click("tab-relay"));
+  await waitFor(`${tab.name}: the Network tab says what ${name} keeps`, async () => /keeps \d/.test(await page(tab, text("store-list"))));
+  await page(tab, `[...document.querySelectorAll("#store-list li")].find((li) => li.querySelector(".app-row-name").textContent === ${JSON.stringify(name)})
+    .querySelector("button").click()`);
+  await page(tab, click("tab-app"));
+}
 /** Write a message in chat's view and send it. */
 const say = (tab, message) => view(tab, `document.getElementById('msg').value = ${JSON.stringify(message)}; document.getElementById('form').requestSubmit()`);
 const logOf = (tab) => view(tab, text("log"));
@@ -501,11 +537,11 @@ const helloMe = async (tab) => {
   await runInView(tab, "Hello", "document.documentElement.dataset.me = (typeof ctx === 'object' && ctx?.me) || '';");
   return viewTitled(tab, "Hello", "document.documentElement.dataset.me || null");
 };
-/** Ask, from hello's view, to boot the tab as the node `fill`'s seed gives, a seed of 32
+/** Ask, from hello's view, to boot the browser as the node `fill`'s seed gives, a seed of 32
  *  bytes each `fill`, as if clicked unless `clicked` is false. Once told yes the tab
  *  reloads, so nothing comes back. */
-const helloBoot = (tab, fill, note, remember, clicked = true) => runInView(tab, "Hello",
-  `app.boot(new Uint8Array(32).fill(${fill}), new TextEncoder().encode(${JSON.stringify(note)}), { remember: ${remember} });`, clicked);
+const helloBoot = (tab, fill, note, clicked = true) => runInView(tab, "Hello",
+  `app.boot(new Uint8Array(32).fill(${fill}), new TextEncoder().encode(${JSON.stringify(note)}));`, clicked);
 const shellSaid = (tab) => page(tab, "[...document.querySelectorAll('#shell-log div')].map((d) => d.textContent)");
 /** Restart the tab by `restart`, and wait until the shell's page is a new one: nothing is
  *  asked of the tab while it goes away, since a call then can go unanswered. */
@@ -515,8 +551,8 @@ async function restartTab(tab, what, restart) {
   await waitFor(what, async () => (await page(tab, "window.e2eBefore === undefined && document.readyState === 'complete'")), 30000);
 }
 const hexOf = (string) => Buffer.from(string, "utf8").toString("hex");
-/** What the tab keeps of the seed it boots from, for the tab and on the device. */
-const seedKept = (tab) => page(tab, `[sessionStorage.getItem("shell.seed"), localStorage.getItem("shell.seed")].map((s) => s && JSON.parse(s))`);
+/** What the browser keeps of the seed it boots from, on the device. */
+const seedKept = (tab) => page(tab, `JSON.parse(localStorage.getItem("shell.seed") ?? "null")`);
 /** The boot note hello's view was handed, by way of its guest's `boot` op, as text. */
 const helloNote = (tab) => inHello(tab, "return await new Promise((done) => app.onBoot((note) => done(new TextDecoder().decode(note))));");
 const diagnosticErrors = (tab) => page(tab, "[...document.querySelectorAll('#shell-log div.err')].map((d) => d.textContent)");
@@ -753,7 +789,7 @@ try {
 
   //     a track is a file to keep, too. B was given none of the second and is not
   //     listening: it fetches every piece from A, and saves them end to end behind the head
-  await send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: saved, eventsEnabled: true });
+  await send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: saved, eventsEnabled: true, browserContextId: B.context });
   await jamTrack(B, "second", "Download");
   await waitFor("B: downloads a track it was never given the file of", async () => [...downloads.values()].some((d) => d.done));
   const [savedAs, download] = [...downloads].find(([, d]) => d.done);
@@ -832,11 +868,11 @@ try {
   await jamTrack(A, "first", "Remove");
   await waitFor("B: A's removal reaches B", async () => (await jamList(B)) === "second");
 
-  // 20. A reloads, and so loses the room's state and the files it added. It gets the chat,
-  //     the reactions and the list back from B, and the music too: B fetched the track to
-  //     play it, so B now serves it
-  await send("Page.reload", {}, A.sid);
-  await waitFor("A: jam is back after a reload, and shown", async () => (await appShown(A)) === "Jam v1");
+  // 20. A clears what jam keeps in its browser, and so loses the room's state and the files
+  //     it added. It gets the chat, the reactions and the list back from B, and the music
+  //     too: B fetched the track to play it, so B now serves it
+  await clearKept(A, "Jam");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v1");
   await waitFor("A: the room's chat, reactions and list come back from B", async () => (await jamList(A)) === "second"
     && /shall we jam\?/.test(await jam(A, text("logs"))) && (await jam(A, chip)) === "👍1", 30000);
   await jamTrack(A, "second", "Play");
@@ -893,7 +929,7 @@ try {
     .querySelectorAll("button")[1].click()`);
   await waitFor("B: is told A removed it, on the link A then closed", async () =>
     /removed you as a peer/.test(await page(B, text("shell-log"))));
-  check(!(await contactsOf(A)).includes(keyB) && !(await contactsOf(B)).includes(keyA), "neither lists the other as its peer");
+  await waitFor("neither lists the other as its peer", async () => !(await contactsOf(A)).includes(keyB) && !(await contactsOf(B)).includes(keyA));
 
   // 24. a peer that has left a room is not called again. B joins A's room and the two link,
   //     each calling the other. B leaves. Then A looks for a peer that is not there, and is
@@ -957,12 +993,12 @@ try {
   check((await jam(A, "document.getElementById('library').hidden")) && !(await jam(A, "document.getElementById('list').hidden")),
     "A: the library's button leads back to the list");
 
-  // 26. the radio keeps the room. A reloads, the only tab in it, and so loses all it held:
-  //     the chat, the reactions and the list come back from the radio, which had them from
-  //     A, and so does the music the radio added. A track whose file was a tab's is gone
-  //     with the tab
-  await send("Page.reload", {}, A.sid);
-  await waitFor("A: jam is back after a reload, and shown", async () => (await appShown(A)) === "Jam v1");
+  // 26. the radio keeps the room. A, the only tab in it, clears what jam keeps, and so loses
+  //     all it held: the chat, the reactions and the list come back from the radio, which had
+  //     them from A, and so does the music the radio added. A track whose file was a tab's
+  //     is gone with what the tab kept
+  await clearKept(A, "Jam");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v1");
   await waitFor("A: the room's chat, reactions and list come back from the radio", async () =>
     (await jamList(A)) === "second | 02 Closing | 01 Opening" && /shall we jam\?/.test(await jam(A, text("logs"))) && (await jam(A, chip)) === "👍1", 30000);
   await waitFor("A: a track a tab added is nobody's to serve once the tabs are gone", async () =>
@@ -993,13 +1029,14 @@ try {
 
   // 27. the radio started again on the same directory, under the same key. It kept nothing,
   //     and finds the files of the tracks it added by the size each track says its file
-  //     was. A reloads, and so holds nothing: what it plays is fetched from the radio
+  //     was. A clears what jam keeps, and so holds nothing: what it plays is fetched from the
+  //     radio
   radio = startRadio();
   await waitFor("A: links to the radio started again", async () => (await peerPill(A)) === "1 peer · 1 via relay");
   await waitFor("the radio holds the tracks it added again, from the same files", async () =>
     /holds 01 Opening again/.test(radioSaid.join("")) && /holds 02 Closing again/.test(radioSaid.join("")), 30000);
-  await send("Page.reload", {}, A.sid);
-  await waitFor("A: jam is back after a reload, and shown", async () => (await appShown(A)) === "Jam v1");
+  await clearKept(A, "Jam");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v1");
   await waitFor("A: the list comes back from the radio", async () => (await jamList(A)) === "02 Closing | 01 Opening | second", 30000);
   await waitFor("A: what the radio added can be started again, and what nobody has cannot", async () =>
     (await jamPlayable(A, "01 Opening")) && !(await jamPlayable(A, "second")));
@@ -1011,10 +1048,10 @@ try {
   //     and `boot`), as the persona app does. In a third tab, which joins no room, hello's
   //     view asks the shell for the public node keys seeds give, which only the shell's
   //     crypto derives, then asks to boot from one. The shell's confirm is answered yes, and
-  //     the tab comes back as that key, the seed and hello's note kept for the tab, and the
-  //     note handed back to hello's view by way of its guest. It boots again from another
-  //     seed, kept on the device, and the Network tab's way back gives it a key of its own
-  //     again, forgetting the seed.
+  //     the browser comes back as that key, the seed and hello's note kept on the device, and
+  //     the note handed back to hello's view by way of its guest. It boots again from another
+  //     seed, and the Network tab's way back makes it the browser's own key again, forgetting
+  //     the seed.
   C = await openTab("C");
   await waitFor("C: the shell boots", async () => /^id [0-9a-f]{8}$/.test(await page(C, text("identity-pill"))));
   const ownC = await keyOf(C);
@@ -1026,52 +1063,53 @@ try {
   check(seedKeys.length === 3 && seedKeys.every((k) => /^[0-9a-f]{3968}$/.test(k)),
     "C: hello's view is given the public node key each seed gives, [ed 32][ml-dsa 1952]");
   check(seedKeys[0] === seedKeys[2] && seedKeys[0] !== seedKeys[1] && !seedKeys.some((k) => k.startsWith(ownC)),
-    "C: the same seed gives the same key, another seed another, and none is the tab's own");
+    "C: the same seed gives the same key, another seed another, and none is the browser's own");
   const refused = await inHello(C, "return await app.keysOf([new Uint8Array(31)]).then(() => 'given', (e) => e.message);");
   check(/32 bytes/.test(refused), "C: a seed that is not 32 bytes is refused, saying so");
   const [key1, key2] = [seedKeys[0].slice(0, 64), seedKeys[1].slice(0, 64)];
 
-  await helloBoot(C, 1, "unclicked", false, false);
+  await helloBoot(C, 1, "unclicked", false);
   await waitFor("C: a boot not from a click is turned away, and the user never asked", async () =>
     (await shellSaid(C)).some((l) => /not from a click/.test(l)));
-  await helloBoot(C, 1, "", false, false);
+  await helloBoot(C, 1, "", false);
   await waitFor("C: a seed with an empty note is turned away, since empty says the key is not hello's",
     async () => (await shellSaid(C)).some((l) => /note is empty/.test(l)));
-  check((await helloMe(C)) === ownC && (await seedKept(C)).every((kept) => kept === null),
-    "C: and the tab is still its own key, with no seed kept");
+  check((await helloMe(C)) === ownC && (await seedKept(C)) === null,
+    "C: and the browser is still its own key, with no seed kept");
 
-  await restartTab(C, "C: hello asks to boot from a seed, and once told yes the tab restarts", () => helloBoot(C, 1, "note one", false));
-  await waitFor("C: and comes back as the key that seed gives", async () =>
+  await restartTab(C, "C: hello asks to boot from a seed, and once told yes the tab restarts", () => helloBoot(C, 1, "note one"));
+  await waitFor("C: and comes back as the key that seed gives, with hello still installed", async () =>
     (await helloMe(C)) === key1, 30000);
-  check(/comes from a seed hello gave it, kept for this tab/.test(await page(C, text("key-origin")))
+  check(/comes from a seed hello gave it, kept on this device/.test(await page(C, text("key-origin")))
     && !(await page(C, "document.getElementById('key-own-row').hidden")),
     "C: the Network tab says where its key came from, and offers a way back");
   {
-    const [tab, device] = await seedKept(C);
-    check(tab?.app === "hello" && tab.note === hexOf("note one") && device === null,
-      "C: the shell keeps the seed and hello's note for the tab, and nothing on the device");
+    const kept = await seedKept(C);
+    check(kept?.app === "hello" && kept.note === hexOf("note one"), "C: the shell keeps the seed and hello's note on the device");
   }
   check((await helloNote(C)) === "note one" && (await diagnosticErrors(C)).length === 0,
     "C: hello's view is handed its note back, by way of its guest's boot op, without an error");
 
-  await restartTab(C, "C: hello asks to boot from another seed, kept on the device, and the tab restarts", () => helloBoot(C, 2, "note two", true));
+  await restartTab(C, "C: hello asks to boot from another seed, and the tab restarts", () => helloBoot(C, 2, "note two"));
   await waitFor("C: and is the key that one gives", async () => (await helloMe(C)) === key2, 30000);
-  {
-    const [tab, device] = await seedKept(C);
-    check(tab === null && device?.app === "hello" && device.note === hexOf("note two")
-      && /kept on this device/.test(await page(C, text("key-origin"))),
-      "C: asked to remember it, the shell keeps the seed on the device in the one for the tab's place");
-  }
-  check((await helloNote(C)) === "note two", "C: and hello's view is handed the new note");
+  check((await seedKept(C))?.note === hexOf("note two") && (await helloNote(C)) === "note two",
+    "C: the new seed is kept in place of the first, and hello's view is handed the new note");
 
   // Clicked from a timer, so this call is answered before the shell's confirm holds the page.
   await restartTab(C, "C: the Network tab's way back restarts the tab", () => page(C, `setTimeout(() => ${click("key-own")})`));
-  await waitFor("C: with a key of its own", async () => {
-    const me = await helloMe(C);
-    return /^[0-9a-f]{64}$/.test(me) && me !== key1 && me !== key2 && me !== ownC;
-  }, 30000);
-  check((await seedKept(C)).every((kept) => kept === null) && /key is its own/.test(await page(C, text("key-origin"))),
-    "C: and the seed is forgotten, for the tab and on the device");
+  await waitFor("C: as the browser's own key again, with hello as it left it", async () => (await helloMe(C)) === ownC, 30000);
+  check((await seedKept(C)) === null && /key is its own/.test(await page(C, text("key-origin"))),
+    "C: and the seed is forgotten");
+
+  // 29. a browser is one node, run by one tab at a time. A second tab of C's browser says the
+  //     node is open in another tab; told to use it there, it takes the node over, with its
+  //     apps, and C stands aside
+  const C2 = await openTab("C2", C);
+  await waitFor("C2: says the browser's node is open in another tab", async () =>
+    !(await page(C2, "document.getElementById('parked').hidden")));
+  await page(C2, click("parked-take"));
+  await waitFor("C2: takes the node over, with its apps", async () => (await appShown(C2)) === "hello" && (await helloMe(C2)) === ownC, 30000);
+  await waitFor("C: and stands aside, saying so", async () => !(await page(C, "document.getElementById('parked').hidden")), 30000);
 
 } catch (err) {
   failure = err;

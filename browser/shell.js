@@ -10,6 +10,8 @@ import { platformHost } from "seedkernel-wasm/platform";
 import { hostBlob } from "./host-blob.js";
 import { writeOp, OpArgs } from "seedkernel-wasm/op-frame";
 import { deriveNodeKey, deriveHybridKey } from "seedkernel-wasm/subkeys";
+import { idbRawFiles } from "seedkernel-wasm/fs-idb";
+import { memoryRawFiles } from "seedkernel-wasm/fs-memory";
 import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle";
 // Sockets: a WebSocket for the relay, and WebRTC for the direct links the transport moves to.
 import { WsNetwork } from "seedkernel-wasm/net-ws";
@@ -79,6 +81,7 @@ const tabs = {
   app:    { btn: document.getElementById("tab-app"),    panel: document.getElementById("panel-app")    },
 };
 function showTab(name) {
+  if (name === "relay") void renderStore();
   for (const [k, t] of Object.entries(tabs)) {
     t.btn.classList.toggle("active", k === name);
     t.panel.classList.toggle("hidden", k !== name);
@@ -161,80 +164,166 @@ const digest = (bytes) => genesisHash(sodium, bytes);
 // peer is linked (`tellPeers`).
 const untoldPeers = new Map();
 
-// ─── this node's identity: its own per tab, or from a seed an app asked for ───
-// An app may have the node boot from a master seed of its own (app-api.js, `boot`), as the
-// persona app does for a persona's epoch: the user agrees, and the seed is kept with the
-// app's label and a note for it, for the tab, or in localStorage when the app asked that it
-// be remembered on this device. The node's key is then what seedkernel derives from the seed
-// (§12.6.2b). What the seed is for is the app's; the shell hands its note back after each
-// boot. Otherwise each tab mints a key of its own.
+// ─── this node: its key, and what it keeps ────────────────────────────────
+// A browser is one node. Its key is the browser's own, minted on the first start and kept
+// in localStorage, unless an app had the node boot from a master seed of its own (app-api.js,
+// `boot`), as the persona app does for a persona's epoch: the user agrees, and the seed is
+// kept on the device with the app's label and a note for it. The node's key is then what
+// seedkernel derives from the seed (§12.6.2b). What the seed is for is the app's; the shell
+// hands its note back after each boot.
+//
+// The browser keeps one store in IndexedDB (seedkernel-wasm/fs-idb): the page's own state
+// (`kept`), so its apps, rooms, contacts and relay are there again whenever it starts, and
+// each node's apps' data in a directory of that node's key (`nodeDir`), so a key from a seed
+// starts with nothing of another's. One tab runs the node at a time (`holdNode`).
 const SEED_STORE = "shell.seed";
-/** The seed this tab boots from, if any: `{ seed, app, note }` (hex) and where it is kept. */
+const OWN_KEY = "shell.identity";
+/** The seed this node boots from, if any: `{ seed, app, note }` in hex. */
 function storedSeed() {
-  for (const [where, store] of [["tab", sessionStorage], ["device", localStorage]]) {
-    try {
-      const b = JSON.parse(store.getItem(SEED_STORE) ?? "null");
-      if (b && HEX32_RE.test(b.seed) && typeof b.app === "string" && typeof b.note === "string" && /^([0-9a-f]{2})*$/.test(b.note)) return { ...b, where };
-    } catch {}
-  }
+  try {
+    const b = JSON.parse(localStorage.getItem(SEED_STORE) ?? "null");
+    const fine = b && HEX32_RE.test(b.seed) && typeof b.app === "string" && typeof b.note === "string";
+    if (fine && /^([0-9a-f]{2})*$/.test(b.note)) return b;
+  } catch {}
   return null;
 }
-const booted = storedSeed();
-let myKeys;
-// FIXME: this is just a demo
-const stored = sessionStorage.getItem("shell.identity");
-if (booted) {
-  const kp = deriveNodeKey(sodium, fromHex(booted.seed));
-  myKeys = { publicKey: kp.publicKey, privateKey: kp.privateKey };
-} else if (stored) {
-  const parsed = JSON.parse(stored);
-  myKeys = {
-    publicKey:  new Uint8Array(parsed.pk),
-    privateKey: new Uint8Array(parsed.sk),
-  };
-} else {
-  const kp = sodium.crypto_sign_keypair();
-  myKeys = { publicKey: kp.publicKey, privateKey: kp.privateKey };
-  sessionStorage.setItem("shell.identity", JSON.stringify({
-    pk: Array.from(kp.publicKey),
-    sk: Array.from(kp.privateKey),
-  }));
+/** This browser's own keypair, from its Ed25519 secret key in hex, minted the first time. */
+function ownKeys() {
+  let sk = localStorage.getItem(OWN_KEY);
+  if (!/^[0-9a-f]{128}$/.test(sk ?? "")) {
+    sk = toHex(sodium.crypto_sign_keypair().privateKey);
+    localStorage.setItem(OWN_KEY, sk);
+  }
+  const privateKey = fromHex(sk);
+  return { publicKey: privateKey.slice(32), privateKey };
 }
+const booted = storedSeed();
+const { publicKey, privateKey } = booted
+  ? deriveNodeKey(sodium, fromHex(booted.seed))
+  : ownKeys();
+const myKeys = { publicKey, privateKey };
 const myPkHex = toHex(myKeys.publicKey);
 
-// Where this tab's key comes from, on the Network tab.
+// Where this node's key comes from, on the Network tab.
 document.getElementById("key-origin").textContent = booted
-  ? `This tab's key comes from a seed ${booted.app} gave it, kept ${booted.where === "device" ? "on this device" : "for this tab"}.`
-  : "This tab's key is its own, and goes when the tab closes.";
+  ? `This browser's key comes from a seed ${booted.app} gave it, kept on this device.`
+  : "This browser's key is its own, kept on this device.";
 document.getElementById("key-own-row").hidden = !booted;
 document.getElementById("key-own").addEventListener("click", () => {
-  const everywhere = booted.where === "device" ? " It is forgotten on this device, so other tabs get keys of their own when they next start." : "";
-  if (!confirm(`Forget the seed ${booted.app} gave, and restart this tab with a key of its own?${everywhere}`)) return;
+  const asked = `Forget the seed ${booted.app} gave, and what this browser keeps for it, ` +
+    "and restart as this browser's own key?";
+  if (!confirm(asked)) return;
   forgetSeed();
-  location.reload();
+  void restart();
 });
 
-shellPrint(`I am ${myPkHex.slice(0, 8)}${booted ? `, from a seed ${booted.app} keeps ${booted.where === "device" ? "on this device" : "for this tab"}` : ""}`, "sys");
+/** Hold the browser's Web Lock for as long as the page lives, so one tab writes its store.
+ *  Until it is free, the page says the node is open in another tab and offers to take it
+ *  over: the tab that has it keeps what it wrote and stands aside (`nodeChannel`), and this
+ *  one goes on. */
+const STORE_NAME = "seedshell";
+const PARKED = "shell.parked";
+const nodeChannel = new BroadcastChannel("seedshell.node");
+async function holdNode() {
+  if (!navigator.locks) return;
+  const take = (options) => new Promise((resolve) => {
+    navigator.locks.request(STORE_NAME, options, (lock) => {
+      resolve(lock !== null);
+      return lock && new Promise(() => {});
+    });
+  });
+  if (!sessionStorage.getItem(PARKED) && (await take({ ifAvailable: true }))) return;
+  const parked = document.getElementById("parked");
+  parked.hidden = false;
+  document.getElementById("parked-take").onclick = () => {
+    sessionStorage.removeItem(PARKED);
+    nodeChannel.postMessage("take");
+  };
+  await take({});
+  sessionStorage.removeItem(PARKED);
+  parked.hidden = true;
+}
+await holdNode();
+
+/** The browser's files: its store in IndexedDB, or memory when it keeps nothing. */
+let files;
+try {
+  const onError = (err) => shellPrint(`A write was not kept: ${err?.message ?? err}`, "err");
+  files = await idbRawFiles(STORE_NAME, { onError });
+} catch (err) {
+  files = memoryRawFiles();
+  shellPrint(`This browser keeps nothing (${err?.message ?? err}): ` +
+    "what the node holds goes when the tab closes.", "err");
+}
+/** Restart the page once what was written is kept. */
+async function restart() {
+  await files.flush?.();
+  location.reload();
+}
+// Another tab takes the node over: keep what was written, and stand aside.
+nodeChannel.onmessage = (ev) => {
+  if (ev.data !== "take") return;
+  sessionStorage.setItem(PARKED, "1");
+  void restart();
+};
+
+/** The page's own state, beside the node's files: values by name, as text or bytes, null
+ *  when absent, read as promises since IndexedDB answers later. Setting null removes one. */
+const PAGE_DIR = "page";
+files.mkdir(PAGE_DIR);
+const kept = {
+  bytes: async (name) => files.read(`${PAGE_DIR}/${name}`, Number.MAX_SAFE_INTEGER),
+  async get(name) {
+    const b = await kept.bytes(name);
+    return b && new TextDecoder().decode(b);
+  },
+  set(name, value) {
+    const path = `${PAGE_DIR}/${name}`;
+    if (value === null || value === undefined) files.remove(path);
+    else files.write(path, typeof value === "string" ? new TextEncoder().encode(value) : value);
+  },
+};
+
+/** The directory of the node `keyHex`'s files: its apps' data and the bundle freshness marks
+ *  beside them (seedkernel `freshnessPathFor`). */
+const nodeDir = (keyHex) => `node.${keyHex}`;
+// A browser keeps two nodes at most: its own key's, and the one a seed gives. The node that
+// ran before this one, if it was neither, was a seed's since forgotten, and what it kept goes.
+{
+  const before = await kept.get("shell.node"), own = localStorage.getItem(OWN_KEY)?.slice(64);
+  if (before && before !== myPkHex && before !== own) {
+    const dir = nodeDir(before);
+    for (const name of files.list(dir).split("\n").filter(Boolean)) {
+      files.remove(`${dir}/${name}`);
+    }
+    files.remove(`${dir}.freshness.json`);
+  }
+  kept.set("shell.node", myPkHex);
+}
+
+const from = booted ? `, from a seed ${booted.app} keeps on this device` : "";
+shellPrint(`I am ${myPkHex.slice(0, 8)}${from}`, "sys");
 
 // ─── the contact secret ────────────────────────────────────────────────
 // This node's contact secret (see peers.js), as the transport answers it, or null for an
 // open node. By default the transport derives one from this node's key; one set here, or
-// "open", is kept for the tab.
-const savedContact = sessionStorage.getItem("shell.contactSecret");
+// "open", is kept with the node.
+const savedContact = await kept.get("shell.contactSecret");
 const contactConfig = savedContact === "open" || (savedContact && HEX32_RE.test(savedContact)) ? { contactSecret: savedContact } : {};
 let myContactSecret = null;
 
 // The sockets the transport drives: the relay WebSocket and WebRTC data channels.
 const net = combineChannels(new WsNetwork(), new RtcNetwork());
 
-// Assemble the node (§12.8, §12.9). The platform supplies crypto, realm engine, workers and
-// an in-memory store; the page supplies its identity, the sockets and the admit gate.
+// Assemble the node (§12.8, §12.9). The platform supplies crypto, realm engine and workers;
+// the page supplies its identity, its files, the sockets and the admit gate.
 // `standUp` builds the transport from `transport` and ignores fields it doesn't know.
 //
 // `admit` pins the shell boot bundle by author and app, and otherwise requires a consent
 // (`admitGate`). The transport bundle never goes through it.
 const { shell } = await host.standUp({
-  dir: "shell",
+  dir: nodeDir(myPkHex),
+  files,
   identity: myKeys,
   // Never idle out links: rooms keep members linked, and peers.js redials dropped ones.
   transport: {
@@ -253,19 +342,19 @@ const peers = new Peers({
   names: () => askNames(),
   changed: () => followPeers(),
   onRooms: (renamed) => {
-    if (renamed) sessionStorage.setItem("shell.rooms", JSON.stringify([...peers.rooms.keys()]));
+    if (renamed) kept.set("shell.rooms", JSON.stringify([...peers.rooms.keys()]));
     renderRoomList();
   },
   onRefused: (name) => shellPrint(`Room ${friendlyRoom(name)} is full; try again later.`, "err"),
 });
 try {
-  for (const [key, secret] of Object.entries(JSON.parse(sessionStorage.getItem("shell.contacts") ?? "{}"))) {
+  for (const [key, secret] of Object.entries(JSON.parse((await kept.get("shell.contacts")) ?? "{}"))) {
     if (HEX32_RE.test(key)) peers.contacts.set(key, HEX32_RE.test(secret) ? fromHex(secret) : null);
   }
 } catch {}
 
 function saveContacts() {
-  sessionStorage.setItem("shell.contacts",
+  kept.set("shell.contacts",
     JSON.stringify(Object.fromEntries([...peers.contacts].map(([k, s]) => [k, s ? toHex(s) : ""]))));
 }
 
@@ -621,11 +710,12 @@ function queueAppChange(change) {
 
 // Install a bundle the user consented to (dropped, accepted from an offer, or restored after
 // a reload) and return its AppRecord. `peeked` skips re-reading an already-read bundle.
-async function applyAppBundle(bundleBytes, peeked = peekBundle(bundleBytes)) {
-  return queueAppChange(() => installApp(bundleBytes, peeked));
+/** Install a bundle, in turn with other changes. `fresh` starts the app with nothing kept. */
+async function applyAppBundle(bundleBytes, peeked = peekBundle(bundleBytes), fresh = false) {
+  return queueAppChange(() => installApp(bundleBytes, peeked, fresh));
 }
 
-async function installApp(bundleBytes, peeked) {
+async function installApp(bundleBytes, peeked, fresh) {
   const { key } = peeked;
   // Taking over a label takes its data too. Same author = upgrade; a different author's
   // bundle under the same label needs explicit confirmation.
@@ -677,6 +767,10 @@ async function installApp(bundleBytes, peeked) {
     pendingApprovals.delete(peeked.hash);
   }
   record.invoke = (arg) => loaded.invoke(arg);
+  /** This app's own files, as its guest reaches them. */
+  record.fs = loaded.fs;
+  // Emptied before its guest is first told anything, and after the one it replaced is gone.
+  if (fresh) for (const k of loaded.fs?.list() ?? []) loaded.fs.delete(k);
 
   if (standing) unmountView(standing);
   installedApps.set(key, record);
@@ -693,26 +787,20 @@ async function installApp(bundleBytes, peeked) {
 
 // ── persistence ────────────────────────────────────────────────────────
 // The signed bundles are all the app state we need; everything else (including protocol
-// routing) derives from them. They're kept in sessionStorage as base64 so a reload restores
-// them, along with the install order and the active app.
+// routing) derives from them. They're kept with this node (`kept`), along with the install
+// order and the active app, so the node has its apps again whenever it starts.
 const appKey = (label) => `${STORE}.app.${label}`;
-const appOrder = () => {
-  try { return JSON.parse(sessionStorage.getItem(`${STORE}.order`) ?? "[]"); } catch { return []; }
-};
+/** The install order, as kept. Read once: this tab alone writes it (`holdNode`). */
+let appOrder = [];
+try { appOrder = JSON.parse((await kept.get(`${STORE}.order`)) ?? "[]"); } catch {}
 
-/** Bytes to base64 (chunked, to stay under argument-count limits). */
-function toBase64(bytes) {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-const fromBase64 = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-
-/** Save `rec` for reloads. If storage is full, say so; the app still runs until reload. */
+/** Keep `rec` with the node. If the store is full, say so; the app still runs until reload. */
 function keepApp(rec) {
   try {
-    sessionStorage.setItem(appKey(rec.key), toBase64(rec.bundleBytes));
-    sessionStorage.setItem(`${STORE}.order`, JSON.stringify([...appOrder().filter((k) => k !== rec.key), rec.key]));
+    kept.set(appKey(rec.key), rec.bundleBytes);
+    const order = [...appOrder.filter((k) => k !== rec.key), rec.key];
+    kept.set(`${STORE}.order`, JSON.stringify(order));
+    appOrder = order;
   } catch (err) {
     shellPrint(`${rec.name} will not be here after a reload: ${err.message}`, "err");
   }
@@ -720,34 +808,33 @@ function keepApp(rec) {
 
 function forgetApp(label) {
   try {
-    sessionStorage.removeItem(appKey(label));
-    sessionStorage.setItem(`${STORE}.order`, JSON.stringify(appOrder().filter((k) => k !== label)));
-    // The seed this app gave goes with it: the tab starts next with a key of its own, as no
-    // app is left to say whose this one is.
-    if (booted?.app === label) {
-      (booted.where === "device" ? localStorage : sessionStorage).removeItem(SEED_STORE);
-    }
+    kept.set(appKey(label), null);
+    const order = appOrder.filter((k) => k !== label);
+    kept.set(`${STORE}.order`, JSON.stringify(order));
+    appOrder = order;
+    // The seed this app gave goes with it: the browser starts next as its own key, as no app
+    // is left to say whose this one is.
+    if (booted?.app === label) localStorage.removeItem(SEED_STORE);
   } catch {}
 }
 
 function keepActiveApp() {
-  try {
-    if (activeAppKey) sessionStorage.setItem(`${STORE}.active`, activeAppKey);
-    else sessionStorage.removeItem(`${STORE}.active`);
-  } catch {}
+  try { kept.set(`${STORE}.active`, activeAppKey); } catch {}
 }
 
 async function restoreInstalledApps() {
   // Read before replaying, which changes the active app.
-  const saved = sessionStorage.getItem(`${STORE}.active`);
+  const saved = await kept.get(`${STORE}.active`);
   // Replaying in install order reproduces the same routing. Each was consented to when first
   // installed, so it's re-admitted with a fresh consent. An upgrade moves an app behind the
   // apps that require it, so one refused is tried again while others still go in.
-  let waiting = appOrder().filter((label) => sessionStorage.getItem(appKey(label)) !== null);
+  let waiting = [...appOrder];
   while (waiting.length > 0) {
     const refused = [];
     for (const label of waiting) {
-      try { await applyAppBundle(fromBase64(sessionStorage.getItem(appKey(label)))); }
+      const bytes = await kept.bytes(appKey(label));
+      if (!bytes) continue;
+      try { await applyAppBundle(bytes); }
       catch (err) { refused.push([label, err]); }
     }
     if (refused.length === waiting.length) {
@@ -913,15 +1000,19 @@ function appRowClaims(li, app) {
     span.append(b, document.createTextNode(` ${value}`));
     line.appendChild(span);
   };
-  if (app.protocols.length === 0 && app.services.length === 0) say("serves", "nothing — receives nothing");
-  for (const proto of app.protocols) if (!app.services.includes(proto)) say("serves", `“${proto}”`);
-  for (const id of app.services) say("serves", `“${id}” to apps on this node`);
-  if (app.requires.length === 0) say("reaches", "nothing");
-  for (const r of app.requires) {
-    if (Object.hasOwn(APP_GRANTS, r)) { say("reaches", APP_GRANTS[r]); continue; }
+  const quoted = (names) => names.map((n) => `“${n}”`).join(", ");
+  // One line each: what it serves to peers, then to apps here; and all it reaches.
+  const peerProtos = app.protocols.filter((p) => !app.services.includes(p));
+  const serves = [];
+  if (peerProtos.length) serves.push(quoted(peerProtos));
+  if (app.services.length) serves.push(`${quoted(app.services)} to apps on this node`);
+  say("serves", serves.length ? serves.join("; ") : "nothing — receives nothing");
+  const reaches = app.requires.map((r) => {
+    if (Object.hasOwn(APP_GRANTS, r)) return APP_GRANTS[r];
     const served = [...installedApps.values()].some((rec) => rec.services.includes(r));
-    say("reaches", `the “${r}” app service${served ? "" : " (not installed)"}`);
-  }
+    return `the “${r}” app service${served ? "" : " (not installed)"}`;
+  });
+  say("reaches", reaches.length ? reaches.join(", ") : "nothing");
   li.appendChild(line);
 }
 
@@ -973,6 +1064,73 @@ function renderAppList() {
   if (pendingOffers.size > 0) renderOfferList();
 }
 
+// ── what this browser keeps ────────────────────────────────────────────
+/** The bytes an app keeps, from its own files. */
+const storedBytes = (fs) => (fs ? fs.list().reduce((n, k) => n + Math.max(0, fs.size(k)), 0) : 0);
+function byteSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1 << 20) return `${(n / 1024).toFixed(0)} KB`;
+  return n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(1)} GB`;
+}
+
+/** The browser said no to `persist()` in this page's life. Chrome answers without asking and
+ *  the same each time, so the button goes until a reload rather than asking again for nothing. */
+let persistDeclined = false;
+
+/** The Network tab's "Kept in this browser": whether what the node keeps lasts, and how much
+ *  each app keeps. Drawn each time the tab is shown. */
+async function renderStore() {
+  const kept = document.getElementById("store-kept");
+  const persistRow = document.getElementById("store-persist-row");
+  const lasting = typeof files.flush === "function";
+  const persisted = lasting && (await navigator.storage?.persisted?.().catch(() => false));
+  const estimate = await navigator.storage?.estimate?.().catch(() => null);
+  const room = estimate
+    ? `: ${byteSize(estimate.usage ?? 0)} of the ${byteSize(estimate.quota ?? 0)} it allows this page`
+    : "";
+  kept.textContent = !lasting
+    ? "Nothing: this browser gives the page no storage, so all of it goes when the tab closes."
+    : persisted ? `Kept until you clear it${room}.`
+    : `Kept, though the browser may clear it when space runs low${room}.` +
+      (persistDeclined ? " The browser declined to promise more: Chrome keeps it for a site you" +
+        " bookmark or install, so do that and ask again after a reload." : "");
+  persistRow.hidden = !lasting || persisted || persistDeclined;
+  const rows = [...installedApps.values()].map((rec) => {
+    const li = document.createElement("li");
+    li.className = "app-row";
+    appRowHead(li, { name: rec.name });
+    appRowMeta(li, [["keeps", byteSize(storedBytes(rec.fs))]]);
+    const actions = document.createElement("div");
+    actions.className = "app-row-buttons";
+    const why = "Delete what it keeps here, and start it afresh";
+    actions.append(iconButton("Clear", () => clearApp(rec.key), why));
+    li.appendChild(actions);
+    return li;
+  });
+  if (rows.length === 0) rows.push(emptyRow("No apps installed yet."));
+  document.getElementById("store-list").replaceChildren(...rows);
+}
+/** Delete what an app keeps in this browser and start it afresh from its bundle, so it holds
+ *  only what it gets back from peers. */
+function clearApp(key) {
+  const rec = installedApps.get(key);
+  if (!rec) return;
+  const held = byteSize(storedBytes(rec.fs));
+  const asked = `Delete the ${held} ${rec.name} keeps in this browser, and start it afresh? ` +
+    "It gets back what peers hold of it.";
+  if (!confirm(asked)) return;
+  void applyAppBundle(rec.bundleBytes, undefined, true).then(() => renderStore(), (err) => {
+    shellPrint(`${rec.name} was not cleared: ${err.message}`, "err");
+  });
+}
+document.getElementById("store-persist").addEventListener("click", () => {
+  const asked = navigator.storage?.persist?.() ?? Promise.resolve(false);
+  void asked.catch(() => false).then((granted) => {
+    if (!granted) persistDeclined = true;
+    return renderStore();
+  });
+});
+
 function removeApp(key) {
   const rec = installedApps.get(key);
   if (!rec) return;
@@ -983,7 +1141,9 @@ function removeApp(key) {
     return why !== null;
   };
   if (refused()) return;
-  if (!confirm(`Remove ${rec.name} ${rec.version}? The app will be uninstalled.`)) return;
+  const held = storedBytes(rec.fs);
+  const deleted = held ? `, and the ${byteSize(held)} it keeps in this browser deleted` : "";
+  if (!confirm(`Remove ${rec.name} ${rec.version}? The app will be uninstalled${deleted}.`)) return;
   void queueAppChange(() => {
     // Replaced while the dialog was open: that's not the app the user chose to remove.
     if (installedApps.get(key) !== rec) {
@@ -993,6 +1153,8 @@ function removeApp(key) {
     if (refused()) return;
     // Uninstall drops the label's slot: its protocol claims and guest realm (§12.5).
     shell.uninstall(key);
+    // What it kept goes with it: the store is the node's apps', not a place apps leave things.
+    for (const k of rec.fs?.list() ?? []) rec.fs.delete(k);
     installedApps.delete(key);
     unmountView(rec);
     if (activeAppKey === key) showNoApp();
@@ -1155,42 +1317,43 @@ async function tellBooted(rec) {
   catch (err) { shellPrint(`${rec.name}: ${err.message}`, "err"); }
 }
 
-/** An app asks to restart the tab as the node `msg.seed` gives, or, for null, as one of its
- *  own again. The user decides: the key is who this node is to every peer and app. */
+/** An app asks to restart the browser's node as the one `msg.seed` gives, or, for null, as
+ *  the browser's own again. The user decides: the key is who this node is to every peer and
+ *  app. */
 function bootFromSeed(rec, msg) {
   const seed = msg.seed;
   const note = msg.note instanceof Uint8Array ? msg.note : new Uint8Array(0);
   // A boot not done is never silent: the view is told why (`boot-refused`), as the log is.
   const refuse = (why) => {
-    shellPrint(`${rec.name} asked to change this tab's key, but ${why}.`, "sys");
+    shellPrint(`${rec.name} asked to change this browser's key, but ${why}.`, "sys");
     rec.frame?.contentWindow.postMessage({ type: "boot-refused", why }, "*");
   };
   if (seed !== null && !(seed instanceof Uint8Array && seed.length === 32)) return refuse("its seed is not 32 bytes");
   if (note.length > MAX_BOOT_NOTE) return refuse(`its note is ${note.length} bytes, over the ${MAX_BOOT_NOTE} this shell keeps`);
   // An empty note is what an app hears of a key it gave no seed of.
   if (seed && note.length === 0) return refuse("its note is empty, which would say the key is not its");
-  if (seed === null && !booted) return refuse("this tab's key is its own already");
+  if (seed === null && !booted) return refuse("this browser's key is its own already");
   // Only from a click: otherwise a view could hold the shell in one confirm after another.
   if (!navigator.userActivation.isActive) return refuse("not from a click, so you were not asked");
   const key = seed && toHex(deriveNodeKey(sodium, seed).publicKey);
   const asked = seed
-    ? `${rec.name} asks to restart this tab as the node key ${key.slice(0, 8)}…, from a seed it gives` +
-      `${msg.remember ? ", kept on this device" : ", kept for this tab"}. Peers and apps will know this tab by that key.`
-    : `${rec.name} asks to restart this tab with a key of its own, forgetting the one its seed gave.`;
+    ? `${rec.name} asks to restart this browser as the node key ${key.slice(0, 8)}…, ` +
+      "from a seed it gives, kept on this device. Peers and apps will know this browser by that key."
+    : `${rec.name} asks to restart this browser as its own key, ` +
+      "forgetting the seed it gave and what was kept for it.";
   if (!confirm(asked)) return refuse("you declined");
   forgetSeed();
   if (seed) {
     const keep = { seed: toHex(seed), app: rec.key, note: toHex(note) };
-    (msg.remember ? localStorage : sessionStorage).setItem(SEED_STORE, JSON.stringify(keep));
+    localStorage.setItem(SEED_STORE, JSON.stringify(keep));
   }
-  location.reload();
+  void restart();
 }
 
-/** Back to a key of the tab's own: the seed and the key it gave are forgotten. */
+/** Back to the browser's own key. The store of the node the seed gave goes at the next start,
+ *  as any but the browser's own and the current seed's do. */
 function forgetSeed() {
-  sessionStorage.removeItem(SEED_STORE);
   localStorage.removeItem(SEED_STORE);
-  sessionStorage.removeItem("shell.identity");
 }
 
 /** Whether `bytes` spans its whole buffer, so transferring the buffer exposes nothing else. */
@@ -1276,7 +1439,7 @@ function connectPeer(key, field) {
 async function setMyContact(secret) {
   const now = await peers.net(new OpArgs("contact").blob(secret ?? new Uint8Array(0)));
   myContactSecret = now.length > 0 ? now : null;
-  sessionStorage.setItem("shell.contactSecret", secret ? toHex(secret) : "open");
+  kept.set("shell.contactSecret", secret ? toHex(secret) : "open");
   updateContactHint();
 }
 
@@ -1664,8 +1827,8 @@ async function disconnectRelay() {
   const left = peers.leaveRelay();
   showRelayButton();
   // Don't reconnect after a reload either.
-  sessionStorage.removeItem("shell.relayUrl");
-  sessionStorage.removeItem("shell.relaySecret");
+  kept.set("shell.relayUrl", null);
+  kept.set("shell.relaySecret", null);
   await left;
   showRelayState(0);
   shellPrint("Disconnected from the relay.", "sys");
@@ -1710,10 +1873,10 @@ function showRelayState(state) {
     shellPrint(`Relay link up — ${roomsLabel()}.`, "sys");
     showConnected();
     // Save the relay so a reload reconnects (and rejoins rooms) automatically.
-    sessionStorage.setItem("shell.relayUrl", relayJoin.base);
+    kept.set("shell.relayUrl", relayJoin.base);
     // The relay secret is saved and cleared together with the relay.
-    if (relaySecret) sessionStorage.setItem("shell.relaySecret", relaySecret);
-    else sessionStorage.removeItem("shell.relaySecret");
+    if (relaySecret) kept.set("shell.relaySecret", relaySecret);
+    else kept.set("shell.relaySecret", null);
   } else {
     relayStatus.textContent = "unreachable — retrying";
     setRelayPill("err", "relay down");
@@ -1904,8 +2067,8 @@ function followPeers() {
 
 // Restore the relay, rooms and secrets saved in this tab, and reconnect. Rejoining a room
 // announces our key, and its members link to the reloaded tab.
-const savedRelayUrl = sessionStorage.getItem("shell.relayUrl");
-const savedRelaySecret = sessionStorage.getItem("shell.relaySecret");
+const savedRelayUrl = await kept.get("shell.relayUrl");
+const savedRelaySecret = await kept.get("shell.relaySecret");
 relayUrlInput.placeholder = relayUrlHint();
 if (savedRelayUrl) relayUrlInput.value = savedRelayUrl;
 if (savedRelaySecret) relaySecretInput.value = savedRelaySecret;
@@ -1913,7 +2076,7 @@ if (savedRelaySecret) relaySecretInput.value = savedRelaySecret;
 myContactSecret = await peers.net(new OpArgs("contact")).then((s) => (s.length > 0 ? s : null));
 if (myContactSecret) contactInput.value = toHex(myContactSecret);
 let savedRooms = [];
-try { savedRooms = JSON.parse(sessionStorage.getItem("shell.rooms") ?? "[]"); } catch {}
+try { savedRooms = JSON.parse((await kept.get("shell.rooms")) ?? "[]"); } catch {}
 
 // Apply a followed link (join its room, add its contact), then strip it from the address
 // bar so a contact secret doesn't linger there.

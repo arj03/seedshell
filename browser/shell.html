@@ -55,6 +55,16 @@
 </head>
 <body>
 
+<!-- Shown while another tab runs this browser's node (shell.js `holdNode`). -->
+<div id="parked" class="parked" hidden>
+  <div class="parked-card">
+    <h2>This browser's node is open in another tab</h2>
+    <p>One tab runs it at a time, so what it keeps is written in one place. This tab takes over
+      by itself when that one closes.</p>
+    <button id="parked-take" class="primary" type="button">Use it here</button>
+  </div>
+</div>
+
 <header class="topbar">
   <div class="brand">
     <svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -244,9 +254,25 @@
         <div class="row" id="key-own-row" hidden>
           <button id="key-own" type="button">Use a key of its own</button>
         </div>
-        <p class="hint subtle">An app may ask to restart this tab as the node a seed of its own
-          gives, as the Persona app does to boot it as a persona that outlives keys. You are
-          asked first: the key is who this tab is to every peer and app.</p>
+        <p class="hint subtle">An app may ask to restart this browser as the node a seed of its
+          own gives, as the Persona app does to boot it as a persona that outlives keys. You are
+          asked first: the key is who this browser is to every peer and app.</p>
+      </div>
+    </section>
+
+    <section class="step">
+      <header class="step-head">
+        <span class="step-pip">▤</span>
+        <h3 class="step-title">Kept in this browser</h3>
+      </header>
+      <div class="step-body">
+        <p class="hint subtle" id="store-kept"></p>
+        <ul id="store-list" class="app-list"></ul>
+        <div class="row" id="store-persist-row" hidden>
+          <button id="store-persist" type="button">Ask the browser to keep it</button>
+        </div>
+        <p class="hint subtle">Each app keeps its own, and no app reaches another's. What is kept
+          here is also kept by peers, as each app says in its own view.</p>
       </div>
     </section>
 
@@ -299,6 +325,8 @@
     "seedkernel-wasm/bundle":        "./vendor/seedkernel/host/bundle.js",
     "seedkernel-wasm/op-frame":      "./vendor/seedkernel/host/op-frame.js",
     "seedkernel-wasm/subkeys":       "./vendor/seedkernel/host/subkeys.js",
+    "seedkernel-wasm/fs-idb":        "./vendor/seedkernel/services/fs-idb.js",
+    "seedkernel-wasm/fs-memory":     "./vendor/seedkernel/services/fs-memory.js",
     "seedrelay/rooms":               "./vendor/seedrelay/rooms.mjs"
   }
 }

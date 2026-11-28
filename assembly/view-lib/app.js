@@ -17,11 +17,10 @@
 //   app.nameOf(key)                a peer's (or this node's) nick, or the start of its key
 //   app.keysOf(seeds)              the public node keys 32-byte master seeds give, each
 //                                  [ed pk 32][ml pk 1952]: a promise, from the shell's crypto
-//   app.boot(seed, note, { remember })
-//                                  ask the shell to restart this tab as the node `seed` gives,
-//                                  keeping `note`, not empty, for this app; `seed` null goes
-//                                  back to a key of the tab's own. Only from a click; the
-//                                  user is asked first
+//   app.boot(seed, note)           ask the shell to restart the browser as the node `seed`
+//                                  gives, keeping `note`, not empty, for this app; `seed`
+//                                  null goes back to the browser's own key. Only from a
+//                                  click; the user is asked first
 //
 // The view side of guest-lib/room-pipe.js:
 //
@@ -127,8 +126,8 @@ const app = (() => {
       keyAsks.set(id, { resolve, reject });
       post({ type: "keys", id, seeds: seeds.map(bytesOf) });
     }),
-    boot: (seed, note = new Uint8Array(0), { remember = false } = {}) =>
-      post({ type: "boot", seed: seed === null ? null : bytesOf(seed), note: bytesOf(note), remember: !!remember }),
+    boot: (seed, note = new Uint8Array(0)) =>
+      post({ type: "boot", seed: seed === null ? null : bytesOf(seed), note: bytesOf(note) }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.
     cast: (room, ...parts) => { call([ASK_CAST], fromHex(room), ...parts).catch(() => {}); },
     tell: (room, to, ...parts) => { call([ASK_TELL], fromHex(to), fromHex(room), ...parts).catch(() => {}); },
