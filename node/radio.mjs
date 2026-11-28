@@ -2,7 +2,7 @@
 // it. Whoever is in the room looks through that music from jam's view, and plays from it.
 //
 //   npm run radio -- <music directory> --relay <ws://<relay key>.<secret>@host:port> [--room <name>]
-//                    [--relay-secret <secret>] [--nick <name>] [--key <file>]
+//                    [--relay-secret <secret>] [--key <file>]
 //
 //   npm run radio -- ~/Music --relay ws://<relay key>.<secret>@localhost:8080 --room cats
 //
@@ -33,11 +33,11 @@ const AUDIO = /\.(flac|ogg|oga)$/i;
 function usage(why) {
   if (why) console.error(`radio: ${why}`);
   console.error("usage: npm run radio -- <music directory> --relay <ws://<relay key>.<secret>@host:port> [--room <name>]\n" +
-    "                         [--relay-secret <secret>] [--nick <name>] [--key <file>]");
+    "                         [--relay-secret <secret>] [--key <file>]");
   process.exit(2);
 }
 
-const flags = { room: "global", relay: null, "relay-secret": null, nick: "radio", key: "radio.key" };
+const flags = { room: "global", relay: null, "relay-secret": null, key: "radio.key" };
 let dir = null;
 for (let args = process.argv.slice(2), i = 0; i < args.length; i++) {
   const name = args[i].startsWith("--") ? args[i].slice(2) : null;
@@ -129,7 +129,6 @@ console.log(`the radio plays from ${dir}`);
 const node = await hostApp({
   sodium,
   identity: identityAt(resolve(flags.key)),
-  nick: flags.nick,
   relay: `${relay.protocol}//${relay.username}@${relay.host}`,
   relaySecret: flags["relay-secret"],
   rooms: [flags.room],

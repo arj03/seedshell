@@ -19,8 +19,8 @@
 //                  a frame as the module drew it: a peer's, as a render, or this node's
 //                  own, as the answer to the call that sent it
 //
-// What a peer is called is not in a frame. A nick is the shell's: this node's own is set
-// on its Network tab, and every peer's arrives in the context.
+// What a peer is called is not in a frame. A nick is a names app's, such as a persona app,
+// and this node's and every peer's arrive in the context; with none, a key.
 //
 // Conversations. A ROOM message (type 5/6) names its room in its body and goes to that
 // room's members; the guest draws one only from a peer who is in that room. A DIRECT chat
@@ -343,7 +343,7 @@ function onContext(ctx) {
     myNick = ctx.nick;
     if (!first) sayNick(ctx.me, myNick, true);
   }
-  meLabel.textContent = myNick ? `${myNick} (${short(me)})` : `${short(me)} — set a nick on the Network tab`;
+  meLabel.textContent = myNick ? `${myNick} (${short(me)})` : short(me);
   // A room this node left takes its conversation with it.
   for (const c of [...convs.values()]) if (c.kind === "room" && !rooms.has(c.name)) closeConv(c);
   if (!active && rooms.size > 0) openConv(roomKey([...rooms.keys()][0]));

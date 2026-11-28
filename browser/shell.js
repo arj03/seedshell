@@ -17,7 +17,7 @@ import { RtcNetwork } from "seedkernel-wasm/net-rtc";
 import { combineChannels } from "seedkernel-wasm/socket-seam";
 import { Peers, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
 import { MediaCalls } from "./media-rtc.js";
-import { APP_GRANTS, APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, admitGate, appFacts, bundleDigest, toHex, fromHex } from "./app-api.js";
+import { APP_GRANTS, APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal, toHex, fromHex } from "./app-api.js";
 import { guardView } from "./view-guard.js";
 import { CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SHELL_OP_OFFER } from "./shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "./shell-bundle.js";
@@ -38,8 +38,6 @@ const contactSetBtn = document.getElementById("set-contact");
 const contactNewBtn = document.getElementById("new-contact");
 const contactCopyBtn = document.getElementById("copy-contact");
 const contactHint = document.getElementById("contact-hint");
-const nickInput = document.getElementById("nick");
-const nickSetBtn = document.getElementById("set-nick");
 const relayStatus = document.getElementById("relay-status");
 const peerListEl = document.getElementById("peer-list");
 const appStatus = document.getElementById("app-status");
@@ -252,6 +250,7 @@ const { shell } = await host.standUp({
 const peers = new Peers({
   shell, identity: myKeys, sodium,
   tell: tellPage,
+  names: () => askNames(),
   changed: () => followPeers(),
   onRooms: (renamed) => {
     if (renamed) sessionStorage.setItem("shell.rooms", JSON.stringify([...peers.rooms.keys()]));
@@ -259,7 +258,6 @@ const peers = new Peers({
   },
   onRefused: (name) => shellPrint(`Room ${friendlyRoom(name)} is full; try again later.`, "err"),
 });
-peers.setNick(sessionStorage.getItem("shell.nick") ?? "");
 try {
   for (const [key, secret] of Object.entries(JSON.parse(sessionStorage.getItem("shell.contacts") ?? "{}"))) {
     if (HEX32_RE.test(key)) peers.contacts.set(key, HEX32_RE.test(secret) ? fromHex(secret) : null);
@@ -305,12 +303,6 @@ async function tellPage(peerId, notice) {
 function onPageNotice(from, bytes) {
   let msg;
   try { msg = JSON.parse(new TextDecoder().decode(bytes)); } catch { return; }
-  if (typeof msg?.nick === "string") {
-    peers.heardNick(from, msg.nick);
-    renderRoomList();
-    followPeers();
-    return;
-  }
   if (typeof msg?.peer !== "boolean") return;
   const theirs = typeof msg.secret === "string" && HEX32_RE.test(msg.secret) ? fromHex(msg.secret) : null;
   if (msg.peer && !peers.contacts.has(from)) {
@@ -505,7 +497,23 @@ async function tellContext(rec) {
     // Not delivered: forget it, so the next `postContext` tries again.
     if (rec.ctx === json) rec.ctx = null;
     return new Uint8Array(0);
+  } finally {
+    // What a names app calls peers may change with who is linked.
+    if (servesNames(rec)) void peers.rename();
   }
+}
+
+// ── nicks ───────────────────────────────────────────────────────────────
+// Nicks are the app's that serves `names` (app-api.js `NAMES_SERVICE`); with none, nobody
+// has one. `peers.rename` asks it, through `askNames`.
+
+const servesNames = (rec) => rec.speaksShell && rec.services.includes(NAMES_SERVICE);
+
+async function askNames() {
+  const rec = [...installedApps.values()].find(servesNames);
+  if (!rec) return null;
+  try { return await invokeApp(rec, APP_OP_NAMES, new Uint8Array(0)); }
+  catch (err) { shellPrint(`${rec.name}: ${err.message}`, "err"); throw err; }
 }
 
 /** Send the context to every app whose guest hasn't seen this version of it, and forward
@@ -622,6 +630,10 @@ async function installApp(bundleBytes, peeked) {
   // Taking over a label takes its data too. Same author = upgrade; a different author's
   // bundle under the same label needs explicit confirmation.
   const standing = installedApps.get(key);
+  // An app goes in only once the app services it requires are served, and never takes a
+  // service away from an app that stands on it.
+  const refusal = installRefusal(peeked, installedApps.values(), standing ?? null);
+  if (refusal) throw new Error(refusal);
   if (standing && toHex(standing.authorPk) !== toHex(peeked.authorPk)
       && !confirm(`Replace ${standing.name} ${standing.version} with ${peeked.name} ${peeked.version} ` +
         `by a different author (${toHex(peeked.authorPk).slice(0, 12)}…)?`)) {
@@ -655,7 +667,11 @@ async function installApp(bundleBytes, peeked) {
       replaces: standing ? key : undefined,
       // The guest's answer to a one-way peer frame is render bytes for this app's view; its
       // answer to a request is the peer's reply, and the view never sees it (§12.10).
-      onInbound: (claim, from, answer, oneWay) => { if (oneWay) deliverRender(record, answer, { fromPeer: true }); },
+      onInbound: (claim, from, answer, oneWay) => {
+        if (!oneWay) return;
+        deliverRender(record, answer, { fromPeer: true });
+        if (servesNames(record)) void peers.rename();
+      },
     });
   } finally {
     pendingApprovals.delete(peeked.hash);
@@ -670,6 +686,8 @@ async function installApp(bundleBytes, peeked) {
   keepApp(record);
   renderAppList();
   void tellBooted(record);
+  // A names app replaced by one that no longer names takes its nicks with it.
+  if (standing && servesNames(standing)) void peers.rename();
   return record;
 }
 
@@ -723,12 +741,20 @@ async function restoreInstalledApps() {
   // Read before replaying, which changes the active app.
   const saved = sessionStorage.getItem(`${STORE}.active`);
   // Replaying in install order reproduces the same routing. Each was consented to when first
-  // installed, so it's re-admitted with a fresh consent.
-  for (const label of appOrder()) {
-    const b64 = sessionStorage.getItem(appKey(label));
-    if (!b64) continue;
-    try { await applyAppBundle(fromBase64(b64)); }
-    catch (err) { shellPrint(`Could not restore an app: ${err.message}`, "err"); }
+  // installed, so it's re-admitted with a fresh consent. An upgrade moves an app behind the
+  // apps that require it, so one refused is tried again while others still go in.
+  let waiting = appOrder().filter((label) => sessionStorage.getItem(appKey(label)) !== null);
+  while (waiting.length > 0) {
+    const refused = [];
+    for (const label of waiting) {
+      try { await applyAppBundle(fromBase64(sessionStorage.getItem(appKey(label)))); }
+      catch (err) { refused.push([label, err]); }
+    }
+    if (refused.length === waiting.length) {
+      for (const [, err] of refused) shellPrint(`Could not restore an app: ${err.message}`, "err");
+      break;
+    }
+    waiting = refused.map(([label]) => label);
   }
   if (saved && installedApps.has(saved)) setActiveApp(saved);
 }
@@ -873,8 +899,9 @@ function appRowMeta(li, pairs) {
 
 /** What the bundle serves (claimed protocols and local services, §12.10) and reaches
  *  (`requires`, §12.2), from its signed manifest. On an offer row, this is exactly what
- *  Install grants. A service it reaches that no installed app serves is said to be missing:
- *  its calls fail until one is installed. */
+ *  Install grants. A protocol named as a service it also serves is said once, as the
+ *  service. A service it reaches that no installed app serves is said to be missing, and
+ *  the app is not installed until one is (`installRefusal`). */
 function appRowClaims(li, app) {
   const line = document.createElement("div");
   line.className = "app-row-meta";
@@ -887,7 +914,7 @@ function appRowClaims(li, app) {
     line.appendChild(span);
   };
   if (app.protocols.length === 0 && app.services.length === 0) say("serves", "nothing — receives nothing");
-  for (const proto of app.protocols) say("serves", `“${proto}”`);
+  for (const proto of app.protocols) if (!app.services.includes(proto)) say("serves", `“${proto}”`);
   for (const id of app.services) say("serves", `“${id}” to apps on this node`);
   if (app.requires.length === 0) say("reaches", "nothing");
   for (const r of app.requires) {
@@ -942,11 +969,20 @@ function renderAppList() {
       ],
     });
   }));
+  // What an offer needs may be installed now, or gone.
+  if (pendingOffers.size > 0) renderOfferList();
 }
 
 function removeApp(key) {
   const rec = installedApps.get(key);
   if (!rec) return;
+  // An app another stands on stays until that one goes.
+  const refused = () => {
+    const why = removalRefusal(rec, installedApps.values());
+    if (why) showAppsNotice(`${rec.name} was not removed: ${why}.`, "err");
+    return why !== null;
+  };
+  if (refused()) return;
   if (!confirm(`Remove ${rec.name} ${rec.version}? The app will be uninstalled.`)) return;
   void queueAppChange(() => {
     // Replaced while the dialog was open: that's not the app the user chose to remove.
@@ -954,6 +990,7 @@ function removeApp(key) {
       shellPrint(`${rec.name} ${rec.version} was replaced meanwhile, so it was not removed.`, "err");
       return;
     }
+    if (refused()) return;
     // Uninstall drops the label's slot: its protocol claims and guest realm (§12.5).
     shell.uninstall(key);
     installedApps.delete(key);
@@ -961,16 +998,28 @@ function removeApp(key) {
     if (activeAppKey === key) showNoApp();
     forgetApp(key);
     renderAppList();
+    if (servesNames(rec)) void peers.rename();
   });
 }
 
 function renderOfferList() {
   offersSection.hidden = pendingOffers.size === 0;
-  offerListEl.replaceChildren(...[...pendingOffers].map(([hash, offer]) => appRow(offer.peeked, {
-    className: "app-row offer-row",
-    from: offer.fromPkHex,
-    buttons: [["Install", "icon primary", () => acceptOffer(hash)], ["Dismiss", "icon", () => dismissOffer(hash)]],
-  })));
+  offerListEl.replaceChildren(...[...pendingOffers].map(([hash, offer]) => {
+    // Install waits until what the app needs is installed.
+    const why = installRefusal(offer.peeked, installedApps.values(), installedApps.get(offer.peeked.key) ?? null);
+    const row = appRow(offer.peeked, {
+      className: "app-row offer-row",
+      from: offer.fromPkHex,
+      buttons: [["Install", "icon primary", () => acceptOffer(hash), why !== null], ["Dismiss", "icon", () => dismissOffer(hash)]],
+    });
+    if (why) {
+      const note = document.createElement("div");
+      note.className = "app-row-meta";
+      note.textContent = `Not yet: ${why}.`;
+      row.insertBefore(note, row.lastChild);
+    }
+    return row;
+  }));
 }
 
 // ── drag-drop + file picker plumbing ───────────────────────────────────
@@ -1045,6 +1094,9 @@ window.addEventListener("message", (ev) => {
     invokeApp(rec, APP_OP_UI, msg.bytes).then((payload) => answer({ payload }, ownsBuffer(payload) ? [payload.buffer] : []), (err) => {
       shellPrint(`${rec.name}: ${err.message}`, "err");
       answer({ error: err.message });
+    }).finally(() => {
+      // A names app's view may have set what this node is called.
+      if (servesNames(rec)) void peers.rename();
     });
     return;
   }
@@ -1108,20 +1160,22 @@ async function tellBooted(rec) {
 function bootFromSeed(rec, msg) {
   const seed = msg.seed;
   const note = msg.note instanceof Uint8Array ? msg.note : new Uint8Array(0);
-  if (seed !== null && !(seed instanceof Uint8Array && seed.length === 32)) return;
-  if (note.length > MAX_BOOT_NOTE) return;
-  if (seed === null && !booted) return;
+  // A boot not done is never silent: the view is told why (`boot-refused`), as the log is.
+  const refuse = (why) => {
+    shellPrint(`${rec.name} asked to change this tab's key, but ${why}.`, "sys");
+    rec.frame?.contentWindow.postMessage({ type: "boot-refused", why }, "*");
+  };
+  if (seed !== null && !(seed instanceof Uint8Array && seed.length === 32)) return refuse("its seed is not 32 bytes");
+  if (note.length > MAX_BOOT_NOTE) return refuse(`its note is ${note.length} bytes, over the ${MAX_BOOT_NOTE} this shell keeps`);
+  if (seed === null && !booted) return refuse("this tab's key is its own already");
   // Only from a click: otherwise a view could hold the shell in one confirm after another.
-  if (!navigator.userActivation.isActive) {
-    shellPrint(`${rec.name} asked to change this tab's key, but not from a click, so you were not asked.`, "sys");
-    return;
-  }
+  if (!navigator.userActivation.isActive) return refuse("not from a click, so you were not asked");
   const key = seed && toHex(deriveNodeKey(sodium, seed).publicKey);
   const asked = seed
     ? `${rec.name} asks to restart this tab as the node key ${key.slice(0, 8)}…, from a seed it gives` +
       `${msg.remember ? ", kept on this device" : ", kept for this tab"}. Peers and apps will know this tab by that key.`
     : `${rec.name} asks to restart this tab with a key of its own, forgetting the one its seed gave.`;
-  if (!confirm(asked)) { shellPrint(`Declined: ${rec.name} asked to change this tab's key.`, "sys"); return; }
+  if (!confirm(asked)) return refuse("you declined");
   forgetSeed();
   if (seed) {
     const keep = { seed: toHex(seed), app: rec.key, note: toHex(note) };
@@ -1149,22 +1203,6 @@ const ownsBuffer = (bytes) => bytes.byteOffset === 0 && bytes.byteLength === byt
 // The relay secret (seedrelay's `--secret`) belongs to the relay operator, so it is never
 // put in shared links.
 // ---------------------------------------------------------------------------
-
-// Nicks belong to the shell, not to apps. Shells exchange them over shell/v1 and every app
-// reads them from the context, so a name is the same everywhere.
-
-/** Set our nick ("" for none). Peers and apps are told. */
-function setMyNick(nick) {
-  peers.setNick(nick);
-  if (peers.nick) sessionStorage.setItem("shell.nick", peers.nick);
-  else sessionStorage.removeItem("shell.nick");
-  nickInput.value = peers.nick;
-  postContext();
-  shellPrint(peers.nick ? `You are now known as ${peers.nick}.` : "You no longer have a nick.", "sys");
-}
-nickInput.value = peers.nick;
-nickSetBtn.addEventListener("click", () => setMyNick(nickInput.value));
-onEnter(nickInput, () => setMyNick(nickInput.value));
 
 /** Make `key` a contact (secret or null). It's told once linked, so it adds us back;
  *  `tell: false` when it told us first. */

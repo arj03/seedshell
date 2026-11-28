@@ -16,7 +16,7 @@
 //
 // The body passes through untouched: which room a message is in, or who a direct one is
 // for, is the view's to read, like the body of any other frame. What a sender is called is
-// not in a frame or a render: a nick is the shell's, and the view reads it out of the
+// not in a frame or a render: a nick is the names app's, which the view reads out of the
 // node's context.
 
 // The layout literal: the guest puts the 32-byte sender pk in front.

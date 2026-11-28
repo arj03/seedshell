@@ -1,6 +1,6 @@
-// Who a shell is linked to, and why: the relay, the rooms and their members, contacts and
-// nicks. Used by both the page (shell.js) and the headless shell (node/shell.mjs); nothing
-// here touches the DOM.
+// Who a shell is linked to, and why: the relay, the rooms and their members, and contacts,
+// with the nicks the names app gives (app-api.js `NAMES_SERVICE`). Used by both the page
+// (shell.js) and the headless shell (node/shell.mjs); nothing here touches the DOM.
 //
 // The transport guest owns the actual links. We send it ops through `shell.call` (§12.10),
 // encoded with seedkernel's `OpArgs`, and it reports back via `onStatus` (`status` here).
@@ -19,14 +19,11 @@
 
 import { OpArgs } from "seedkernel-wasm/op-frame";
 import { roomClient, roomId, roomSecret } from "seedrelay/rooms";
-import { NET_PROTO, contextJson, toHex, fromHex } from "./app-api.js";
+import { NET_PROTO, contextJson, readNames, toHex, fromHex } from "./app-api.js";
 
 /** The most rooms whose secrets the transport answers to (seedkernel's `secrets`), and the
  *  most a relay seats one link in. */
 const MAX_ROOM_SECRETS = 16;
-
-/** Maximum nick length, ours or a peer's. */
-export const MAX_NICK = 32;
 
 /** Valid room names: URL-safe, 1–128 chars. The relay only ever sees a hash of the name. */
 export const ROOM_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -41,15 +38,18 @@ const EMPTY = new Uint8Array(0);
 
 export class Peers {
   /**
-   * `shell` is the node, `identity` its keypair. `tell(key, bytes)` sends a shell/v1 notice and resolves to whether the peer's
-   * shell got it. Callbacks: `changed()` whenever peer state may have changed;
-   * `onRooms(renamed)` when room membership changed (`renamed` if the set of rooms did too);
+   * `shell` is the node, `identity` its keypair. `tell(key, bytes)` sends a shell/v1 notice
+   * and resolves to whether the peer's shell got it. `names()` resolves to the names app's
+   * answer (app-api.js `readNames`), null if no app serves names, or rejects to keep the
+   * nicks as they are. Callbacks: `changed()` whenever peer state may have changed;
+   * `onRooms(renamed)` when room membership or a nick changed (`renamed` if the set of rooms
+   * did too);
    * `onRefused(name)` when the relay refused a room, which is then left.
    */
-  constructor({ shell, identity, tell, changed = () => {}, onRooms = () => {}, onRefused = () => {} }) {
-    Object.assign(this, { shell, identity, tell, changed, onRooms, onRefused });
+  constructor({ shell, identity, tell, names = async () => null, changed = () => {}, onRooms = () => {}, onRefused = () => {} }) {
+    Object.assign(this, { shell, identity, tell, names, changed, onRooms, onRefused });
     this.me = toHex(identity.publicKey);
-    /** This node's nick, or "". */
+    /** This node's nick, or "": the names app's word (`names`), not the shell's. */
     this.nick = "";
     /** Joined rooms by name: `{ id, members }`, with the relay room id in hex and the
      *  member keys the room client last reported. */
@@ -58,17 +58,17 @@ export class Peers {
     this.contacts = new Map();
     /** Peers we want linked (room-mates and contacts): key hex → dial state (`dial`). */
     this.wanted = new Map();
-    /** Peer nicks: key hex → nick (self-chosen, unverified). */
+    /** Peer nicks: key hex → nick, as the names app gives them. */
     this.nicks = new Map();
+    /** Whether `rename` is asking, and whether to ask once more after. */
+    this.naming = false;
+    this.nameAgain = false;
     /** `{ origin, relaySecret, client }` for the current relay, or null. */
     this.relay = null;
     /** Relay state from the transport: 0 none, 1 registered, 2 redialing. */
     this.relayState = 0;
     /** Linked peers from the transport: key hex → whether the link is direct WebRTC. */
     this.linked = new Map();
-    /** Linked peers that have been sent our nick. Pruned to the linked set, so a peer that
-     *  reconnects is told again. */
-    this.nickTold = new Set();
   }
 
   /** Call a transport op. */
@@ -145,14 +145,12 @@ export class Peers {
   }
 
   /** React to a change in links, relay state or wanted peers (event-driven, no timers):
-   *  dial wanted peers that aren't linked, unless they already went silent, and send our
-   *  nick to newly linked peers. */
+   *  dial wanted peers that aren't linked, unless they already went silent. */
   follow() {
     for (const [key, w] of this.wanted) {
       if (this.linked.has(key)) w.silent = false;
       else if (this.relay && this.relayState === 1 && !w.silent && !w.calling) void this.dial(key, w);
     }
-    this.tellNick();
     this.changed();
   }
 
@@ -192,28 +190,26 @@ export class Peers {
 
   // ── nicks ──────────────────────────────────────────────────────────────────
 
-  /** Set our nick ("" for none) and re-send it to every linked peer. */
-  setNick(nick) {
-    this.nick = nick.trim().slice(0, MAX_NICK);
-    this.nickTold.clear();
-    this.tellNick();
-  }
-
-  /** Record a peer's nick ("" clears it). */
-  heardNick(key, nick) {
-    if (nick) this.nicks.set(key, nick.slice(0, MAX_NICK)); else this.nicks.delete(key);
-  }
-
-  /** Send our nick to each linked peer that hasn't had it. Marked as told before sending, so
-   *  it isn't sent twice, and unmarked if delivery fails. */
-  tellNick() {
-    for (const key of [...this.nickTold]) if (!this.linked.has(key)) this.nickTold.delete(key);
-    const notice = new TextEncoder().encode(JSON.stringify({ nick: this.nick }));
-    for (const key of this.linked.keys()) {
-      if (this.nickTold.has(key)) continue;
-      this.nickTold.add(key);
-      void this.tell(key, notice).catch(() => false).then((told) => { if (!told) this.nickTold.delete(key); });
-    }
+  /** Ask the names app again (`names`). A nick that changed is news to the room list and the
+   *  context. One ask at a time: a reason to ask meanwhile asks once more after. */
+  async rename() {
+    if (this.naming) { this.nameAgain = true; return; }
+    this.naming = true;
+    try {
+      do {
+        this.nameAgain = false;
+        let said;
+        try { said = await this.names(); } catch { continue; }
+        const { nick, nicks } = said ? readNames(said, this.me) : { nick: "", nicks: new Map() };
+        const same = nick === this.nick && nicks.size === this.nicks.size
+          && [...nicks].every(([key, called]) => this.nicks.get(key) === called);
+        if (same) continue;
+        this.nick = nick;
+        this.nicks = nicks;
+        this.onRooms(false);
+        this.changed();
+      } while (this.nameAgain);
+    } finally { this.naming = false; }
   }
 
   // ── the relay and its rooms ────────────────────────────────────────────────

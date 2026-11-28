@@ -53,7 +53,7 @@ One file beside the app's sources. Every path in it is relative to it, and only 
 | `name`, `version`, `description` | What the app's row in the shell says. The name is the label unless given. |
 | `protocols` | The protocol ids the app claims. A peer's frame under one of them reaches its guest, and they are the only ids its guest may send under. The builder tells the guest them too, as `APP.protocols`, since a guest is handed its config and not its manifest's claims. Left out, the one id the label spells, which is what chat and jam claim. |
 | `services` | The local service ids the app claims: other apps on the node that require one of them call its guest. Each id has one holder on a node. May be left out. |
-| `requires` | Everything its guest reaches: `_net` (the network), `identity` (signing as this node, in its own scope), `fs` (a keyspace of its own), `timer` (one wake), or a service id another app claims. The shell grants no other host service, and the consent row shows the list, saying of a service when nothing installed serves it. Left out, `_net`. |
+| `requires` | Everything its guest reaches: `_net` (the network), `identity` (signing as this node, in its own scope), `fs` (a keyspace of its own), `timer` (one wake), or a service id another app claims. The shell grants no other host service, and the consent row shows the list. An app reaching another app's service is installed only once an app serving it is, and an app another stands on is removed only after it. Left out, `_net`. |
 | `guest` | The guest's source files, joined in order behind seedkernel's op-frame. A library two apps share is one more path. Left out, the guest is the room pipe: the three files in `assembly/guest-lib/`, which are a guest by themselves. |
 | `ui` | The view, an HTML page, with any stylesheets and scripts it names. Left out for an app with nothing to show. |
 | `modules` | Pure WASM modules, by the name the guest calls each: a built `.wasm`, or an AssemblyScript entry (`.ts`), which the builder compiles. May be left out. |
@@ -79,6 +79,7 @@ things and reads none of the answers. Each answer goes to the view, to the peer 
 | The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, when the context changes, and when the view says it is ready. | Render bytes too. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
 | The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view). Only to that app. | After each boot, and each install of it. | Render bytes. |
+| The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick }`: what it calls this node and each peer it can name. The shell puts them in the context (`nick`, `nicks`). |
 | Another app | `onApp(app id, bytes)` under a service the app claims. | When that app calls. | The **answer** to that call, which goes back to that app's guest and nowhere else. |
 
 The shell calls only a guest whose bundle has a `shell` entry, so the last row is the only
@@ -139,16 +140,19 @@ prelude's `utf8Decode`, since its realm has no `TextDecoder`:
 {
   "api": 3,
   "me": "<this node's key>",
-  "nick": "<what this node calls itself, or empty>",
+  "nick": "<what the names app calls this node, or empty>",
   "rooms": [{ "id": "<room id>", "name": "cats", "members": ["<key>"] }],
   "linked": ["<key>"],
   "contacts": ["<key>"],
-  "nicks": { "<key>": "<what that peer calls itself>" }
+  "nicks": { "<key>": "<what the names app calls that peer>" }
 }
 ```
 
 It is the shell's to know and the same for every app: rooms are joined on the Network
-tab, and a nick is set there. A contact's secret is never in it. A view hears it as
+tab. Nicks are not the shell's: they are what the app serving `names` answers to the
+`names` op, if one is installed, and none otherwise. Any app may claim `names`, and no
+app needs it: an app reads nicks from the context, or calls the service itself. A contact's
+secret is never in it. A view hears it as
 `app.onContext`, and `app.nameOf(key)` reads a peer's nick out of the last one.
 
 ## 3. The view: `ui.html`
@@ -214,7 +218,7 @@ shell only via `postMessage`:
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
 | shell → view | `{ type: "keys", id, keys }` | The answer, or `error`. |
-| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, remember }` | Restart the tab as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 1 KiB) for the tab, or on the device with `remember`, and hands the note back to this app (`boot` op) after every boot. A seed on the device boots every tab of the browser, so tabs open at once are one node. `seed: null` goes back to a key of the tab's own. |
+| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, remember }` | Restart the tab as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 1 KiB) for the tab, or on the device with `remember`, and hands the note back to this app (`boot` op) after every boot. A seed on the device boots every tab of the browser, so tabs open at once are one node. `seed: null` goes back to a key of the tab's own. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 1 KiB, an ask not made from a click, or one the user declined. |
 
 So a view learns of rooms, peers and nicks from its own guest, as a render, and the two
 never hold different pictures.
@@ -291,8 +295,8 @@ that sent it, which is the local echo.
 [type u8][pkLen u8][pk …][body …]       a frame as the module drew it
 ```
 
-A sender's nick is not in a frame or a render. It is the shell's, and the view reads it
-out of the context.
+A sender's nick is not in a frame or a render. It is the names app's, and the view reads
+it out of the context.
 
 ## Protocol interop
 

@@ -1,7 +1,7 @@
 # seedshell: an app shell, and its apps, for [seedkernel](https://github.com/arj03/seedkernel)
 
 seedshell is a browser page that hosts seedkernel apps. The **shell** owns what is the
-same for every app: this node's identity and nick, the relay, rooms, peers and contacts,
+same for every app: this node's identity, the relay, rooms, peers and contacts,
 installing and offering apps, and calls. It knows nothing about what any app does.
 
 An **app** is a signed bundle (`.skb`) that carries everything of its own: a confined JS
@@ -76,10 +76,12 @@ seedkernel's release and vendors it in place of the one a checkout signs.
 
 ## Using the shell
 
-**Identity and nick.** Each tab mints an Ed25519 identity and keeps it in
-`sessionStorage`, so two tabs are two peers and closing a tab discards its identity. *My
-nick* on the **Network** tab is what the node calls itself to its peers and their apps. It
-is a peer's own word: the key is what the channel authenticated.
+**Identity.** Each tab mints an Ed25519 identity and keeps it in `sessionStorage`, so two
+tabs are two peers and closing a tab discards its identity.
+
+**Nicks are an app's.** The shell has none of its own. An installed app that serves
+`names`, such as a persona app, says what this node and its peers are called, and the shell
+hands that to every app in the context. Without one, every peer is the start of its key.
 
 **A key from a seed.** An app may ask to restart the tab as the node a seed of its own gives,
 as a persona app does to make the tab one epoch of a persona, a name that outlives keys,
@@ -93,7 +95,9 @@ are the same node to their peers, and the way back in one forgets it for all of 
 app to upgrade it. The row is the permission prompt: who wrote the app, the protocols and
 services it **serves** and what it **reaches** (the network, signing in its own name, a
 keyspace of its own, a timer, or another app's service), read off its signed manifest. A
-bundle reaching for the node's sockets or host is refused. **Open** puts an app's view in
+bundle reaching for the node's sockets or host is refused, and so is one reaching another
+app's service until an app serving it is installed; an app another stands on is not removed
+until that one is. **Open** puts an app's view in
 front; a bundle that only serves other apps has none. A node holds six apps beside the shell's own two bundles. What an app
 stores lasts until the tab is reloaded.
 
@@ -162,7 +166,7 @@ room to play from. A room it is in keeps its chat and list after the last tab cl
 
 ```sh
 npm run radio -- ~/Music --relay ws://<relay key>.<secret>@localhost:8080
-                 [--room <name>] [--relay-secret <secret>] [--nick <name>] [--key <file>]
+                 [--room <name>] [--relay-secret <secret>] [--key <file>]
 ```
 
 The room is `global` unless named. Its key is kept in `radio.key`, so it is the same peer

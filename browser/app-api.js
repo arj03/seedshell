@@ -14,9 +14,12 @@
 //   modules   optional pure-compute wasm the guest drives. The shell never sees them.
 //
 // Frame, render and call formats are all the app's own, so a new app version never needs a
-// shell change. What the shell owns is the node's identity, rooms, peers, contacts and
-// nicks, which every app is told as the context, and calls, since a sandboxed view cannot
-// get the camera or microphone.
+// shell change. What the shell owns is the node's identity, rooms, peers and contacts, which
+// every app is told as the context, and calls, since a sandboxed view cannot get the camera
+// or microphone. Nicks are the app's that serves `names` (`NAMES_SERVICE`).
+//
+// An app goes in only after the apps serving what it requires, and out only before them
+// (`installRefusal`, `removalRefusal`).
 //
 // A bundle with no `shell` entry in its signed config has no contract with the shell: it is
 // installed and run like any other, with no view, and the shell never calls its guest. That
@@ -59,6 +62,36 @@ export const APP_GRANTS = {
 export const APP_OP_CONTEXT = "ctx";
 export const APP_OP_UI = "ui";
 export const APP_OP_BOOT = "boot";
+
+/** Nicks are an app's. One with a `shell` entry that claims the service `names` is asked
+ *  with the `names` op, no body, and answers UTF-8 JSON `{ [key hex]: nick }`, this node's
+ *  own among them. The shell asks again after telling it the context, after a one-way frame
+ *  reaches it and after each call from its view. With none, nobody has a nick. */
+export const NAMES_SERVICE = "names";
+export const APP_OP_NAMES = "names";
+
+/** The longest nick the context carries; a longer one is cut. */
+export const MAX_NICK = 32;
+/** The most nicks the context carries. */
+export const MAX_NICKS = 4096;
+
+/** A names app's answer (`APP_OP_NAMES`) as `{ nick, nicks }` for the context: this node's
+ *  own nick ("" for none), and the others' by key hex. Anything malformed is left out. */
+export function readNames(bytes, me) {
+    let said = null;
+    try { said = JSON.parse(new TextDecoder().decode(bytes)); } catch {}
+    const nicks = new Map();
+    let nick = "";
+    if (typeof said !== "object" || said === null || Array.isArray(said)) return { nick, nicks };
+    for (const [key, value] of Object.entries(said)) {
+        if (!/^[0-9a-f]{64}$/.test(key) || typeof value !== "string") continue;
+        const called = value.trim().slice(0, MAX_NICK);
+        if (!called) continue;
+        if (key === me) nick = called;
+        else if (nicks.size < MAX_NICKS) nicks.set(key, called);
+    }
+    return { nick, nicks };
+}
 
 /** A view may have the node's key come from a seed of its own (an app's `boot` message): the
  *  shell asks the user, keeps the seed (for the tab, or on the device if asked) and a note of
@@ -105,6 +138,47 @@ export function appFacts(manifest, isHostService) {
     };
 }
 
+/** The app services `app` requires, past the shell's own grants, that neither it nor any of
+ *  `apps` serves. `app` and `apps` are `appFacts`. */
+export function missingServices(app, apps) {
+    const served = new Set([...app.services, ...[...apps].flatMap((a) => a.services)]);
+    return app.requires.filter((r) => !Object.hasOwn(APP_GRANTS, r) && !served.has(r));
+}
+
+/** The apps of `apps` that taking `gone` away, and putting `next` in its place (null for a
+ *  removal), would leave needing a service nothing serves: `[{ app, missing }]`. */
+function strandedBy(gone, next, apps) {
+    const left = [...apps].filter((a) => a !== gone);
+    const after = next ? [...left, next] : left;
+    return left.map((a) => ({ app: a, missing: missingServices(a, after.filter((b) => b !== a)) }))
+        .filter((d) => d.missing.length > 0);
+}
+
+const serviceList = (ids) => [...new Set(ids)].map((r) => `the “${r}” service`).join(" and ");
+const appNames = (stranded) => stranded.map((d) => d.app.name).join(", ");
+const needs = (stranded) => `${stranded.length === 1 ? "needs" : "need"} ${serviceList(stranded.flatMap((d) => d.missing))}`;
+
+/** Why `app` may not be installed beside `apps`, or null: an app service it requires is not
+ *  served, or, replacing `standing`, it drops one another app requires. All are `appFacts`. */
+export function installRefusal(app, apps, standing = null) {
+    const missing = missingServices(app, [...apps].filter((a) => a !== standing));
+    if (missing.length > 0) {
+        return `${app.name} ${needs([{ missing }])}, which no installed app serves: install ` +
+            `${missing.length === 1 ? "the app that serves it" : "the apps that serve them"} first`;
+    }
+    const stranded = standing ? strandedBy(standing, app, apps) : [];
+    if (stranded.length > 0) return `${appNames(stranded)} ${needs(stranded)}, which this ${app.name} no longer serves`;
+    return null;
+}
+
+/** Why the app `gone` may not be removed from `apps`, or null: another app needs a service
+ *  only it serves. */
+export function removalRefusal(gone, apps) {
+    const stranded = strandedBy(gone, null, apps);
+    if (stranded.length === 0) return null;
+    return `${appNames(stranded)} ${needs(stranded)}, which ${gone.name} serves: remove ${stranded.length === 1 ? "it" : "them"} first`;
+}
+
 /** The hash a consent names: author, manifest, guest source and every module. Hashing the
  *  whole bundle means new guest code is a new consent, even if the modules are unchanged.
  *  `hash` is seedkernel's `genesisHash` with its crypto bound. */
@@ -130,7 +204,8 @@ export function admitGate(pins, consents, hash) {
  *    { api, me, nick, rooms: [{ id, name, members: [key] }], linked: [key],
  *      contacts: [key], nicks: { [key]: nick } }
  *
- *  Nicks are self-chosen and prove nothing; the key is what the channel authenticated.
+ *  Nicks are what the names app says (`NAMES_SERVICE`), empty without one; the key is what
+ *  the channel authenticated.
  *  Everything is sorted so the same context always gives the same string, which lets the
  *  shell detect changes by comparing strings. Contact secrets are never included. */
 export function contextJson({ me, nick, rooms, linked, contacts, nicks }) {

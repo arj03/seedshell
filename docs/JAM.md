@@ -154,7 +154,7 @@ jam's view cannot tell the radio from a tab, but that it says it has a library.
 
 ```sh
 npm run radio -- <music directory> --relay <ws://<relay key>.<secret>@host:port> [--room <name>]
-                 [--relay-secret <secret>] [--nick <name>] [--key <file>]
+                 [--relay-secret <secret>] [--key <file>]
 ```
 
 The room is `global` unless named, as a tab of the shell's is by default. The relay's
@@ -162,7 +162,7 @@ address names its key, as the relay prints it when it starts. It needs Node 22 o
 relay with.
 
 **The headless shell** (`node/shell.mjs`) is the page less what only a person at one has a
-use for. It holds the node's identity and nick, the relay, its rooms and who is in them,
+use for. It holds the node's identity, the relay, its rooms and who is in them,
 and the links to them, and hosts one app; it has no contacts, takes no offers and holds no
 calls. The app is a signed bundle like any other, admitted because whoever started the
 node named it, and its guest is driven through the same two ops as a page's. Where a view

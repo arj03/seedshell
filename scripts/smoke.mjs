@@ -44,7 +44,7 @@ const { signBundle, authorBundle, guestOpFraming, hybridAuthorKeysFromSeed }
   = await import("seedkernel-wasm/bundle-author");
 // The shell's contract with its apps: the gate, the consent digest, the context and the two
 // ops. The same module the browser shell runs, so what is exercised here is its contract.
-const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, toHex, fromHex }
+const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, installRefusal, readNames, removalRefusal, toHex, fromHex }
   = await import("../browser/app-api.js");
 // An app's source directory, read the way scripts/build-app-bundle.mjs reads it: the same
 // guest sources, view and module, so this test signs the bytes the builder would.
@@ -402,7 +402,7 @@ const roomWith = (id, ...members) => ({ id, name: `room-${id.slice(0, 2)}`, memb
 const roomFrame = (type, room, content) => concat([type], fromHex(room), utf8(content));
 try {
   // Each guest is told the context first, and answers it for its own view as render 0.
-  // A nick is the shell's, and rides in the context as UTF-8, which a guest reads with the
+  // A nick, the names app's, rides in the context as UTF-8, which a guest reads with the
   // op-frame prelude's decoder, and which comes out whole for the view.
   const view = await chatApp.invoke(writeOp(APP_OP_CONTEXT,
     contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB], { [peerB]: "Zoë" })));
@@ -506,7 +506,7 @@ try {
   for (const proto of [SHELL_PROTO, CALL_PROTO, OFFER_PROTO]) {
     assert(B.resolve(proto) === bShell.manifest.app, `B routes "${proto}" to the shell app`);
   }
-  const notice = utf8(JSON.stringify({ nick: "ada" }));
+  const notice = utf8(JSON.stringify({ peer: true }));
   const signal = utf8(JSON.stringify({ sdp: { type: "offer", sdp: "v=0" } }));
   const offered = utf8("a bundle blob, opaque to the shell app");
   // A tell answers whether the peer's page got it: one nobody answers for is told so, here
@@ -700,6 +700,48 @@ try {
     "a bundle with no shell entry is installed under its label, with no view, and the shell never calls it");
   assert(refused(manifest({ config: { shell: { api: APP_API + 1 } } })), "an app built for another contract version is refused by name");
   ok("the install gate admits any app within the shell's grants and its contract version");
+
+  // An app goes in only once what it requires is served, and an app another stands on stays
+  // until that one goes, or is replaced by one that still serves it.
+  const app = (name, services, requires) => ({ ...facts(manifest({ services, requires, protocols: [] })), name });
+  const names = app("Names", ["names", "people"], [NET_PROTO]);
+  const board = app("Board", [], [NET_PROTO, "people"]);
+  assert(/Board needs the “people” service, which no installed app serves/.test(installRefusal(board, []) ?? ""),
+    "an app requiring a service nothing serves is refused, saying which");
+  assert(installRefusal(board, [names]) === null, "and installs once an app serves it");
+  assert(installRefusal(app("Self", ["people"], ["people"]), []) === null, "an app serving what it requires needs nothing else");
+  assert(/Board needs the “people” service, which Names serves/.test(removalRefusal(names, [names, board]) ?? ""),
+    "an app another stands on is not removed");
+  assert(removalRefusal(board, [names, board]) === null && removalRefusal(names, [names]) === null, "one nothing needs is");
+  assert(/no longer serves/.test(installRefusal(app("Names", ["names"], []), [names, board], names) ?? ""),
+    "a replacement that drops a service an app stands on is refused");
+  assert(installRefusal(app("Names", ["people"], []), [names, board], names) === null, "one that keeps it is not");
+
+  // A names app's answer: this node's own nick, the others', and nothing malformed.
+  const me = "a".repeat(64), peer = "b".repeat(64);
+  const said = readNames(utf8(JSON.stringify({ [me]: "  ada ", [peer]: "x".repeat(40), zz: "bad", ["c".repeat(64)]: 7 })), me);
+  assert(said.nick === "ada" && said.nicks.size === 1 && said.nicks.get(peer) === "x".repeat(32),
+    "a names answer gives this node's nick and the others', cut to length, and drops what is malformed");
+  assert(readNames(utf8("not json"), me).nicks.size === 0 && readNames(utf8("[]"), me).nick === "", "and nothing for nonsense");
+
+  // The shell takes them in through `Peers.rename`: a change is news, the same answer is
+  // not, a failed ask keeps them, and no names app clears them.
+  const { Peers } = await import("../browser/peers.js");
+  let answer = null, news = 0;
+  const named = new Peers({ shell: null, identity: { publicKey: fromHex(me) },
+    names: async () => { if (answer === "fail") throw new Error("down"); return answer; }, changed: () => news++ });
+  answer = utf8(JSON.stringify({ [me]: "ada", [peer]: "bo" }));
+  await named.rename();
+  assert(named.nick === "ada" && named.nicks.get(peer) === "bo" && news === 1, "a names answer is taken in, and is news");
+  await named.rename();
+  assert(news === 1, "the same answer again is not");
+  answer = "fail";
+  await named.rename();
+  assert(named.nick === "ada" && news === 1, "a failed ask keeps the nicks");
+  answer = null;
+  await named.rename();
+  assert(named.nick === "" && named.nicks.size === 0 && news === 2, "and with no names app, nobody has one");
+  ok("an app installs after what it requires and is removed before it, and nicks are what a names app says");
 } catch (err) { fail("install gate", err); }
 
 // 8a. one app serving another: a bundle with no shell entry claims a local service, and an

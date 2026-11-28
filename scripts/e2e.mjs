@@ -3,8 +3,8 @@
 // scripts/smoke.mjs replays the host and the apps' guests headlessly, which is everything
 // but the page: browser/shell.js and each app's view only run in a browser. This
 // drives two tabs of one — two nodes, since the identity is per tab — with a real
-// seedrelay between them, through what a person would do: drop a bundle, join a room, set
-// a nick, offer the app, install the offer, write, replace an app in place, write to one
+// seedrelay between them, through what a person would do: drop a bundle, join a room,
+// offer the app, install the offer, write, replace an app in place, write to one
 // peer, start a call, remove an app, reload. Then the jam app beside chat: a message, a reaction,
 // a FLAC file added in one tab, downloaded in the other and streamed to it, a seek, the
 // list moved on, a peer held to a slow uplink, the list reordered and trimmed, a reload
@@ -85,7 +85,7 @@ const freePort = () => new Promise((resolve) => {
 // The page, served from browser/ with caching off, as `npm run serve` does.
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
   ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
-// What a view asked this server for, which is to be nothing (step 23): a view's requests
+// What a view asked this server for, which is to be nothing (step 22): a view's requests
 // carry this mark.
 const FROM_A_VIEW = "from-a-view";
 const strays = [];
@@ -275,7 +275,6 @@ const frameCount = (tab) => page(tab, "document.querySelectorAll('iframe.app-fra
 const peerPill = (tab) => page(tab, text("peer-pill-text"));
 const contactsOf = (tab) => page(tab, "sessionStorage.getItem('shell.contacts') ?? ''");
 const keyOf = (tab) => page(tab, "JSON.parse(sessionStorage.getItem('shell.identity')).pk.map((b) => b.toString(16).padStart(2, '0')).join('')");
-const setNick = (tab, nick) => page(tab, `document.getElementById('nick').value = ${JSON.stringify(nick)}; ${click("set-nick")}`);
 /** Write a message in chat's view and send it. */
 const say = (tab, message) => view(tab, `document.getElementById('msg').value = ${JSON.stringify(message)}; document.getElementById('form').requestSubmit()`);
 const logOf = (tab) => view(tab, text("log"));
@@ -552,10 +551,10 @@ try {
   for (const tab of [A, B]) await waitFor(`${tab.name}: linked to the other tab`, async () => /^1 peer/.test(await peerPill(tab)));
   await waitFor("A: chat's view hears of the room", async () => (await roomsInView(A)).includes("e2e"));
 
-  // 4. a nick is the shell's: set on A's Network tab, told to B's page and shown by B's
-  //    shell, with no app carrying it. B has none yet
-  await setNick(A, "ann");
-  await waitFor("B: the shell names A by its nick", async () => (await page(B, text("room-list"))).includes("ann"));
+  // 4. a nick is a names app's, not the shell's: with none installed, the shell names A by
+  //    the start of its key, and has no nick of its own to set
+  await waitFor("B: the shell names A by its key", async () => (await page(B, text("room-list"))).includes(keyA.slice(0, 8)));
+  check((await page(A, "document.getElementById('nick') === null")) === true, "A: the shell has no nick of its own to set");
 
   // 5. A offers chat through the offers app; B's row for it shows what Install grants,
   //    and installing it is how B comes by the app
@@ -568,11 +567,11 @@ try {
   await waitFor("B: chat installs from the offer", async () => (await appShown(B)) === "Chat v2");
   await waitFor("B: chat's view hears of the room", async () => (await roomsInView(B)).includes("e2e"));
 
-  // 6. a room message, drawn at the far end under the nick its view read out of the
-  //    context, and echoed at the near one
-  await waitFor("A: chat's view says who this node is", async () => /^ann \([0-9a-f]{8}\)$/.test(await view(A, text("me"))));
+  // 6. a room message, drawn at the far end under A's key, since no app names it, and
+  //    echoed at the near one
+  await waitFor("A: chat's view says who this node is", async () => (await view(A, text("me"))) === keyA.slice(0, 8));
   await say(A, "hello from A");
-  await waitFor("B: chat draws A's room message under its nick", async () => /ann \([0-9a-f]{8}\):hello from A/.test(await logOf(B)));
+  await waitFor("B: chat draws A's room message under its key", async () => (await logOf(B)).includes(`${keyA.slice(0, 8)}:hello from A`));
   await waitFor("A: chat draws its own echo", async () => (await logOf(A)).includes("hello from A"));
 
   // 7. a bundle dropped over an app already installed replaces it in place, which is how
@@ -584,12 +583,7 @@ try {
   await say(A, "and from its replacement");
   await waitFor("B: chat draws a room message from the app that replaced it", async () => (await logOf(B)).includes("and from its replacement"));
 
-  // 8. a nick that changes is news chat announces
-  await setNick(A, "annie");
-  await waitFor("B: chat announces A's new nick", async () => (await logOf(B)).includes("is now known as annie"));
-  await waitFor("A: chat announces its own new nick", async () => (await logOf(A)).includes("is now known as annie"));
-
-  // 9. a direct message, which makes its addressee a contact: the view asks the shell,
+  // 8. a direct message, which makes its addressee a contact: the view asks the shell,
   //    and the shell tells the other end
   await view(A, "document.querySelector('#direct-list button').click()");
   await say(A, "psst, just you");
@@ -604,7 +598,7 @@ try {
     /^[0-9a-f]{64}$/.test(await ownSecret(A)) && (await heldFor(A, keyB)) === (await ownSecret(B)) &&
     (await heldFor(B, keyA)) === (await ownSecret(A)));
 
-  // 10. a bundle reaching for what the shell grants no app (the transport's sockets, `link`)
+  // 9. a bundle reaching for what the shell grants no app (the transport's sockets, `link`)
   //     is refused, saying why, and changes nothing
   const notAnApp = join(profile, "transport.skb");
   writeFileSync(notAnApp, transportBundleBytes());
@@ -613,7 +607,7 @@ try {
   check((await appShown(A)) === "Chat v2", "A: the refused bundle changed nothing");
   await page(A, click("tab-app"));
 
-  // 11. a call is the shell's, with the conversation the app's view said is open: its
+  // 10. a call is the shell's, with the conversation the app's view said is open: its
   //     signals ride the pages' channel, and the media a connection of the page's own. The
   //     peer called is only told so, and gets nothing of the call until it accepts. Each
   //     end enters with its microphone and camera on, asked for together; a mute silences
@@ -637,7 +631,7 @@ try {
   await page(A, click("call-start"));
   await waitFor("A: a call starts", async () => /in call/.test(await page(A, text("call-status"))));
   await waitFor("B: is told A is calling, and offered the call", async () =>
-    (await page(B, text("call-status"))) === "annie is calling" && (await page(B, text("call-start"))) === "Accept call");
+    (await page(B, text("call-status"))) === `${keyA.slice(0, 8)} is calling` && (await page(B, text("call-start"))) === "Accept call");
   await waitFor("A: its own tile shows its camera", async () => (await page(A, tileOf(".local"))) === "video");
   check((await asked()) === "audio+video", "A: asked for its microphone and camera together");
   check((await page(A, text("call-mute"))) === "Mute" && (await page(A, text("call-cam"))) === "Stop video", "A: and offers to turn each off");
@@ -677,7 +671,7 @@ try {
   await page(B, click("call-end"));
   await waitFor("B: the call ends", async () => idle.test(await page(B, text("call-status"))));
 
-  // 12. removing an app takes its view with it, and it installs again
+  // 11. removing an app takes its view with it, and it installs again
   await page(B, clickButton("app-list", "Remove"));
   await waitFor("B: the app is removed, and its view", async () => (await appShown(B)) === "no app loaded" && (await frameCount(B)) === 0);
   await drop(B, "chat.skb");
@@ -686,14 +680,12 @@ try {
 
   check(errors.length === 0, "neither page has logged an error or thrown");
 
-  // 13. a reload: the app set, the app shown, the nick and the rooms all come back, and
+  // 12. a reload: the app set, the app shown and the rooms all come back, and
   //     the two nodes link again
   await send("Page.reload", {}, A.sid);
   await waitFor("A: chat is back after a reload, and shown", async () => (await appShown(A)) === "Chat v2");
-  check((await page(A, "document.getElementById('nick').value")) === "annie", "A: its nick is kept");
   await waitFor("A: links to B again", async () => /^1 peer/.test(await peerPill(A)));
   await waitFor("A: the restored view hears of the room", async () => (await roomsInView(A)).includes("e2e"));
-  await waitFor("B: is told A's nick again", async () => (await page(B, text("room-list"))).includes("annie"));
   await say(B, "welcome back");
   await waitFor("A: draws B's message", async () => (await logOf(A)).includes("welcome back"));
   // B's links to the tab that went away close, which its transport reports as an error line
@@ -701,9 +693,9 @@ try {
   const expected = /^\[transport\] link \d+ .*down: |^WebSocket connection to .*splice=/;
   check(errors.every((e) => expected.test(e)), "a reload logs nothing but the old tab's links going down");
 
-  // 13b. hello, the least an app is: an app.json and a page, whose guest the builder gave it.
-  //      It installs beside chat, says what is typed to the room under the nick its view
-  //      read out of the context, and is removed again
+  // 12b. hello, the least an app is: an app.json and a page, whose guest the builder gave it.
+  //      It installs beside chat, says what is typed to the room under the name its view
+  //      read out of the context, here A's key, and is removed again
   const hello = (tab, expression) => viewTitled(tab, "Hello", expression);
   for (const tab of [A, B]) {
     await drop(tab, "hello.skb");
@@ -712,15 +704,15 @@ try {
       (await hello(tab, "document.getElementById('msg').placeholder")) === "Say something to #e2e");
   }
   await hello(A, "document.getElementById('msg').value = 'hello from A'; document.getElementById('form').requestSubmit()");
-  await waitFor("B: hello shows what A cast to the room, under A's nick", async () =>
-    (await hello(B, text("log"))).includes("#e2e annie: hello from A"));
+  await waitFor("B: hello shows what A cast to the room, under A's key", async () =>
+    (await hello(B, text("log"))).includes(`#e2e ${keyA.slice(0, 8)}: hello from A`));
   for (const tab of [A, B]) {
     await page(tab, `[...document.querySelector('#app-list').children].find((li) => li.textContent.includes('serves “hello”'))
       .querySelectorAll('button').forEach((b) => { if (b.textContent === 'Remove') b.click(); })`);
     await waitFor(`${tab.name}: hello is removed, and chat stays`, async () => (await frameCount(tab)) === 1);
   }
 
-  // 14. jam installs beside chat: another label and another protocol, so both stand, each
+  // 13. jam installs beside chat: another label and another protocol, so both stand, each
   //     with a view of its own, in the shell that until now hosted only chat
   for (const tab of [A, B]) {
     await drop(tab, "jam.skb");
@@ -734,9 +726,9 @@ try {
       (await jam(tab, "document.getElementById('room').selectedOptions[0]?.textContent")) === "# e2e" && (await jam(tab, text("here"))) === "2 here");
   }
 
-  // 15. a message, and emoji on it: one chip an emoji, counting who put it there
+  // 14. a message, and emoji on it: one chip an emoji, counting who put it there
   await jamSay(A, "shall we jam?");
-  await waitFor("B: jam draws A's message under its nick", async () => /annie.*shall we jam\?/.test(await jam(B, text("logs"))));
+  await waitFor("B: jam draws A's message under its key", async () => new RegExp(`${keyA.slice(0, 8)}.*shall we jam\\?`).test(await jam(B, text("logs"))));
   const chip = "document.querySelector('.msg .chip')?.textContent";
   await jam(B, "document.querySelector('.msg .react').click(); document.querySelector('#picker button').click()");
   await waitFor("A: B's reaction is on A's message", async () => (await jam(A, chip)) === "👍1");
@@ -746,7 +738,7 @@ try {
   await waitFor("A: B takes its own off, and A's stays", async () => (await jam(A, chip)) === "👍1"
     && (await jam(A, "document.querySelector('.msg .chip').classList.contains('mine')")));
 
-  // 16. A adds two tracks, FLAC files, and is refused one that is neither FLAC nor Ogg
+  // 15. A adds two tracks, FLAC files, and is refused one that is neither FLAC nor Ogg
   //     Vorbis. A file is cut into pieces and not changed: its audio stays with A, and what
   //     the room gets is the list
   await jamPick(A, "notes.wav", `new TextEncoder().encode("RIFF____WAVEfmt ")`);
@@ -756,7 +748,7 @@ try {
   await jamAddFlac(A, "second.flac", 4);
   await waitFor("A: both tracks are in its list", async () => (await jamList(A)) === "first | second");
   await waitFor("B: the list reaches B, and the chat says who added what", async () => (await jamList(B)) === "first | second"
-    && /annie added second/.test(await jam(B, text("logs"))));
+    && (await jam(B, text("logs"))).includes(`${keyA.slice(0, 8)} added second`));
   check((await jam(B, text("list-count"))) === "2 tracks · 0:16", "B: each track's length came with it, counted off its frames");
 
   //     a track is a file to keep, too. B was given none of the second and is not
@@ -768,7 +760,7 @@ try {
   check(download.name === "second.flac" && Buffer.from(makeFlac(4)).equals(readFileSync(join(saved, savedAs))),
     "B: the file is named for the track, and is the one A added, byte for byte");
 
-  // 17. B starts the first track for the room. B asks A for its pieces, each checked against
+  // 16. B starts the first track for the room. B asks A for its pieces, each checked against
   //     its name by B's own guest, and sounds them as they come; A is told what is on, and
   //     hears it once it tunes in, at the place the room has reached
   await jamTrack(B, "first", "Play");
@@ -782,7 +774,7 @@ try {
   const [atA, atB] = [await jamAudio(A), await jamAudio(B)];
   check(Math.abs(atA - atB) < 1.5, `the two tabs are at the same place in the track (${atA.toFixed(2)}s and ${atB.toFixed(2)}s)`);
 
-  // 18. where the room is in a track is the room's too. A moves it halfway through, and each
+  // 17. where the room is in a track is the room's too. A moves it halfway through, and each
   //     tab picks up from the piece that place falls in, without the ones before it
   await jamSeek(A, 0.5);
   for (const tab of [A, B]) {
@@ -792,7 +784,7 @@ try {
     });
   }
   await jam(A, click("play"));
-  await waitFor("B: A's pause stops B's audio", async () => (await jamAudio(B)) === -1 && /^paused by annie/.test(await jam(B, text("np-sub"))));
+  await waitFor("B: A's pause stops B's audio", async () => (await jamAudio(B)) === -1 && (await jam(B, text("np-sub"))).startsWith(`paused by ${keyA.slice(0, 8)}`));
   await jam(B, click("play"));
   await waitFor("A: B's play starts A's audio again", async () => (await jamAudio(A)) > 0);
 
@@ -807,7 +799,7 @@ try {
     await waitFor(`${tab.name}: and stops after the last`, async () => (await jam(tab, text("np-title"))) === "Nothing playing", 30000);
   }
 
-  // 19. a slow peer. A is held to sending 140 KB of audio a second and adds a track that
+  // 18. a slow peer. A is held to sending 140 KB of audio a second and adds a track that
   //     plays at 192, so nobody can fetch it as fast as it plays, and a node that started
   //     at once would run dry and stall. B does not: it finds out how fast the blocks
   //     come, aims at a place further on that it can play from to the end, says when that
@@ -834,13 +826,13 @@ try {
   await jamTrack(A, "third", "Remove");
   await waitFor("B: the track is gone again", async () => (await jamList(B)) === "first | second");
 
-  // 20. the list is everyone's to reorder and trim
+  // 19. the list is everyone's to reorder and trim
   await jamTrack(B, "second", "Move up");
   await waitFor("A: B's reordering reaches A", async () => (await jamList(A)) === "second | first");
   await jamTrack(A, "first", "Remove");
   await waitFor("B: A's removal reaches B", async () => (await jamList(B)) === "second");
 
-  // 21. A reloads, and so loses the room's state and the files it added. It gets the chat,
+  // 20. A reloads, and so loses the room's state and the files it added. It gets the chat,
   //     the reactions and the list back from B, and the music too: B fetched the track to
   //     play it, so B now serves it
   await send("Page.reload", {}, A.sid);
@@ -850,7 +842,7 @@ try {
   await jamTrack(A, "second", "Play");
   await waitFor("A: plays a track whose file it no longer has, fetched from B", async () => (await jamAudio(A)) > 0.2, 30000);
 
-  // 22. music is added to a room, for whoever else is in it. B leaves: A is told nobody
+  // 21. music is added to a room, for whoever else is in it. B leaves: A is told nobody
   //     else is there, and may still add music for whoever comes; B is told it is in no
   //     room, in place of a button to add music with
   await waitFor("with both in the room, neither says it is alone", async () => (await jamAlone(A)) === "" && (await jamAlone(B)) === "");
@@ -861,7 +853,7 @@ try {
     /^Not connected to a room/.test(await jamAlone(B)) && (await jam(B, "document.getElementById('add').hidden")));
   check(errors.every((e) => expected.test(e)), "jam logged no error in either tab");
 
-  // 23. a view reaches nothing but its own guest. The sandbox keeps it from the page, and the
+  // 22. a view reaches nothing but its own guest. The sandbox keeps it from the page, and the
   //     policy the shell loads it under keeps it from the network: a server stands here that
   //     nothing else talks to, and each view tries a request, a socket, a peer connection and
   //     a frame of its own to run script in. Then the page's own server, by a script that
@@ -895,7 +887,7 @@ try {
     /asked to make abababab a contact/.test(await page(A, text("shell-log"))));
   check(!(await contactsOf(A)).includes(stranger) && (await contactsOf(A)).includes(keyB), "A: and its contacts are as they were");
 
-  // 24. A removes B as its peer, and hangs up right behind telling it. B still hears, over
+  // 23. A removes B as its peer, and hangs up right behind telling it. B still hears, over
   //     the link A is closing, and neither lists the other any more.
   await page(A, `[...document.querySelectorAll("#peer-list .peer-row")].find((li) => li.querySelector(".peer-row-name").title === "${keyB}")
     .querySelectorAll("button")[1].click()`);
@@ -903,7 +895,7 @@ try {
     /removed you as a peer/.test(await page(B, text("shell-log"))));
   check(!(await contactsOf(A)).includes(keyB) && !(await contactsOf(B)).includes(keyA), "neither lists the other as its peer");
 
-  // 25. a peer that has left a room is not called again. B joins A's room and the two link,
+  // 24. a peer that has left a room is not called again. B joins A's room and the two link,
   //     each calling the other. B leaves. Then A looks for a peer that is not there, and is
   //     told so by the call it makes: the peer that left is not called with it.
   await page(B, `document.getElementById('relay-room').value = 'e2e'; ${click("join-room")}`);
@@ -917,7 +909,7 @@ try {
   await sleep(2000);
   check((await peerPill(A)).startsWith("0 peers"), "A: looking for a peer that is not there does not call the one that left");
 
-  // 26. the radio: a node with no page, in the room with a directory of music behind it. It
+  // 25. the radio: a node with no page, in the room with a directory of music behind it. It
   //     runs another bundle than jam, which claims the same protocol, so A's jam finds it
   //     jamming there, and is told it has a library. A looks through it, narrows it by what
   //     is typed, and has titles put in the room's list: the radio cuts each file where it
@@ -939,7 +931,6 @@ try {
   };
   let radio = startRadio();
   await waitFor("A: links to the radio, through the relay", async () => (await peerPill(A)) === "1 peer · 1 via relay");
-  await waitFor("A: the shell names the radio by its nick", async () => (await page(A, text("room-list"))).includes("radio"));
   await waitFor("A: jam finds the radio jamming, and is told it has a library", async () =>
     (await jam(A, text("here"))) === "2 here" && !(await jam(A, "document.getElementById('browse').hidden")));
   await jam(A, click("browse"));
@@ -952,7 +943,7 @@ try {
     (await jamTitles(A)) === "02 Closing" && (await jam(A, text("list-count"))) === "1 match");
   await jamTitle(A, "02 Closing", "Add");
   await waitFor("A: a title asked for is in the list, added by the radio", async () => (await jamList(A)) === "second | 02 Closing"
-    && /radio added 02 Closing/.test(await jam(A, text("logs"))));
+    && /[0-9a-f]{8} added 02 Closing/.test(await jam(A, text("logs"))));
   await jamSearch(A, "");
   await waitFor("A: and with nothing typed the library is all there again", async () => (await jamTitles(A)).startsWith("01 Opening | "));
   await jamTitle(A, "sleeve notes", "Add");
@@ -966,7 +957,7 @@ try {
   check((await jam(A, "document.getElementById('library').hidden")) && !(await jam(A, "document.getElementById('list').hidden")),
     "A: the library's button leads back to the list");
 
-  // 27. the radio keeps the room. A reloads, the only tab in it, and so loses all it held:
+  // 26. the radio keeps the room. A reloads, the only tab in it, and so loses all it held:
   //     the chat, the reactions and the list come back from the radio, which had them from
   //     A, and so does the music the radio added. A track whose file was a tab's is gone
   //     with the tab
@@ -1000,7 +991,7 @@ try {
   }, 40000);
   check(passedOver, "A: passing over the track nobody has, rather than playing it in silence");
 
-  // 28. the radio started again on the same directory, under the same key. It kept nothing,
+  // 27. the radio started again on the same directory, under the same key. It kept nothing,
   //     and finds the files of the tracks it added by the size each track says its file
   //     was. A reloads, and so holds nothing: what it plays is fetched from the radio
   radio = startRadio();
@@ -1016,7 +1007,7 @@ try {
   await waitFor("A: and it plays, fetched from the radio", async () =>
     (await jam(A, text("np-title"))) === "01 Opening" && (await jamAudio(A)) > 0.2, 30000);
 
-  // 29. a view may have the tab boot as the node a seed of its own gives (app-api.js, `keys`
+  // 28. a view may have the tab boot as the node a seed of its own gives (app-api.js, `keys`
   //     and `boot`), as the persona app does. In a third tab, which joins no room, hello's
   //     view asks the shell for the public node keys seeds give, which only the shell's
   //     crypto derives, then asks to boot from one. The shell's confirm is answered yes, and
