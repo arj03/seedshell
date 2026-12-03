@@ -126,7 +126,7 @@ const views = {
   async edit({ space, thread, link, title, text, image, thumb }) {
     const { ctx, post } = await own(space, thread, link);
     const picture = image === undefined ? readBody(post.body).image : await imageArg(ctx, image, thumb);
-    let body = String(text);
+    let body = String(text ?? "");
     if (equal(post.id, post.thread)) body = `${String(title ?? titleOf(post)).replace(/\n/g, " ").trim()}\n${body}`;
     const edited = bodyOf(body, picture);
     await keepBody(ctx, edited);

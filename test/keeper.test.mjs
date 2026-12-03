@@ -70,7 +70,7 @@ async function member(name, identity = sodium.crypto_sign_keypair()) {
     name, identity, me: node.key,
     forum: (request) => call("forum", request),
     circles: async (request) => (await call("circles", request)).state,
-    linked: async () => (await m.circles({ op: "state" })).peers.map((p) => p.key).sort(),
+    linked: async () => [...(await m.circles({ op: "state" })).linked].sort(),
     /** What this member's persona app calls each peer key, as the shell asks it. */
     names: async () => dec(await node.invoke("persona", "names")),
     close: async () => { open.delete(m); node.close(); },

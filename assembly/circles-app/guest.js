@@ -444,8 +444,8 @@ async function accept(circle, knockId) {
   if (!kept) throw new Error("circles: no such request");
   const from = kept.slice(0, 32), k = await parseKnock(kept.slice(32));
   if (!k || !(await knockValid(k, from))) throw new Error("circles: that request does not check");
-  await fs.delete(`k.${toHex(circle)}.${knockId}`);
   if (state.banned.has(toHex(k.joiner))) throw new Error("circles: that id is banned; an admin or the owner lifts the ban first");
+  await fs.delete(`k.${toHex(circle)}.${knockId}`);
   if (!state.members.has(toHex(k.joiner))) await write(circle, [{ kind: ACCEPT, body: k.bytes }], [from]);
 }
 
@@ -504,12 +504,12 @@ async function ownerEdit(circle, change) {
 // ---- the view ------------------------------------------------------------------------------
 
 /** What the view draws: this node's id, its circles with their members, the requests to join
- *  waiting on each, the circles it asked to join, and the linked peers. */
+ *  waiting on each, the circles it asked to join, and the keys of the peers linked. */
 async function snapshot() {
   await loadIndex();
   const me = await store.names.self();
   const mine = toHex(me.id);
-  const out = { me: mine, circles: [], joining: [], peers: [], excluded: [...excluded] };
+  const out = { me: mine, circles: [], joining: [], linked: context.linked, excluded: [...excluded] };
   for (const h of circles.keys()) {
     const circle = fromHex(h);
     const state = await circleState(circle);
@@ -532,10 +532,6 @@ async function snapshot() {
     });
   }
   for (const key of await fs.list("j.")) if (!circles.has(key.slice(2))) out.joining.push(key.slice(2));
-  for (const p of context.linked) {
-    const id = await store.names.idOf(fromHex(p), false);
-    out.peers.push({ key: p, id: id ? toHex(id) : null });
-  }
   return out;
 }
 

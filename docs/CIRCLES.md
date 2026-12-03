@@ -277,7 +277,8 @@ it also runs the persona bundle.
      any writer's, and it reaches the others by the sync they already do. An accept then names
      the knock's link instead of carrying it, and the root's signature is the consent, so the
      knock's own 3.4 KB signature, the knock frame and the kept knocks (`k.`) go. But members
-     must sync lanes by writers who are not in, which today they never do.
+     must seek out lanes by writers who are not in, which today they take only when a peer
+     serves them.
 
   Either way the same questions need answers first. **Spam:** anyone holding a code can make
   every member keep knocks, and a code can leak; so a member needs a cap per circle, and per

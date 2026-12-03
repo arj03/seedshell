@@ -37,13 +37,6 @@ const membersOf = async (n, id) => ((await circleOf(n, id))?.members ?? []).map(
 async function mesh(...nodes) {
   for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) await link(nodes[i], nodes[j]);
   for (const n of nodes) await n.context();
-  await until(async () => {
-    for (const n of nodes) {
-      const s = await ui(n, { op: "state" });
-      if (s.peers.length !== nodes.length - 1) return false;
-    }
-    return true;
-  }, 8000, "every node sees the others linked");
 }
 
 

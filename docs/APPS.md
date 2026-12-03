@@ -105,11 +105,12 @@ guest.defer = true;                  // every entrypoint defers, to wait on peer
 The context it keeps itself, as `context`: the rooms a guest decides with (`inRoom`,
 `linkedIn`), and all of it passed on to the view as render type 0. A guest that asks peers
 and waits for their replies sets `guest.defer`, so a peer's own request of this node gets in
-meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum do. The note an app kept with the seed the node
-booted from goes on to the view too, as render type 255, unless `guest.boot` says
-otherwise; an empty one goes nowhere, since it says nothing. An app's own render types are 2 to 254. To send, a guest calls `_net`
-(`netSend` in `assembly/guest-lib/net.js`); to draw, it calls its own module by name, or
-builds the bytes itself.
+meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum do. The note an app
+kept with the seed the node booted from goes on to the view too, as render type 255, unless
+`guest.boot` says otherwise; an empty one goes nowhere, since it says nothing. An app's own
+render types are 2 to 254. To send, a guest calls `_net` (`netSend` in
+`assembly/guest-lib/net.js`); to draw, it calls its own module by name, or builds the bytes
+itself.
 
 `assembly/guest-lib/room-pipe.js` sets both, and is a guest whole. A frame on the wire is
 `[room 32][body]` under the app's first protocol, and the pipe reads the room and never
