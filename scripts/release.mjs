@@ -4,8 +4,9 @@
 //
 // The bundles are signed here by chat-author.key, so there is no workflow: a release is
 // cut by the author. It refuses unless this tree and the sibling seedkernel and seedrelay
-// it vendors from are clean, and the smoke and browser tests pass. The notes name the
-// seedkernel and seedrelay it was built with, and the author the bundles are signed by.
+// it vendors from are clean, and the smoke test, the apps' tests and the browser test pass.
+// The notes name the seedkernel and seedrelay it was built with, and the author the bundles
+// are signed by.
 // The page carries the host blob seedkernel published, downloaded from its release.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -40,6 +41,7 @@ if (!hostWeb.ok) throw new Error(`seedkernel ${kernelTag} has no published host-
 writeFileSync(resolve(root, "browser/vendor/host-web.skb"), Buffer.from(await hostWeb.arrayBuffer()));
 
 run("npm", "run", "smoke");
+run("npm", "test");
 run("npm", "run", "e2e");
 const { APPS } = await import("./package.mjs"); // writes release/
 const author = readFileSync(resolve(root, "browser/shell-bundle.js"), "utf8").match(/_AUTHOR_HEX = "([0-9a-f]+)"/)[1];

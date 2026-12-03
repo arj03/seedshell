@@ -1,0 +1,293 @@
+// The three together, in real seedkernel hosts: forum threads in a room and in a circle,
+// written under personas, and read across a persona's move to a new device.
+//
+//   node --test test/forum.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { sodium, standUp, link, until, appBundle } from "./nodes.mjs";
+import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
+
+const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
+const dec = (b) => JSON.parse(new TextDecoder().decode(b));
+const hex = (b) => Buffer.from(b).toString("hex");
+const bundles = {};
+for (const label of ["persona", "circles", "forum"]) bundles[label] = await appBundle(label);
+const ROOM = "aa".repeat(32);
+
+/** A node with every app, booted from `root` at `epoch` when given, else with a fresh key.
+ *  `booted` is the persona app's answer to `boot`. */
+async function full(name, root = null, epoch = 0) {
+  const boot = root ? await bootFrom(sodium, root, epoch) : null;
+  const n = await standUp(name, boot ? { identity: boot.identity } : {});
+  const answer = await n.install(bundles.persona, { note: boot?.note });
+  n.booted = JSON.parse(new TextDecoder().decode(answer.subarray(1)));
+  for (const label of ["circles", "forum"]) await n.install(bundles[label]);
+  n.boot = boot;
+  return n;
+}
+const forum = async (n, request) => {
+  const a = dec(await n.ui("forum", enc(request)));
+  if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+  return a;
+};
+const circles = async (n, request) => {
+  const a = dec(await n.ui("circles", enc(request)));
+  if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+  return a.state;
+};
+/** Everyone linked, in one room, told so; the persona nodes stand as their personas first. */
+async function together(nodes) {
+  for (const n of nodes) if (n.boot) {
+    assert.equal(n.booted.state, "current", `${n.name}: ${n.booted.why ?? n.booted.state}`);
+  }
+  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) await link(nodes[i], nodes[j]);
+  const room = { id: ROOM, name: "town", members: nodes.map((n) => n.me) };
+  for (const n of nodes) await n.context({ rooms: [room] });
+  await new Promise((r) => setTimeout(r, 300));    // the apps greet each other
+}
+const roomSpace = "01" + ROOM;
+/** `n` in the room by itself, to write before anyone else is there to be pushed to. */
+const alone = (n) => n.context({ rooms: [{ id: ROOM, name: "town", members: [n.me] }] });
+const titles = async (n, space) => (await forum(n, { op: "open", space })).threads.map((t) => t.title);
+
+test("a thread in a room: started by one member, read and answered by the others", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  await together([ann, bob, cat]);
+  const { spaces } = await forum(ann, { op: "spaces" });
+  assert.ok(spaces.some((s) => s.context === roomSpace && s.name === "town"));
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Saturday", text: "Who's in for a walk?" });
+  await until(async () => (await titles(bob, roomSpace)).includes("Saturday"), 8000, "bob sees the thread");
+  const start = (await forum(bob, { op: "thread", space: roomSpace, thread })).posts[0];
+  await forum(bob, { op: "reply", space: roomSpace, thread, parent: start.link, text: "Me, if it's dry." });
+  await forum(cat, { op: "open", space: roomSpace });
+  const seen = (await forum(cat, { op: "thread", space: roomSpace, thread })).posts;
+  assert.deepEqual(seen.map((p) => p.text), ["Saturday\nWho's in for a walk?", "Me, if it's dry."]);
+  assert.equal(seen[1].parent, start.link, "the reply links to the post it answers");
+  await until(async () => (await forum(ann, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "ann gets bob's reply");
+});
+
+test("a post shows an image by reference, fetched only when asked for, with its thumbnail in the post; authors are named by persona", async () => {
+  // Ann is a persona made from a phrase, with a nick and picture.
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(9)), 1000);
+  const [ann, bob, cat] = await Promise.all([full("ann", root, 0), full("bob"), full("cat")]);
+  await together([ann, bob, cat]);
+  const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new Uint8Array(300).fill(9)]);
+  const jpeg = hex(bytes), thumb = hex(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Look", text: "the view from here", image: jpeg, thumb });
+  await until(async () => (await titles(bob, roomSpace)).includes("Look"), 8000, "bob sees the thread");
+  const listed = (await forum(bob, { op: "open", space: roomSpace })).threads.find((t) => t.thread === thread);
+  assert.deepEqual([listed.snippet, listed.image, listed.thumb], ["the view from here", true, thumb],
+    "the list shows the start of the text, and the image's thumbnail, which came in the post");
+  const thr = async (n) => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
+  const image = async (n, hash) => (await forum(n, { op: "image", space: roomSpace, thread, hash })).image;
+  // The thread names the image by hash and size, with its thumbnail; its bytes came with
+  // nothing read so far.
+  const [start] = await thr(bob);
+  const ref = { hash: hex(await crypto.subtle.digest("SHA-256", bytes)), size: bytes.length, thumb };
+  assert.deepEqual([start.text, start.image], ["Look\nthe view from here", ref]);
+  assert.equal(await bob.apps.get("forum").fs.get("x." + ref.hash), null, "bob holds no image until it is shown");
+  // Shown, it is fetched from a member, checked against the hash, and kept.
+  assert.equal(await image(bob, ref.hash), jpeg);
+  assert.ok(await bob.apps.get("forum").fs.get("x." + ref.hash), "and kept once fetched");
+  assert.ok(await bob.apps.get("forum").fs.get("xu." + ref.hash), "only in the cache: bob merely looked at it");
+  assert.equal(await ann.apps.get("forum").fs.get("xu." + ref.hash), null, "while its poster holds it for good");
+  assert.equal(await image(cat, ref.hash), jpeg, "any member holding it answers");
+  await assert.rejects(forum(bob, { op: "image", space: roomSpace, thread, hash: "00".repeat(32) }), /no post of that thread/);
+
+  await forum(bob, { op: "reply", space: roomSpace, thread, parent: start.link, text: "", image: jpeg });
+  await until(async () => (await thr(ann)).length === 2, 8000, "ann gets bob's reply");
+  assert.deepEqual([(await thr(ann))[1].text, (await thr(ann))[1].image], ["", { ...ref, thumb: "" }], "a reply may be an image alone");
+  assert.equal(await bob.apps.get("forum").fs.get("xu." + ref.hash), null, "posted by bob too, bob now holds it for good");
+  await assert.rejects(forum(bob, { op: "reply", space: roomSpace, thread, text: "x", image: "00ff" }), /JPEG/);
+  await assert.rejects(forum(bob, { op: "reply", space: roomSpace, thread, text: "x", image: jpeg, thumb: "00ff" }), /thumbnail/);
+  // An edit of the text keeps the image unless it says otherwise.
+  await forum(ann, { op: "edit", space: roomSpace, thread, link: start.link, text: "the view, at dusk" });
+  await until(async () => (await thr(bob))[0].text === "Look\nthe view, at dusk", 8000, "bob sees the edit");
+  assert.deepEqual((await thr(bob))[0].image, ref);
+  await forum(ann, { op: "edit", space: roomSpace, thread, link: start.link, text: "no picture now", image: "" });
+  await until(async () => (await thr(bob))[0].image === null, 8000, "bob sees the image taken off");
+  // Authors are named by their persona profiles, which the forum asks the persona service for.
+  assert.equal(dec(await ann.ui("persona", enc({ op: "profile", nick: "ann", picture: jpeg }))).ok, true);
+  const profileAt = async (n) => (await forum(n, { op: "profiles", ids: [start.author] })).profiles[start.author];
+  await until(async () => (await profileAt(bob))?.nick === "ann", 8000, "ann's profile at bob");
+  assert.equal((await profileAt(bob)).picture, jpeg);
+});
+
+test("who keeps what: a member keeps another's posts whole, images and all, and the author sees it, checked", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  await alone(ann);
+  const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new Uint8Array(200).fill(4)]);
+  const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
+  // Ann's oldest thread shows an image; ten more come after it. The others come later, so
+  // each takes the newest threads, and holds only part of her posts.
+  await forum(ann, { op: "start", space: roomSpace, title: "Mine", text: "keep it", image: hex(bytes) });
+  for (let i = 0; i < 10; i++) await forum(ann, { op: "start", space: roomSpace, title: `later ${i}`, text: "" });
+  await together([ann, bob, cat]);
+  await until(async () => (await titles(bob, roomSpace)).includes("later 9"), 8000, "bob sees ann's newest");
+  await until(async () => (await titles(cat, roomSpace)).includes("later 9"), 8000, "cat sees ann's newest");
+  const copies = (n) => forum(n, { op: "copies", space: roomSpace });
+  const annId = (await copies(ann)).me;
+
+  // Reading a member's newest threads is no backup: nobody keeps ann's posts but ann.
+  const before = await copies(ann);
+  assert.equal(before.authors.find((a) => a.id === annId).count, 11);
+  assert.equal(before.holders.filter((h) => h.trees[annId]).length, 0, "a partial copy is not a copy");
+
+  // Bob keeps ann's posts whole for her, and the image they show, for good.
+  const kept = await forum(bob, { op: "keepWhole", space: roomSpace, author: annId, on: true });
+  assert.equal(kept.authors.find((a) => a.id === annId).kept, true);
+  assert.equal(kept.authors.find((a) => a.id === annId).here, "whole");
+  const bobFs = bob.apps.get("forum").fs;
+  assert.ok(await bobFs.get("x." + hash), "bob holds the image");
+  assert.equal(await bobFs.get("xu." + hash), null, "for good, not as a cache");
+
+  // Ann asks who keeps her posts: bob, checked on one of them, linked now. Cat sees the same.
+  const after = await copies(ann);
+  const byBob = after.holders.find((h) => h.peer === bob.me);
+  assert.deepEqual([byBob.trees[annId], byBob.proved, byBob.live], ["current", true, true]);
+  assert.equal((await copies(cat)).holders.find((h) => h.peer === bob.me).trees[annId], "current");
+
+  // A holder that says it keeps the posts whole but has thrown their bodies away fails the check.
+  for (const k of await bobFs.list("x.")) if (k !== "x." + hash) await bobFs.delete(k);
+  assert.equal((await copies(ann)).holders.find((h) => h.peer === bob.me).proved, false);
+
+  // Bob stops keeping them whole.
+  const stopped = await forum(bob, { op: "keepWhole", space: roomSpace, author: annId, on: false });
+  assert.equal(stopped.authors.find((a) => a.id === annId).kept, false);
+  assert.ok(await bobFs.get("xu." + hash), "the image goes back to the cache");
+
+  // A receipt older than 30 days is dropped: a holder gone that long no longer counts.
+  const annFs = ann.apps.get("forum").fs, gone = "ab".repeat(32), receipt = `hold.${roomSpace}.${gone}`;
+  const at = Math.floor(Date.now() / 1000) - 31 * 24 * 3600;
+  await annFs.put(receipt, new TextEncoder().encode(JSON.stringify({ at, trees: [], proved: null })));
+  assert.ok(!(await copies(ann)).holders.some((h) => h.peer === gone));
+  assert.equal(await annFs.get(receipt), null);
+});
+
+test("edits and deletions: a post's own author's alone count, and a deleted body is dropped", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await together([ann, bob]);
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Plans", text: "Saturday?" });
+  await until(async () => (await titles(bob, roomSpace)).includes("Plans"), 8000, "bob sees the thread");
+  const thr = async (n) => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
+  const start = (await thr(bob))[0];
+  await forum(bob, { op: "reply", space: roomSpace, thread, parent: start.link, text: "Sunday is better" });
+  await until(async () => (await thr(ann)).length === 2, 8000, "ann gets bob's reply");
+  const reply = (await thr(ann))[1];
+  await assert.rejects(forum(ann, { op: "edit", space: roomSpace, thread, link: reply.link, text: "mine now" }), /only your own posts/);
+
+  await forum(bob, { op: "edit", space: roomSpace, thread, link: reply.link, text: "Sunday, after lunch" });
+  await until(async () => (await thr(ann))[1].text === "Sunday, after lunch", 8000, "ann sees bob's edit");
+  assert.equal((await thr(ann))[1].edited, true);
+  assert.equal((await thr(ann)).length, 2, "an edit is no post of its own");
+  await forum(ann, { op: "edit", space: roomSpace, thread, link: start.link, title: "Weekend plans", text: "Saturday or Sunday?" });
+  await until(async () => (await titles(bob, roomSpace)).includes("Weekend plans"), 8000, "bob sees the new title");
+
+  // How many of the reply's body and its edit's each holds.
+  const heldBy = async (n) => {
+    const fs = n.apps.get("forum").fs, texts = await Promise.all((await fs.list("x.")).map(async (k) => new TextDecoder().decode(await fs.get(k))));
+    return texts.filter((t) => t === "Sunday is better" || t === "Sunday, after lunch").length;
+  };
+  assert.deepEqual([await heldBy(ann), await heldBy(bob)], [2, 2]);
+  await forum(bob, { op: "delete", space: roomSpace, thread, link: reply.link });
+  // Dropped as the deletion arrives, with nothing read by a view.
+  await until(async () => (await heldBy(ann)) === 0, 8000, "ann drops both bodies on the push");
+  assert.equal(await heldBy(bob), 0);
+  await until(async () => (await thr(ann))[1].deleted, 8000, "ann sees the deletion");
+  assert.equal((await thr(ann))[1].text, null, "ann drops the deleted body");
+  assert.equal((await thr(bob))[1].text, null);
+  await assert.rejects(forum(bob, { op: "edit", space: roomSpace, thread, link: reply.link, text: "back" }), /deleted/);
+});
+
+test("a space's newest threads are read first, and all of them on asking", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await alone(ann);
+  for (let i = 1; i <= 13; i++) await forum(ann, { op: "start", space: roomSpace, title: `topic ${i}`, text: "" });
+  await together([ann, bob]);
+  let open = await forum(bob, { op: "open", space: roomSpace });
+  assert.deepEqual(open.threads.map((t) => t.title), Array.from({ length: 10 }, (_, i) => `topic ${13 - i}`));
+  assert.equal(open.unread, 3);
+  open = await forum(bob, { op: "all", space: roomSpace });
+  assert.equal(open.threads.length, 13);
+  assert.equal(open.unread, 0);
+  // What is written while a member is there reaches it, and it keeps what it had.
+  await forum(ann, { op: "start", space: roomSpace, title: "topic 14", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).length === 14, 8000, "bob gets the new one");
+});
+
+test("a reply to a thread, from a node holding only part of what it wrote before", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await together([ann, bob]);
+  const threads = [];
+  for (const title of ["one", "two"]) threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
+  await until(async () => (await titles(bob, roomSpace)).length === 2, 8000, "bob has both");
+  // Ann's forum is cleared. She replies in one thread having read nothing else.
+  const fs = ann.apps.get("forum").fs;
+  for (const k of await fs.list("")) await fs.delete(k);
+  await forum(ann, { op: "reply", space: roomSpace, thread: threads[1], text: "still here" });
+  await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread: threads[1] })).posts.length === 2, 8000, "bob gets the reply, after her first post");
+  assert.equal((await forum(bob, { op: "thread", space: roomSpace, thread: threads[0] })).posts.length, 1, "and keeps her other thread");
+});
+
+test("a node that cleared its forum starts a thread before it reads anything: it goes on from its own history", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await together([ann, bob]);
+  const threads = [];
+  for (const title of ["one", "two"]) threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
+  await until(async () => (await titles(bob, roomSpace)).length === 2, 8000, "bob has both");
+  const fs = ann.apps.get("forum").fs;
+  for (const k of await fs.list("")) await fs.delete(k);
+  await forum(ann, { op: "start", space: roomSpace, title: "three", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).includes("three"), 8000, "bob takes the new thread");
+  // And what she wrote before is still hers to write in.
+  await forum(ann, { op: "reply", space: roomSpace, thread: threads[0], text: "still mine" });
+  await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread: threads[0] })).posts.length === 2, 8000, "bob takes the reply");
+  assert.deepEqual((await titles(ann, roomSpace)).sort(), ["one", "three", "two"]);
+});
+
+test("a thread in a circle is read only by its members", async () => {
+  const [owner, member, outsider] = await Promise.all(["owner", "member", "outsider"].map((n) => full(n)));
+  await together([owner, member, outsider]);
+  const circle = (await circles(owner, { op: "create", name: "book club" })).circles[0].id;
+  // The member asks to join with the circle's code, and the owner lets it in.
+  await circles(member, { op: "knock", circle });
+  const asked = async () => (await circles(owner, { op: "state" })).circles[0].requests.find((r) => r.key === member.me);
+  await until(asked, 8000, "the owner hears the member ask");
+  await circles(owner, { op: "accept", circle, knock: (await asked()).knock });
+  const space = "02" + circle;
+  await until(async () => (await forum(member, { op: "spaces" })).spaces.some((s) => s.context === space), 8000, "the member has the circle");
+  const { thread } = await forum(owner, { op: "start", space, title: "Next book", text: "Suggestions?" });
+  await until(async () => (await titles(member, space)).includes("Next book"), 8000, "the member reads it");
+  // The outsider is not in the circle, has no such space, and is served nothing of it.
+  assert.ok(!(await forum(outsider, { op: "spaces" })).spaces.some((s) => s.context === space));
+  await assert.rejects(forum(outsider, { op: "open", space }), /not a space this node is in/);
+  await assert.rejects(forum(outsider, { op: "thread", space, thread }).then((a) => { if (a.posts.length === 0) throw new Error("nothing held"); }), /nothing held/);
+});
+
+test("under a persona: posts follow it to a new device, and keep their author", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(8)), 1000);
+  const ann = await full("ann", root, 0), bob = await full("bob");
+  await together([ann, bob]);
+  const { me: annId } = await forum(ann, { op: "spaces" });
+  assert.equal(annId, hex(ann.boot.id), "the forum writes as the persona, not the node key");
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Moving", text: "New laptop soon." });
+  await until(async () => (await titles(bob, roomSpace)).includes("Moving"), 8000, "bob reads ann");
+
+  // Ann's laptop is lost. Her phrase boots a new one at epoch 1, which rotates the persona
+  // and gets her forum tree back from Bob before it writes.
+  const fresh = await full("ann-new", root, 1);
+  await link(fresh, bob);
+  const room = { id: ROOM, name: "town", members: [fresh.me, bob.me] };
+  await bob.context({ rooms: [room] });
+  await fresh.context({ rooms: [room] });
+  const s = dec(await fresh.ui("persona", enc({ op: "status" })));
+  assert.deepEqual([fresh.booted.state, s.state, s.epoch], ["waiting", "current", 1], "the context brings the log");
+  await new Promise((r) => setTimeout(r, 300));
+  const again = await forum(fresh, { op: "spaces" });
+  assert.equal(again.me, annId);
+  await forum(fresh, { op: "reply", space: roomSpace, thread, text: "Got it. Same me." });
+  await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the new device's post");
+  const posts = (await forum(bob, { op: "thread", space: roomSpace, thread })).posts;
+  assert.deepEqual(posts.map((p) => p.author), [annId, annId], "both posts are the persona's");
+});

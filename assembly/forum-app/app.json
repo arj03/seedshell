@@ -1,0 +1,15 @@
+{
+  "app": "forum",
+  "api": 3,
+  "name": "Forum",
+  "version": "v1",
+  "description": "threads in a room or a circle, each member's posts in threadstore lanes of their own, bodies and images in blobstore",
+  "protocols": ["forum"],
+  "requires": ["_net", "identity", "fs", "persona", "circles"],
+  "guest": [
+    "../guest-lib/net.js", "../guest-lib/base.js", "../guest-lib/persona-names.js",
+    "../threadstore/threadstore.js", "../blobstore/blobs.js", "../guest-lib/context.js",
+    "spaces.js", "posts.js", "images.js", "sync.js", "copies.js", "guest.js"
+  ],
+  "ui": "ui.html"
+}

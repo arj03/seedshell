@@ -1,0 +1,16 @@
+{
+  "app": "circles",
+  "api": 3,
+  "name": "Circles",
+  "version": "v1",
+  "description": "shared members: circles kept in threadstore lanes, which other apps on the node ask about",
+  "protocols": ["circles"],
+  "services": ["circles"],
+  "requires": ["_net", "identity", "fs", "persona"],
+  "guest": [
+    "../guest-lib/net.js", "../guest-lib/base.js", "../guest-lib/persona-names.js",
+    "../threadstore/threadstore.js", "../blobstore/blobs.js", "../guest-lib/context.js",
+    "guest.js"
+  ],
+  "ui": "ui.html"
+}

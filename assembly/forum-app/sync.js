@@ -1,0 +1,149 @@
+// Forum's sync: the stores, which threads of a space this node takes, and catching up with
+// the members linked: their posts, then the bodies those name.
+
+const FORUM = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "forum";
+
+/** How many of each member's newest threads in a space are taken until all are asked for,
+ *  and how far back each member's log is read to know of them. */
+const NEWEST = 10, LOG_TAIL = 256;
+/** The spaces, in hex, taken whole. */
+const readAll = new Set();
+
+/** Whether this node keeps circle spaces for their members: `keeper`, in its fs, once
+ *  `keep` is called. */
+let keeper = null;
+async function keeping() {
+  if (keeper === null) keeper = !!(await fs.get("keeper"));
+  return keeper;
+}
+/** Whether this node keeps all of the space, every log and lane from its start: a circle's,
+ *  on a keeper. */
+const keepsAll = async (ctx) => ctx[0] === CIRCLE && (await keeping());
+
+const store = Threadstore.open({
+  protocol: FORUM,
+  names: personaNames(),
+  mayRead: (peer, author, ctx) => mayRead(peer, ctx),
+  accepts: (author, ctx) => accepts(author, ctx),
+  keeps: keepsAll,
+  onPush: (peer, ctx, threads) => taken(peer, ctx, threads),
+});
+/** Bodies and images: blobs of a space, served to whoever may read it. */
+const blobs = Blobs.open({ protocol: FORUM, mayRead: (peer, ctx) => mayRead(peer, ctx) });
+
+/** A circle's members, by context in hex, as of the circles service's version. */
+const circleMembers = new Map();
+/** Whether this node takes `author`'s posts in the space: in a circle, a member's only. */
+async function accepts(author, ctx) {
+  const s = spaceOf(ctx);
+  if (!s) return false;
+  if (s.kind === ROOM || equal(author, (await store.names.self()).id)) return true;
+  const version = await circles({ op: "version" });
+  let known = circleMembers.get(toHex(ctx));
+  if (!known || known.version !== version) {
+    known = { version, ids: new Set((await membersOf(ctx)).map((m) => toHex(m.id))) };
+    circleMembers.set(toHex(ctx), known);
+  }
+  return known.ids.has(toHex(author));
+}
+
+/** Whether this node keeps `author`'s posts in the space for others, and the images they
+ *  show: its own, every member's of a circle on a keeper, and one a member chose to keep
+ *  (`keepWhole`, `kw.<context>.<author>`). */
+async function keepsWhole(ctx, author) {
+  if (equal(author, (await store.names.self()).id)) return true;
+  if (await keepsAll(ctx)) return true;
+  return !!(await fs.get(`kw.${toHex(ctx)}.${toHex(author)}`));
+}
+
+/** Sync `threads` of the space (or "all") from `peers`, drop what the posts that came
+ *  delete, and fetch the bodies of the threads that changed. Answers whether anything came. */
+async function read(ctx, peers, threads) {
+  const { changed } = await store.sync(peers, ctx, threads);
+  for (const author of new Map(changed.map((c) => [toHex(c.author), c.author])).values()) await forget(ctx, author);
+  if (changed.length) await fetchBodies(ctx, peers, new Set(changed.map((c) => toHex(c.thread))));
+  return changed.length > 0;
+}
+
+/** Fetch from `peers` the bodies missing of the posts held in `threads` (hex; null for every
+ *  thread), every member's, and keep them for good: a body lasts as long as its post is held
+ *  here. A post deleted, or an edit of one, is not asked for. Answers how many came. */
+async function fetchBodies(ctx, peers, threads = null) {
+  const byT = await byThread(ctx), missing = new Map();
+  for (const t of threads ?? byT.keys()) {
+    const posts = byT.get(t) ?? [], dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
+    for (const p of posts) if (!p.body && !dead.has(toHex(p.link))) missing.set(toHex(p.bodyHash), p.bodyHash);
+  }
+  return missing.size ? (await blobs.fetch(peers, ctx, [...missing.values()], { pinned: true })).size : 0;
+}
+
+/** The keys of the space's linked members, whom to read from and tell. */
+const linkedKeys = async (ctx) => (await readersOf(ctx)).map((m) => m.key);
+
+/** The threads of the space to take, in hex: those in `wanted`, those held, each member's
+ *  newest as its log has them, and every one of an author kept here, this node among them,
+ *  so that a node that lost its own posts gets them back. */
+async function threadsToTake(ctx, wanted) {
+  const take = new Set(wanted);
+  for (const l of await store.lanes(ctx)) take.add(toHex(l.thread));
+  const seen = new Map(), keeps = new Map();
+  for (const t of await store.threads(ctx)) {          // each author's newest first
+    const who = toHex(t.author), n = (seen.get(who) ?? 0) + 1;
+    seen.set(who, n);
+    if (!keeps.has(who)) keeps.set(who, await keepsWhole(ctx, t.author));
+    if (n <= NEWEST || keeps.get(who)) take.add(toHex(t.thread));
+  }
+  return [...take];
+}
+
+/** Catch up on the space from `peers` (by default every member linked), and on the threads
+ *  named in `wanted` (hex) too: first the end of each member's log, which names its newest
+ *  threads, then the lanes of those to take. A space read whole, or kept by a keeper, takes
+ *  every log and every lane they show instead. Answers whether anything came. */
+async function catchUp(ctx, { peers = null, wanted = [] } = {}) {
+  const sources = peers ?? (await linkedKeys(ctx));
+  const keeps = await keepsAll(ctx), whole = keeps || readAll.has(toHex(ctx));
+  let came = whole ? await read(ctx, sources, "all") : !!(await store.sync(sources, ctx, "logs", { tail: LOG_TAIL })).changed.length;
+  // A log held from past its beginning is read back to it, to know every thread: an author's
+  // kept here, or every author's of a space read whole; and on a keeper, every lane too.
+  let back = 0;
+  for (const author of await store.authors(ctx)) {
+    if (!whole && !(await keepsWhole(ctx, author))) continue;
+    for (const p of sources) while (await store.older(p, author, ctx, null, 0xffffffff).catch(() => 0)) back++;
+  }
+  for (const l of keeps ? await store.lanes(ctx) : []) {
+    for (const p of l.start ? sources : []) while (await store.older(p, l.author, ctx, l.thread, 0xffffffff).catch(() => 0)) back++;
+  }
+  if (whole) came = (back > 0 && (await read(ctx, sources, "all"))) || came;
+  else {
+    const threads = await threadsToTake(ctx, wanted);
+    came = (threads.length > 0 && (await read(ctx, sources, threads.map(fromHex)))) || came;
+  }
+  // Any body still missing, whose fetch failed before, or of posts read back: asked again.
+  if ((await fetchBodies(ctx, sources)) > 0) came = true;
+  return came;
+}
+
+/** A peer says threads of a space have something new. A keeper takes no room's. */
+async function taken(peer, ctx, threads) {
+  const s = spaceOf(ctx);
+  if (!s || !threads.length || (s.kind === ROOM && (await keeping())) || !(await amIn(ctx))) return null;
+  return (await read(ctx, [peer], threads)) ? { changed: toHex(ctx) } : null;
+}
+
+/** Peers newly linked: catch up on the spaces shared with them. */
+guest.context = async (_, peers) => {
+  if (peers.length === 0) return;
+  const keeps = await keeping();
+  for (const sp of await spaces()) {
+    if (keeps && sp.kind === "room") continue;
+    const ctx = fromHex(sp.context), members = await membersOf(ctx);
+    const shared = peers.filter((p) => members.some((m) => m.key && equal(m.key, p)));
+    if (shared.length) await catchUp(ctx, { peers: shared });
+  }
+};
+
+/** Tell the space's linked members that `thread` has something new. */
+async function tell(ctx, thread) {
+  await store.push(await linkedKeys(ctx), ctx, [thread]);
+}

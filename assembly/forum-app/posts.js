@@ -1,0 +1,160 @@
+// Forum's posts: what a body holds, and the threads that every member's lanes in a space make
+// together. A post names its body by hash; the body is a blob of the space (blobstore), held
+// for good while the post is, and fetched with the posts that name it (sync.js).
+
+const REPLY = 0, EDIT = 1, DELETE = 2, START = 5;   // the app's kinds; 0-6 are filterable by the mask
+
+// ---- bodies --------------------------------------------------------------------------------
+
+/** The bytes of an image reference before its thumbnail: [1][image hash 32][size u32]. */
+const REF = 1 + 32 + 4;
+/** The most bytes of a thumbnail. */
+const MAX_THUMB = 8 * 1024;
+const isJpeg = (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+
+/** A post's body from its text and the image it shows, if any (`{ hash, size, thumb }`).
+ *  Text holds no zero byte, so the first one ends it. */
+const bodyOf = (text, ref) => {
+  const t = utf8Encode(String(text ?? "").replace(/\0/g, ""));
+  return ref ? concat([t, u8(0), u8(1), ref.hash, u32(ref.size), ref.thumb ?? EMPTY]) : t;
+};
+/** A body's text and the image it shows (null for none); both null for a body not held. */
+function readBody(body) {
+  if (!body) return { text: null, image: null };
+  const z = body.indexOf(0);
+  if (z < 0) return { text: utf8Decode(body), image: null };
+  const tail = body.subarray(z + 1), thumb = tail.subarray(REF);
+  const image = tail.length >= REF && tail[0] === 1
+    ? { hash: tail.slice(1, 33), size: readU32(tail, 33), thumb: thumb.length <= MAX_THUMB && isJpeg(thumb) ? thumb.slice() : EMPTY }
+    : null;
+  return { text: utf8Decode(body.subarray(0, z)), image };
+}
+
+// ---- reading -------------------------------------------------------------------------------
+
+/** `posts` (threadstore's) with their bodies as held: a body not held is null. */
+async function bodiesHeld(ctx, posts) {
+  for (const p of posts) p.body = p.blen ? await blobs.get(ctx, p.bodyHash) : EMPTY;
+  return posts;
+}
+
+/** Every post held in the space, from every member's lanes, by thread (hex), with its body as
+ *  held. */
+async function byThread(ctx) {
+  const out = new Map();
+  for (const author of await store.authors(ctx)) {
+    for (const p of await bodiesHeld(ctx, await store.posts(author, ctx))) {
+      const k = toHex(p.thread);
+      if (!out.has(k)) out.set(k, []);
+      out.get(k).push(p);
+    }
+  }
+  return out;
+}
+
+/** A thread's posts from every member's lane, oldest first, as shown (`shown`). */
+const inThread = (posts) => shown(posts.sort((a, b) => a.time - b.time || (toHex(a.id) < toHex(b.id) ? -1 : 1)));
+const postsOf = async (ctx, thread) => inThread((await byThread(ctx)).get(toHex(thread)) ?? []);
+
+/** What `posts` change, by the link of the post changed, in hex: `{ edit, deleted, edits }`,
+ *  the newest edit and all of them. An edit or deletion counts only by the author of the post
+ *  it links, and a deletion stands over every edit. */
+function changesIn(posts) {
+  const changes = new Map();            // link hex -> { edit, deleted, edits }
+  for (const p of posts) {
+    if ((p.kind !== EDIT && p.kind !== DELETE) || !equal(p.parent.author, p.author)) continue;
+    const k = toHex(concat([p.parent.author, p.parent.id]));
+    const c = changes.get(k) ?? { edit: null, deleted: false, edits: [] };
+    if (p.kind === DELETE) c.deleted = true;
+    else { c.edits.push(p); if (!c.edit || p.time > c.edit.time) c.edit = p; }
+    changes.set(k, c);
+  }
+  return changes;
+}
+
+/** `posts` as shown: each with its author's newest edit applied, a deleted one without its
+ *  body. */
+function shown(posts) {
+  const changes = changesIn(posts), out = [];
+  for (const p of posts) {
+    if (p.kind === EDIT || p.kind === DELETE) continue;
+    const c = changes.get(toHex(p.link));
+    if (c && c.deleted) out.push({ ...p, body: null, deleted: true });
+    else out.push(c && c.edit ? { ...p, body: c.edit.body, edited: true } : p);
+  }
+  return out;
+}
+
+/** The posts deleted in `posts` and their edits: each post's own author's deletions alone
+ *  count, as in `changesIn`. */
+function deletedIn(posts) {
+  const changes = changesIn(posts), out = [];
+  for (const p of posts) {
+    const c = changes.get(toHex(p.link));
+    if (c && c.deleted) out.push(p, ...c.edits);
+  }
+  return out;
+}
+
+/** Drop what `author`'s deletions in the space take away: the body of each post deleted and
+ *  of its edits, and the images they showed, as every holder does, unless a post still shown
+ *  names the same bytes. Run whenever posts of an author's arrive, and after this node deletes
+ *  one. */
+async function forget(ctx, author) {
+  const gone = deletedIn(await bodiesHeld(ctx, await store.posts(author, ctx)));
+  if (!gone.length) return;
+  const goneIds = new Set(gone.map((p) => toHex(p.link))), still = new Set();
+  for (const posts of (await byThread(ctx)).values()) {
+    const dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
+    for (const p of posts) {
+      if (goneIds.has(toHex(p.link)) || dead.has(toHex(p.link))) continue;
+      still.add(toHex(p.bodyHash));
+      const ref = p.body && readBody(p.body).image;
+      if (ref) still.add(toHex(ref.hash));
+    }
+  }
+  const drop = async (hash) => { if (!still.has(toHex(hash))) await blobs.drop(ctx, hash); };
+  for (const p of gone) {
+    if (!p.blen) continue;
+    const ref = p.body && readBody(p.body).image;
+    if (ref) await drop(ref.hash);
+    await drop(p.bodyHash);
+  }
+}
+
+/** A start post's title, from its text's first line. */
+const titleOf = (p) => {
+  if (p.deleted) return "(deleted)";
+  const text = readBody(p.body).text ?? "";
+  const nl = text.indexOf("\n");
+  return (nl < 0 ? text : text.slice(0, nl)) || "(untitled)";
+};
+/** The start of a start post's text past its title, for the list of threads. */
+const snippetOf = (p) => {
+  if (p.deleted) return "";
+  const text = readBody(p.body).text ?? "", nl = text.indexOf("\n");
+  return nl < 0 ? "" : text.slice(nl + 1).replace(/\s+/g, " ").trim().slice(0, 160);
+};
+
+/** The space's threads, newest first: each with its start post's title and the start of its
+ *  text, whether it has an image, its newest time, how many posts it shows and how many
+ *  members wrote them. A thread whose start is not held is left out. */
+async function threadsOf(ctx) {
+  const out = [];
+  for (const [k, all] of await byThread(ctx)) {
+    const time = Math.max(...all.map((p) => p.time)), thread = fromHex(k);
+    const posts = inThread(all), start = posts.find((p) => equal(p.id, thread));
+    if (!start) continue;
+    out.push({
+      thread: k, title: titleOf(start), snippet: snippetOf(start), image: !start.deleted && !!readBody(start.body).image,
+      thumb: start.deleted ? "" : toHex(readBody(start.body).image?.thumb ?? EMPTY),
+      author: toHex(start.author), time, posts: posts.length, authors: new Set(posts.map((p) => toHex(p.author))).size,
+    });
+  }
+  return out.sort((a, b) => b.time - a.time);
+}
+
+/** How many posts the logs held show in lanes not held here: those not read. */
+async function unread(ctx) {
+  return (await store.threads(ctx)).reduce((n, t) => (t.held ? n : n + t.count), 0);
+}

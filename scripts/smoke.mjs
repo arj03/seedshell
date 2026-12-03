@@ -56,8 +56,12 @@ const { SHELL_PROTO, CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SH
   = await import("../browser/shell-app.js");
 const { SHELL_AUTHOR_HEX, SHELL_APP } = await import("../browser/shell-bundle.js");
 // `writeOp` frames an app's own local op; `OpArgs` writes the transport bundle's op
-// arguments, which is what the host's own door into the network takes (`peersOf` below).
+// arguments, which is what the host's own door into the network takes (`routesOf` below).
 const { writeOp, OpArgs } = await import("seedkernel-wasm/op-frame");
+// Two shells link over channels the test builds, which the tests' nodes link over too:
+// a pair of them, a channel factory that hands one end to each transport, and the peers a
+// transport counts as linked (`peersOf`).
+const { wirePair, InjectedChannels, until, peersOf } = await import("../test/nodes.mjs");
 
 // The exact transport bundle bytes seedkernel embeds, reached through the export —
 // so the smoke test touches no non-published surface and never reads the dependency's
@@ -82,91 +86,7 @@ const consent = (blob) => pendingApprovals.add(digestOf(verifyBundle(sodium, blo
 // gives it: the shell boot bundle, by the exact author and app this build produced.
 const admit = admitGate([{ author: SHELL_AUTHOR_HEX, app: SHELL_APP }], pendingApprovals, (bytes) => genesisHash(sodium, bytes));
 
-// ── an instrumented channel pair (mirrors seedkernel's wirePair) ──────────────
-function wirePair() {
-  const mk = (name, remoteAddr) => ({
-    name, remoteAddr, sent: [], dead: false, inFlight: 0, msg: null, cls: null, peer: null,
-    // One send is one delivery, so `stream` stays absent and the transport bundle
-    // frames nothing — the same shape as an RTCDataChannel.
-    send(bytes) {
-      if (this.dead) return;
-      this.sent.push(Buffer.from(bytes).toString("hex"));
-      const seq = ++this.inFlight;
-      queueMicrotask(() => { if (!this.peer.dead) this.peer.msg?.(bytes); });
-    },
-    onData(cb) { this.msg = cb; },
-    onClose(cb) { this.cls = cb; },
-    close() { if (this.dead) return; this.dead = true; queueMicrotask(() => this.peer.cls?.()); },
-  });
-  const a = mk("A", "10.0.0.1"), b = mk("B", "10.0.0.2");
-  a.peer = b; b.peer = a;
-  return [a, b];
-}
-
-// A ChannelFactory over channels the TEST built: one end of a pair handed in as an accept,
-// the other answered to the dial a node's transport makes for the peer it was taught at
-// that destination — every dial goes through the transport's own address book.
-class InjectedChannels {
-  #onAccept = null;
-  #dials = new Map();
-
-  async listen(addrs, onAccept) {
-    this.#onAccept = onAccept;
-    return addrs.map(() => 0);
-  }
-
-  connect(dest) {
-    const channel = this.#dials.get(dest) ?? null;
-    this.#dials.delete(dest);
-    return channel;
-  }
-
-  give(channel, arrival = {}) {
-    if (!this.#onAccept) throw new Error("channel factory has no transport sink");
-    this.#onAccept(channel, arrival);
-  }
-
-  /** Teach `shell`'s transport `peer` at a destination this factory answers with
-   *  `channel`, presenting `secret`, and set the dial off with `ready`. */
-  async dial(shell, peer, channel, secret) {
-    const dest = `inject://${peer}`;
-    this.#dials.set(dest, channel);
-    const taught = shell.call(NET_PROTO, new OpArgs("addr").blob(Buffer.from(peer, "hex")).blob(secret).text(dest).build());
-    if (!taught) throw new Error(`nothing claims ${NET_PROTO}`);
-    await taught;
-    void shell.call(NET_PROTO, new OpArgs("ready").u32(1).build())?.catch(() => {});
-  }
-
-  close() { this.#onAccept = null; }
-}
-
-// The predicate is AWAITED: a promise object is truthy on the first tick, so an async
-// one polled by value would return immediately and make the whole wait a silent no-op.
-async function until(fn, ms = 4000, what = "condition") {
-  const start = Date.now();
-  for (;;) {
-    if (await fn()) return;
-    if (Date.now() - start > ms) throw new Error("timeout waiting for " + what);
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
-
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
-
-/** The peers a node holds an authenticated link to. Asked of the transport GUEST, through
- *  the host's own door into a co-resident `services` claim (`Shell.call`, seedkernel
- *  §12.10) — the same call seedkernel's CLI makes for a cohort, and the door the page's
- *  own ops go through (peers.js `net`). The driver answers nothing
- *  peer-shaped: links are the guest's, so this is a round trip through its realm.
- *  `null` is "nothing claims that id" — a node with no transport standing. */
-async function peersOf(shell) {
-  const answer = shell.call(NET_PROTO, new OpArgs("peers").build());
-  if (!answer) return [];
-  const bytes = await answer;
-  const out = [];
-  for (let off = 0; off + 32 <= bytes.length; off += 32) out.push(toHex(bytes.slice(off, off + 32)));
-  return out;
-}
 
 /** How a node reaches each linked peer: the transport's `routes` op, whose answer is also
  *  what the page is told when it changes (shell.js `onStatus`). Peer hex to whether its

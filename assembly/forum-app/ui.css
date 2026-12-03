@@ -1,0 +1,95 @@
+header select { max-width: 40%; }
+button.primary { background: #17344a; border-color: #2b5a7a; color: #e6f4ff; }
+button.icon { padding: 0.15em 0.4em; background: none; border-color: transparent; font-size: 1.05em; line-height: 1; }
+button.icon:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line-2); }
+
+.pane-head { display: flex; align-items: center; gap: 0.6em; margin-bottom: 0.6em; }
+.pane-head h2 { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the threads of a space: a card each */
+ul.threads { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5em; }
+ul.threads li.thread {
+  display: flex; flex-direction: column; gap: 0.15em;
+  padding: 0.6em 0.7em; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); cursor: pointer;
+}
+ul.threads li.thread:hover { border-color: var(--line-2); }
+ul.threads li.thread:hover .title { color: var(--me); }
+ul.threads .title { font-weight: 600; font-size: 1.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+ul.threads .snippet { color: var(--muted); font-size: 0.88em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+ul.threads .meta { color: var(--muted); font-size: 0.78em; display: flex; align-items: center; }
+ul.threads li.empty { padding: 0.6em 0; }
+#older { margin-top: 0.6em; }
+
+/* composing: a thread, a reply or an edit */
+.composer { display: flex; flex-direction: column; gap: 0.4em; }
+.composer .tools { display: flex; gap: 0.3em; align-items: center; }
+.composer .grow { flex: 1; }
+.attached:empty { display: none; }
+.attached { display: flex; align-items: center; gap: 0.5em; }
+.attached img { max-height: 5em; max-width: 8em; border-radius: 4px; border: 1px solid var(--line-2); }
+form.reply { margin: 0.5em 0 0.2em; padding: 0.5em; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); }
+
+/* a thread, as a tree of replies */
+.tree .post { margin-top: 0.6em; }
+.tree > .post { margin-top: 0; }
+.tree .card { border-left: 2px solid var(--line-2); padding: 0.15em 0 0.15em 0.6em; }
+.tree .post.mine > .card { border-left-color: var(--me); }
+.tree .post.start > .card { border-left-color: var(--warn); }
+.tree .children { margin-left: 1.1em; padding-left: 0.5em; border-left: 1px dashed var(--line); }
+.tree .children.flat { margin-left: 0; padding-left: 0; border-left: none; }
+.tree .meta { font-size: 0.8em; color: var(--muted); display: flex; gap: 0.6em; flex-wrap: wrap; align-items: center; }
+.tree .meta .who { display: inline-flex; align-items: center; }
+.tree .body { white-space: pre-wrap; word-break: break-word; margin-top: 0.15em; }
+.tree .body.big { font-size: 1.8em; line-height: 1.2; }
+.tree .gone { color: var(--muted); font-style: italic; }
+.tree .edited { font-style: italic; }
+.tree .actions { display: flex; gap: 0.3em; margin-top: 0.2em; }
+.tree .actions button { font-size: 0.75em; padding: 0.05em 0.45em; background: none; }
+.tree .toggle { font-size: 0.75em; padding: 0 0.4em; background: none; }
+.post-image { display: block; max-width: min(100%, 28em); max-height: 20em; margin-top: 0.35em; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
+
+/* the emoji picker, as jam's */
+#picker {
+  position: fixed; z-index: 20; width: 264px; padding: 6px;
+  display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px;
+  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+#picker[hidden] { display: none; }
+#picker button { min-height: 30px; padding: 0; border: 0; background: none; border-radius: 6px; font-size: 1.15em; }
+#picker button:hover { background: var(--line-2); }
+
+/* an image, full size, as chat's */
+#lightbox { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, 0.92); display: none; align-items: center; justify-content: center; cursor: zoom-out; padding: 1em; }
+#lightbox.open { display: flex; }
+#lightbox img { max-width: 100%; max-height: 100%; border-radius: 6px; }
+.post-image.pending {
+  display: flex; align-items: center; justify-content: center; width: min(100%, 16em); height: 7em;
+  border: 1px dashed var(--line-2); background: var(--panel-2); color: var(--muted); font-size: 0.8em; cursor: default;
+}
+.post-image.pending:not(:disabled) { cursor: pointer; }
+
+/* a thread's card shows its start's thumbnail; a post its image's, until the image comes */
+ul.threads li.thread:has(.thread-thumb) { position: relative; padding-right: 5.2em; min-height: 4em; }
+.thread-thumb { position: absolute; right: 0.6em; top: 0.6em; width: 4em; height: 4em; object-fit: cover; border-radius: 4px; }
+.post-image.pending { position: relative; overflow: hidden; }
+.post-image.pending .thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(2px); opacity: 0.85; }
+.post-image.pending .image-state { position: relative; padding: 0.1em 0.5em; border-radius: 4px; background: rgba(0, 0, 0, 0.55); }
+
+/* who keeps this space */
+.copies-head { display: flex; align-items: center; gap: 0.6em; flex-wrap: wrap; }
+.badge { padding: 0.1em 0.55em; border-radius: 999px; font-size: 0.8em; font-weight: 600; }
+.badge.safe { background: #143b26; color: #8fe0b0; }
+.badge.thin { background: #3d3414; color: #f0d27a; }
+.badge.alone { background: #451c1c; color: #f3a3a3; }
+ul.copies-list { list-style: none; margin: 0.4em 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.2em; font-size: 0.88em; }
+ul.copies-list li { display: flex; align-items: center; gap: 0.4em; }
+.copies-map-wrap { overflow-x: auto; margin: 0.6em 0; }
+table.copies-map { border-collapse: collapse; font-size: 0.85em; }
+.copies-map th, .copies-map td { padding: 0.25em 0.45em; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+.copies-map th:first-child, .copies-map td:first-child { text-align: left; }
+.copies-map th { font-weight: 500; color: var(--muted); }
+.copies-map tr.alone td:first-child { color: #f3a3a3; }
+.copies-map .live { color: #8fe0b0; }
+.copies-map button { font-size: 0.85em; padding: 0 0.45em; }
+p.fine { font-size: 0.8em; }

@@ -1,0 +1,138 @@
+// Circles, in real seedkernel hosts: nobody is in a circle without asking. A joiner knocks,
+// any member lets it in, and it learns of the circle by that member's push. Ranks decide
+// removals, as Matrix's power levels do: an admin kicks and bans members, the owner anyone,
+// and a ban is lifted by its author or the owner. Circle trees are served only to members,
+// and other apps on a node read the circle as plain keys.
+//
+//   node --test test/circles.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
+
+const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
+const dec = (b) => JSON.parse(new TextDecoder().decode(b));
+const hex = (b) => Buffer.from(b).toString("hex");
+const circlesBlob = await appBundle("circles");
+/** Persona answers who signs a circle's trees: every app on threadstore asks it. */
+const personaBlob = await appBundle("persona");
+/** An app that reads the circles service, as a storage app's embedder or the forum does. */
+const probe = probeOf("circles");
+
+async function circleNode(name) {
+  const n = await standUp(name);
+  await n.install(personaBlob);
+  await n.install(circlesBlob);
+  await n.install(probe);
+  return n;
+}
+const ui = async (n, request) => {
+  const a = dec(await n.ui("circles", enc(request)));
+  if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+  return a.state;
+};
+const circleOf = async (n, id) => (await ui(n, { op: "state" })).circles.find((c) => c.id === id);
+const membersOf = async (n, id) => ((await circleOf(n, id))?.members ?? []).map((m) => m.key).sort();
+/** Link every pair, and tell each node its context. */
+async function mesh(...nodes) {
+  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) await link(nodes[i], nodes[j]);
+  for (const n of nodes) await n.context();
+  await until(async () => {
+    for (const n of nodes) {
+      const s = await ui(n, { op: "state" });
+      if (s.peers.length !== nodes.length - 1) return false;
+    }
+    return true;
+  }, 8000, "every node sees the others linked");
+}
+
+
+/** `n` asks to join `circle`, and `by`, a member, lets it in. */
+async function letIn(n, circle, by) {
+  await ui(n, { op: "knock", circle });
+  const request = async () => (await circleOf(by, circle))?.requests.find((r) => r.key === n.me);
+  await until(request, 8000, `${by.name} hears ${n.name} ask`).catch(async (e) => {
+    console.log(`${n.name} was not heard; what ${by.name} and ${n.name} hold:`, JSON.stringify(await circleOf(by, circle)), JSON.stringify((await ui(n, { op: "state" })).joining));
+    throw e;
+  });
+  await ui(by, { op: "accept", circle, knock: (await request()).knock });
+  await until(async () => (await circleOf(n, circle))?.in, 8000, `${n.name} is let in`);
+}
+const idOf = async (n) => (await ui(n, { op: "state" })).me;
+const inCircle = async (n, circle, who) => (await membersOf(n, circle)).includes(who.me);
+
+test("nobody is in without asking: a joiner knocks, any member lets it in, and reads the circle", async () => {
+  const [owner, ann, bob, eve] = await Promise.all(["owner", "ann", "bob", "eve"].map(circleNode));
+  await mesh(owner, ann, bob, eve);
+  const s = await ui(owner, { op: "create", name: "friends" });
+  const id = s.circles[0].id;
+  assert.equal(s.circles[0].rank, 2, "the owner ranks highest");
+
+  // There is no adding: only a member of the circle can be made an admin, and Eve never asked.
+  await assert.rejects(ui(owner, { op: "admin", circle: id, id: await idOf(eve), on: true }), /only a member/);
+
+  await letIn(ann, id, owner);
+  // Any member lets someone in, not only the owner.
+  await letIn(bob, id, ann);
+  await until(async () => (await membersOf(owner, id)).length === 3, 8000, "the owner sees bob, let in by ann");
+  assert.deepEqual(await membersOf(bob, id), [owner.me, ann.me, bob.me].sort());
+  assert.equal((await circleOf(bob, id)).name, "friends");
+  assert.equal(await circleOf(eve, id), undefined, "eve is told nothing");
+
+  // The circle as plain keys, for any app on the node.
+  const service = async (n, request) => dec(await n.op("probe", "ask", enc(request)));
+  assert.equal((await service(bob, { op: "keys", circle: id })).current.length, 3);
+  assert.equal(await service(bob, { op: "isMember", circle: id, peer: ann.me }), true);
+  assert.equal(await service(bob, { op: "isMember", circle: id, peer: eve.me }), false);
+  assert.deepEqual((await service(eve, { op: "circles" })), []);
+});
+
+test("ranks: admins kick and ban members, never each other; a kick is undone by asking again, a ban only by lifting it", async () => {
+  const [owner, a1, a2, m, w] = await Promise.all(["owner", "admin1", "admin2", "member", "w"].map(circleNode));
+  await mesh(owner, a1, a2, m, w);
+  const id = (await ui(owner, { op: "create", name: "club" })).circles[0].id;
+  for (const n of [a1, a2, m]) await letIn(n, id, owner);
+  for (const n of [a1, a2]) await ui(owner, { op: "admin", circle: id, id: await idOf(n), on: true });
+  await until(async () => (await circleOf(a1, id))?.rank === 1 && (await circleOf(a2, id))?.rank === 1, 8000, "the admins learn they are");
+  await letIn(w, id, m);
+
+  // A member removes nobody, and an admin no other admin.
+  await assert.rejects(ui(m, { op: "kick", circle: id, id: await idOf(w) }), /only an admin removes a member/);
+  await assert.rejects(ui(a1, { op: "kick", circle: id, id: await idOf(a2) }), /only the owner an admin/);
+
+  // A kick: out, until W asks again and any member lets it back in.
+  await ui(a1, { op: "kick", circle: id, id: await idOf(w) });
+  await until(async () => !(await inCircle(owner, id, w)) && !(await inCircle(m, id, w)), 8000, "the owner and the member see w kicked");
+  await letIn(w, id, m);
+  await until(async () => await inCircle(owner, id, w), 8000, "w is back");
+
+  // A ban: out, and no member's accept counts, until it is lifted by its author or the owner.
+  await ui(a2, { op: "ban", circle: id, id: await idOf(w) });
+  await until(async () => !(await inCircle(m, id, w)), 8000, "the member sees w banned");
+  await ui(w, { op: "knock", circle: id }).catch(() => {});
+  const asked = async () => (await circleOf(m, id))?.requests.find((r) => r.key === w.me);
+  await until(asked, 8000, "the member hears w ask");
+  assert.equal((await asked()).banned, true);
+  await assert.rejects(ui(m, { op: "accept", circle: id, knock: (await asked()).knock }), /banned/);
+  await until(async () => (await circleOf(a1, id))?.bans.length === 1, 8000, "admin 1 sees the ban");
+  await assert.rejects(ui(a1, { op: "unban", circle: id, id: await idOf(w) }), /its author or the owner/);
+  await ui(owner, { op: "unban", circle: id, id: await idOf(w) });
+  await until(async () => (await circleOf(m, id))?.bans.length === 0, 8000, "the member sees the ban lifted");
+  await letIn(w, id, m);
+  await until(async () => (await inCircle(owner, id, w)) && (await inCircle(a1, id, w)), 8000, "the owner and admin 1 see w back");
+
+  // An admin unmade: its kicks keep standing, since the owner makes them again as its own.
+  await ui(a1, { op: "kick", circle: id, id: await idOf(w) });
+  await until(async () => !(await inCircle(owner, id, w)), 8000, "w kicked by admin 1");
+  await ui(owner, { op: "admin", circle: id, id: await idOf(a1), on: false });
+  await until(async () => (await circleOf(a1, id))?.rank === 0, 8000, "admin 1 is a member again");
+  assert.ok(!(await inCircle(owner, id, w)), "w stays out");
+
+  // The owner kicks admin 2: out, and whom it let in stays.
+  const [x] = await Promise.all(["x"].map(circleNode));
+  await mesh(owner, a1, a2, m, w, x);
+  await letIn(x, id, a2);
+  await ui(owner, { op: "kick", circle: id, id: await idOf(a2) });
+  await until(async () => !(await inCircle(m, id, a2)), 8000, "the member sees admin 2 kicked");
+  assert.ok(await inCircle(m, id, x), "x, whom admin 2 let in, stays");
+});

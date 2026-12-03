@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>Persona</title>
+<link rel="stylesheet" href="../view-lib/view.css" />
+<link rel="stylesheet" href="ui.css" />
+</head>
+<body>
+<header>
+  <h1>Persona</h1>
+  <span class="who" id="who"></span>
+</header>
+<main>
+  <section id="me">
+    <h2>Who you are</h2>
+    <p class="kind" id="kind"></p>
+    <p id="standing" class="muted"></p>
+    <div class="inline" id="active" hidden>
+      <button id="copy" class="small">Copy persona id</button>
+      <button id="forget" class="small" title="Go back to this browser's own key; the phrase still restores the persona">Stop using it in this browser</button>
+    </div>
+    <div class="inline" id="start" hidden>
+      <button id="create">Create persona</button>
+      <button id="restore">Restore from phrase</button>
+    </div>
+  </section>
+
+  <section id="profile" hidden>
+    <h2>Your nick and picture</h2>
+    <div class="profile-row">
+      <button id="pick" class="avatar-pick" type="button" title="Choose a picture" aria-label="Choose a picture">
+        <img id="picture" class="avatar" alt="" hidden /><span id="no-picture" class="avatar avatar-empty">+</span>
+      </button>
+      <input id="nick" type="text" maxlength="32" autocapitalize="off" autocomplete="off" spellcheck="false"
+             aria-label="Nick" placeholder="a nick: peers see the start of your key" />
+      <button id="save" class="save">Save</button>
+      <button id="unpick" class="save" hidden>Remove picture</button>
+    </div>
+    <input id="picture-file" type="file" accept="image/*" hidden />
+    <p class="muted" id="profile-note"></p>
+  </section>
+
+  <section id="copies" hidden>
+    <h2>Who keeps your persona</h2>
+    <p id="copies-text"></p>
+    <ul id="copies-list" class="copies-list"></ul>
+    <button id="copies-again" class="small">Ask again</button>
+    <p class="muted">Peers that hold your persona's history to its newest step can hand it to a
+      new device you restore it on, and the ones that hold your profile give your nick and
+      picture back. Whoever is linked is asked; the others show as of when they last answered.</p>
+  </section>
+
+  <section id="create-pane" hidden>
+    <h2>Create a persona</h2>
+    <p>Write these 12 words down, in order. They are the only way to get this persona back, in
+      this browser or another, and anyone who has them can be you.</p>
+    <p class="phrase" id="phrase"></p>
+    <div class="inline">
+      <button id="use" class="primary">I wrote them down: use this persona</button>
+      <button id="cancel" type="button">Cancel</button>
+    </div>
+    <p class="muted">The browser restarts as the new persona, after the shell asks you to confirm.
+      The words are kept nowhere: this is the only time they are shown. It is a new persona,
+      so once it is yours, give it a nick and a picture.</p>
+  </section>
+
+  <section id="restore-pane" hidden>
+    <h2>Restore a persona</h2>
+    <p>Type the 12 words you wrote down when you made it.</p>
+    <textarea id="words" rows="2" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="your 12 words"></textarea>
+    <div class="inline">
+      <button id="find" class="primary">Continue</button>
+      <button id="cancel-restore" type="button">Cancel</button>
+    </div>
+    <div id="found" hidden>
+      <p id="found-text"></p>
+      <div class="inline">
+        <button id="again" class="primary">Use it here again</button>
+        <button id="move">Move it to this device</button>
+      </div>
+      <p class="muted"><b>Use it here again</b> if this browser had it and forgot it: the same key
+        as before. <b>Move it to this device</b> if it lives on another one now: this device gets
+        the persona's next key, and the other device's key stops counting. Either way the
+        browser restarts as the persona, after the shell asks you to confirm.</p>
+    </div>
+  </section>
+
+  <div id="notice" class="muted"></div>
+</main>
+<script src="../view-lib/app.js"></script>
+<script src="../view-lib/view.js"></script>
+<script src="wordlist.js"></script>
+<script src="phrase.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

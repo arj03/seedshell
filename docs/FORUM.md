@@ -1,0 +1,177 @@
+# Forum: threads in a room or a circle
+
+Forum is threads of posts in a **space**: a seedshell room or a circle. Each member's posts in
+a thread are a threadstore lane of their own, signed by its author and served by any member
+holding it, so a thread needs no server and no member online but one that holds it. A post's
+text, and an image it shows, are blobs, fetched when they are shown.
+
+## The model
+
+- A **space** is a threadstore context, so one author's posts in two spaces never share a
+  signature, and each space's are served only to its own readers:
+
+  | Space | Context | Read by |
+  | --- | --- | --- |
+  | Room | `[1][room id 32]` | the room's members, as the relay lists them |
+  | Circle | `[2][circle id 32]` | the circle's members, as the circles service says |
+
+- A **thread** is the lanes with its id: one per member who wrote in it, and one more for each
+  new key a member's persona has signed with since. Its id is the id of its first post.
+- A **post** is never changed. An **edit** is a post linking the one whose text it replaces,
+  and a **deletion** one linking the post it takes away. Only a post's own author's edits and
+  deletions count; the newest edit is shown, and a deletion stands over every edit.
+- A post names its **body** by hash and length. The body is a blob of the space, fetched with
+  the posts and kept for as long as the post is. An **image** is another blob, which the body
+  names, fetched only when it is shown.
+- **In a circle, only members' posts are taken,** besides this node's own. In a room, every
+  author's are.
+
+A thread is drawn from every member's lane of it, oldest first (by time, then id), each post
+with the post it answers. The list of a space's threads is newest first, each titled by the
+first line of its start's text; a thread whose start is not held is left out.
+
+## Posts
+
+```
+kind     5 starts a thread: its body is the title, a newline, and the text
+         0 replies; its parent is the link (author id ‖ post id) of the post it answers
+         1 edits, and 2 deletes, a post of the same author, linked as its parent;
+           an edit's body is the post's new text (a start's, its title and text)
+
+body     the text, UTF-8, with no zero byte
+         and, when the post shows an image: [0][1][image hash 32][size u32][thumbnail]
+```
+
+- **An image is a JPEG of at most 256 KB,** named by its hash. The thumbnail in the body is a
+  JPEG of at most 8 KB, or nothing, so every holder of the post shows it before the image
+  comes, or when nobody who has the image is online.
+- **An edit keeps the post's image** unless it names another, or none.
+
+## Reading
+
+A space is read by thread. On opening it, and on linking to a member of it, a node catches
+up from the members linked:
+
+1. **The end of each member's log,** its last 256 updates, which names their newest threads.
+2. **The threads to take:** each member's 10 newest, those held already, those the view asks
+   for, and every thread of an author kept here, this node among them. An author kept here
+   has its log read back to its start, so that a node that lost its own posts gets them back.
+3. **The bodies** those posts name that are missing, from the same members. A body of a post
+   deleted, or of an edit of one, is not asked for. Any body still missing from before is
+   asked again.
+
+**A thread is synced whole,** every member's lane of it, so its counts and edits are all
+there. It is synced when opened, and before this node writes in it. **Asked to show all,** the
+node takes the whole space instead, every log and lane from its start, until it restarts. A
+thread once held stays held. **Unread** is the count of posts the logs held show in lanes not
+held.
+
+**A push brings its thread:** a member that writes pushes the thread to the space's members
+linked, and each syncs it from the sender, whichever thread it is.
+
+## Writing
+
+A post extends this node's lane, so the node syncs first: a new thread, this node's history
+in the space; a reply, edit or deletion, that thread. So a node that lost its posts writes
+after them, not over them. Then it keeps the body for good, publishes, and pushes the thread
+to the members linked.
+
+**Deleting** drops the body of the post and of its edits, and the images they show, here and
+on every holder as the deletion arrives, unless a post still shown names the same bytes.
+
+## Images
+
+The view asks for an image when it scrolls into view. The node fetches it from the members
+linked, the post's author first, and blobstore checks it against the hash the signed post
+names. It is kept:
+
+- **for good,** when this node keeps the poster's posts (Keeping), and on the node that
+  posted it;
+- **otherwise in the cache** of the 20 MB fetched last, which counts as no copy. When a node
+  stops keeping a member's posts, their images go to the cache.
+
+## Keeping
+
+**A member can keep another member's posts** in a space (`keepWhole`): every thread with a
+post of theirs is taken at once, and from then on, with every image they show, held for good.
+It is that member's backup on this node.
+
+**A keeper** is a node that keeps every circle space it is in: once `keep` is called, it takes
+every log, lane and image of each, keeps them current as members push and link, and serves them
+back to a member whose node lost them. It writes nothing, and takes nothing of a room: a room
+is only where it meets members.
+
+## Who keeps what
+
+The view shows, for the space, who keeps whose posts (`copies`). Each linked member is asked
+what it holds of the space (threadstore's `LIST`): each lane, by author, key and thread, with
+where it starts and ends.
+
+- **A member keeps an author's posts** when it has every lane of that author this node knows
+  of, from its first post. One with only some of their threads, or only a lane's end, is no
+  copy.
+- **A claim is checked.** A list is unsigned, so a member that claims all of this node's own
+  posts is asked for the body of one of them, picked at random, as a blob (`proves`).
+- **Each answer is a receipt** kept with its time, so a member offline still shows, as of when
+  it last answered. A receipt goes after 30 days, or once its member leaves the circle.
+
+For each author the view shows how many posts are known of and how many are here, and for
+each holder whose posts it keeps and whether it has the newest.
+
+## Requests
+
+Under the `forum` protocol, forum speaks only threadstore's requests (`READ`, `LIST`, `OLDER`,
+`PUSH`) and blobstore's (`BLOBS`), with the space as the context: a frame goes to blobstore
+first, and the rest to threadstore. Who may read is the space's, judged on the key the
+transport authenticated.
+
+## Storage
+
+In the app's own `fs` scope, beside threadstore's keys (`t.`, `d.`) and blobstore's (`x.`,
+`xc.`, `xu.`):
+
+| Key | |
+| --- | --- |
+| `keeper` | present on a keeper, once `keep` is called |
+| `kw.<context>.<author>` | this node keeps that author's posts in the space |
+| `hold.<context>.<peer key>` | `{ at, lanes: [{ author, ref, thread, start, end }], proved }`: what a member last said it holds |
+
+## The view's calls
+
+| Call | What it does |
+| --- | --- |
+| `spaces` | the rooms and circles this node is in |
+| `open(space)` | catches up, and answers the threads, newest first, and how many posts are unread |
+| `all(space)` | takes the whole space from now on, then as `open` |
+| `thread(space, thread)` | syncs the thread, and answers its posts as shown |
+| `image(space, thread, hash)` | the image a post of the thread shows: held, or fetched |
+| `start`, `reply`, `edit`, `delete` | write, as under Writing; only this node's own posts can be edited or deleted |
+| `profiles(ids)` | the authors' nicks and pictures, from the persona service |
+| `copies(space)` | who keeps what |
+| `keepWhole(space, author, on)` | keep a member's posts, or stop |
+| `keep` | a keeper's call, made by its script and never by the view |
+
+## On seedkernel and seedshell
+
+| Need | seedkernel / seedshell |
+| --- | --- |
+| Lanes | threadstore's driver, under the forum's scope and protocol |
+| Bodies and images | blobstore's driver, under the same |
+| Names | the `persona` service, through the names threadstore reads |
+| Circle spaces | the `circles` service: `circles`, `members`, `isMember`, `version` |
+| Room spaces | the rooms and linked peers in the app's context |
+| Hashes | `crypto/sha256` |
+| Storage | `fs/*`, scoped to the app |
+
+The bundle needs `_net`, `identity`, `fs`, `persona` and `circles`.
+
+## Open questions
+
+- **No body is pushed.** A reader fetches the bodies of the posts it took after the sync, in a
+  second round trip: with threadstore's first read of a thread, two in all.
+- **Lanes are taken whole.** Forum does not yet ask for only a lane's newest posts, which
+  threadstore can.
+- **Nothing says who holds a blob.** A body or image is asked of the members linked, who may
+  not have it.
+- **Deleting keeps bytes still named.** Bodies are shared by hash within a node, so a deletion
+  keeps a body or image that another post still shown names.

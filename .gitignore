@@ -6,3 +6,4 @@ browser/vendor/
 *.version
 browser/shell-bundle.js
 release/
+keeper-data/

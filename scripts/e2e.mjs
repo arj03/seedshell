@@ -10,9 +10,15 @@
 // list moved on, a peer held to a slow uplink, the list reordered and trimmed, a reload
 // that gets the room and its music back from the other tab, and a tab left alone in the
 // room. Then what the shell holds a view to: each view tries every way out to a server,
-// and asks for a contact the node has never met. Last, a third tab booted as the node a
-// view's seed gives, and back to a key of its own. Run it after a change to the shell or a
-// view:
+// and asks for a contact the node has never met. Then a third tab booted as the node a
+// view's seed gives, and back to a key of its own. Last, persona, circles and forum, in two
+// more browsers in a room of their own, with a keeper (node/keeper.mjs): a persona made and
+// booted from its phrase, given a nick, a circle the other tab and the keeper ask to join
+// and are let into, threads in the room and the circle, a post edited and one deleted, who
+// keeps the circle's posts, a reload that keeps everything, a forum cleared that gets its
+// posts back from the other tab, and both tabs clearing their circles and forum at once,
+// which get the circle's thread back from the keeper alone. Run it after a change to the
+// shell or a view:
 //
 //   npm run e2e            (after `npm run build`)
 //
@@ -70,6 +76,7 @@ for (const [path, why] of [
   [join(root, "bundle", "jam.skb"), "run `npm run build` first"],
   [join(root, "bundle", "hello.skb"), "run `npm run build` first"],
   [join(root, "bundle", "radio.skb"), "run `npm run build` first"],
+  ...["persona", "circles", "forum"].map((app) => [join(root, "bundle", `${app}.skb`), "run `npm run build` first"]),
   [join(root, "browser", "vendor", "seedkernel", "host"), "run `npm run build` first"],
   [relayPath, "run `npm install` first"],
 ]) {
@@ -126,6 +133,10 @@ const music = mkdtempSync(join(tmpdir(), "seedshell-e2e-music-"));
 const radioHome = mkdtempSync(join(tmpdir(), "seedshell-e2e-radio-"));
 /** What the radio said, for a run that fails. */
 const radioSaid = [];
+/** The keeper's: where it stores, and keeps its key. */
+const keeperHome = mkdtempSync(join(tmpdir(), "seedshell-e2e-keeper-"));
+/** What the keeper said: what it holds, and for a run that fails. */
+const keeperSaid = [];
 const browser = spawn(browserPath, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
   "--no-first-run", "--disable-gpu", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
   "--autoplay-policy=no-user-gesture-required", "--mute-audio",
@@ -147,7 +158,7 @@ async function cleanup() {
   for (const p of procs) { try { p.kill(); } catch {} }
   server.close();
   await Promise.all(procs.map(exited));
-  for (const dir of [profile, saved, music, radioHome]) {
+  for (const dir of [profile, saved, music, radioHome, keeperHome]) {
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch {}
   }
 }
@@ -183,12 +194,15 @@ function send(method, params = {}, sessionId) {
 const errors = [];
 const logged = new Set();
 const frames = new Map(); // tab session → sessions of its out-of-process frames
+const owners = new Map(); // frame session → its tab's session, kept after it detaches
+const thrown = []; // { tab: session, error }: what a page or view threw
 const downloads = new Map(); // download id → { name, done }
 listeners.push((m) => {
   if (m.method === "Browser.downloadWillBegin") downloads.set(m.params.guid, { name: m.params.suggestedFilename, done: false });
   if (m.method === "Browser.downloadProgress" && m.params.state === "completed" && downloads.has(m.params.guid)) downloads.get(m.params.guid).done = true;
   if (m.method === "Target.attachedToTarget" && m.params.targetInfo.type === "iframe") {
     frames.set(m.sessionId, [...(frames.get(m.sessionId) ?? []), m.params.sessionId]);
+    owners.set(m.params.sessionId, m.sessionId);
     // What a view logs as an error counts as its page's.
     for (const domain of ["Runtime", "Log"]) void send(`${domain}.enable`, {}, m.params.sessionId).catch(() => {});
   }
@@ -197,7 +211,11 @@ listeners.push((m) => {
   }
   // A confirm() is answered yes: removing an app asks.
   if (m.method === "Page.javascriptDialogOpening") void send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
-  if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  if (m.method === "Runtime.exceptionThrown") {
+    const error = m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text;
+    errors.push(error);
+    thrown.push({ tab: owners.get(m.sessionId) ?? m.sessionId, error });
+  }
   if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
   // A frame attached again (an app started afresh) replays what was logged before: an entry is
   // counted once, by when it was logged.
@@ -305,10 +323,12 @@ const contactsOf = async (tab) => (await keptOf(tab, "shell.contacts")) ?? "";
 /** Clear what the app `name` keeps in `tab`'s browser, from the Network tab's *Kept in this
  *  browser*, which starts it afresh from its bundle. */
 async function clearKept(tab, name) {
+  const row = `[...document.querySelectorAll("#store-list li")]
+    .find((li) => li.querySelector(".app-row-name").textContent === ${JSON.stringify(name)})`;
   await page(tab, click("tab-relay"));
-  await waitFor(`${tab.name}: the Network tab says what ${name} keeps`, async () => /keeps \d/.test(await page(tab, text("store-list"))));
-  await page(tab, `[...document.querySelectorAll("#store-list li")].find((li) => li.querySelector(".app-row-name").textContent === ${JSON.stringify(name)})
-    .querySelector("button").click()`);
+  await waitFor(`${tab.name}: the Network tab says what ${name} keeps`, async () =>
+    /keeps \d/.test(await page(tab, `${row}?.textContent ?? ""`)));
+  await page(tab, `${row}.querySelector("button").click()`);
   await page(tab, click("tab-app"));
 }
 /** Write a message in chat's view and send it. */
@@ -557,10 +577,59 @@ const seedKept = (tab) => page(tab, `JSON.parse(localStorage.getItem("shell.seed
 const helloNote = (tab) => inHello(tab, "return await new Promise((done) => app.onBoot((note) => done(new TextDecoder().decode(note))));");
 const diagnosticErrors = (tab) => page(tab, "[...document.querySelectorAll('#shell-log div.err')].map((d) => d.textContent)");
 
-// A whole run takes about a minute; a browser that hangs must not hang the caller.
-setTimeout(() => { console.error("\ne2e: gave up after 5 minutes"); void cleanup().then(() => process.exit(1)); }, 300000).unref();
+// Persona, circles and forum, by what a person would do in their views.
+const persona = (tab, expression, gesture) => viewTitled(tab, "Persona", expression, gesture);
+const circles = (tab, expression) => viewTitled(tab, "Circles", expression);
+const forum = (tab, expression) => viewTitled(tab, "Forum", expression);
+const appRows = (tab) => page(tab, text("app-list"));
+const spaceNames = (tab) => forum(tab, "[...document.getElementById('space').options].map((o) => o.textContent).join(' | ')");
+const pickSpace = (tab, name) => forum(tab, `(() => { const s = document.getElementById('space');
+  s.value = [...s.options].find((o) => o.textContent === ${JSON.stringify(name)}).value; s.dispatchEvent(new Event('change')); })()`);
+const threadTitles = (tab) => forum(tab, "[...document.querySelectorAll('#threads .title')].map((e) => e.textContent).join(' | ')");
+const startThread = (tab, title, body) => forum(tab, `${click("new")}; document.getElementById('title').value = ${JSON.stringify(title)};
+  document.getElementById('text').value = ${JSON.stringify(body)}; document.getElementById('start').requestSubmit()`);
+const openThread = (tab, title) => forum(tab, `[...document.querySelectorAll('#threads li.thread')].find((li) => li.querySelector('.title').textContent === ${JSON.stringify(title)}).click()`);
+/** The posts' texts, in the order the tree draws them. */
+const postsShown = (tab) => forum(tab, "[...document.querySelectorAll('#posts .post > .card > .body')].map((e) => e.textContent).join(' | ')");
+/** Who wrote each post, as drawn. */
+const authorsShown = (tab) => forum(tab, "[...document.querySelectorAll('#posts .post > .card > .meta .who')].map((e) => e.textContent).join(' | ')");
+const reply = (tab, body) => forum(tab, `document.getElementById('reply-text').value = ${JSON.stringify(body)}; document.getElementById('reply').requestSubmit()`);
+const back = (tab) => forum(tab, click("back"));
+/** The post whose text is `body`, as an expression. */
+const postOf = (body) => `[...document.querySelectorAll('#posts .post')].find((p) => p.querySelector(':scope > .card > .body').textContent === ${JSON.stringify(body)})`;
+/** Click a button on the post whose text is `body`, by the button's label. */
+const onPost = (tab, body, label) => forum(tab, `${postOf(body)}
+  .querySelector(':scope > .card > .actions').querySelectorAll('button').forEach((b) => { if (b.textContent === ${JSON.stringify(label)}) b.click(); })`);
+/** Everything `tab`'s browser keeps in the shell's store, as text: every block of every file
+ *  (seedkernel fs-idb.ts). */
+const everythingKept = (tab) => page(tab, `new Promise((done, fail) => {
+  const open = indexedDB.open("seedshell");
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const all = open.result.transaction("blocks").objectStore("blocks").getAll();
+    all.onsuccess = () => { open.result.close(); done(all.result.map((v) => new TextDecoder().decode(v)).join("")); };
+    all.onerror = () => fail(all.error);
+  };
+})`);
+/** What a page or a view of these tabs threw. */
+const threwIn = (...tabs) => thrown.filter((t) => tabs.some((tab) => tab.sid === t.tab));
 
-let A, B, C;
+/** The keeper, in the forum's room, asking to join the circle whose code is `code`. */
+function startKeeper(code) {
+  const started = spawn(process.execPath, [join(root, "node", "keeper.mjs"), "--relay", relayUrl,
+    "--room", "forum", "--join", code, "--dir", join(keeperHome, "data"),
+    "--key", join(keeperHome, "keeper.key"), "--every", "2"], { stdio: ["ignore", "pipe", "pipe"] });
+  procs.push(started);
+  for (const out of [started.stdout, started.stderr]) out.on("data", (said) => keeperSaid.push(String(said)));
+}
+/** Whether the keeper said, at its last round, that it holds what `re` matches. */
+const keeperHolds = (re) =>
+  re.test(keeperSaid.join("").split("\n").filter((l) => l.startsWith("holds ")).at(-1) ?? "");
+
+// A whole run takes a few minutes; a browser that hangs must not hang the caller.
+setTimeout(() => { console.error("\ne2e: gave up after 10 minutes"); void cleanup().then(() => process.exit(1)); }, 600000).unref();
+
+let A, B, C, D, E;
 let failure = null;
 try {
   // 1. the shell boots in two tabs: two nodes
@@ -1111,19 +1180,189 @@ try {
   await waitFor("C2: takes the node over, with its apps", async () => (await appShown(C2)) === "hello" && (await helloMe(C2)) === ownC, 30000);
   await waitFor("C: and stands aside, saying so", async () => !(await page(C, "document.getElementById('parked').hidden")), 30000);
 
+  // 30. persona, circles and forum, in two more browsers, D and E, in a room of their own.
+  //     They drop the three bundles, persona first: the forum needs the persona and circles
+  //     services, so dropped before them it is refused, saying so
+  D = await openTab("D");
+  E = await openTab("E");
+  for (const tab of [D, E]) await waitFor(`${tab.name}: the shell boots`, async () => /^id [0-9a-f]{8}$/.test(await page(tab, text("identity-pill"))));
+  await drop(D, "forum.skb");
+  await waitFor("D: the forum is refused before the apps it needs", async () =>
+    /Forum needs the “persona” service and the “circles” service, which no installed app serves/.test(await page(D, text("apps-notice"))));
+  check(!(await appRows(D)).includes("Forum"), "D: and is not installed");
+  for (const tab of [D, E]) {
+    for (const [file, name] of [["persona.skb", "Persona"], ["circles.skb", "Circles"], ["forum.skb", "Forum"]]) {
+      await drop(tab, file);
+      await waitFor(`${tab.name}: ${name} installs`, async () => (await appRows(tab)).includes(name));
+    }
+  }
+
+  // 31. D makes a persona in the Persona view: 12 words shown once, derived there, the public
+  //     keys asked of the shell; then the shell, asked to, restarts the browser as the node the
+  //     persona's first epoch gives, and hands the persona app its note
+  await waitFor("D: the Persona view says the browser is a persona of its own key", async () =>
+    (await persona(D, text("kind"))) === "This browser's own persona");
+  const shown = (id) => `!document.getElementById('${id}').hidden`;
+  check(await persona(D, `${shown("profile")} && ${shown("start")}`),
+    "D: and offers a nick and picture, and a persona from a phrase");
+  check(!(await page(D, "document.getElementById('nick') !== null")), "D: the shell has no nick field of its own");
+  await persona(D, click("create"));
+  await waitFor("D: a new persona shows its 12 words", async () => (await persona(D, text("phrase"))).split(" ").length === 12);
+  await waitFor("D: and, once derived, the persona they make", async () => /makes persona [0-9a-f]{16}/.test(await persona(D, text("notice"))));
+  check(await persona(D, "!document.getElementById('create-pane').hidden && document.getElementById('me').hidden"),
+    "D: making a persona is a screen of its own");
+  const phrase = await persona(D, text("phrase"));
+  // A switch the shell does not make is never silent: asked for with no click, it is refused,
+  // and the view says why
+  await persona(D, click("use"));
+  await waitFor("D: a switch with no click is refused, and the view says why", async () =>
+    (await persona(D, text("notice"))).includes("The browser was not restarted: not from a click"));
+  await persona(D, click("use"), true);                 // a person's click: the shell asks then
+  await waitFor("D: the browser comes back as the node the persona's seed gives", async () =>
+    (await page(D, text("key-origin"))).includes("from a seed persona gave it, kept on this device") && /^id [0-9a-f]{8}$/.test(await page(D, text("identity-pill"))), 30000);
+  const personaId = await page(D, "JSON.parse(localStorage.getItem('shell.seed')).note.slice(0, 64)");
+  const kept = await page(D, "JSON.stringify([{ ...sessionStorage }, { ...localStorage }])") + (await everythingKept(D));
+  check(!kept.includes(phrase) && !kept.includes(phrase.split(" ")[0] + " " + phrase.split(" ")[1]),
+    "D: the phrase is kept nowhere in the browser, only the seed and its note");
+  await waitFor("D: the persona app signs the persona's first record", async () =>
+    (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
+  check((await persona(D, text("who"))).includes(personaId.slice(0, 16)), "D: the Persona view names the persona");
+  // The persona takes a nick and a picture, which name the tab to the shell and every app
+  // (the picture as the view makes one from a file, which a test cannot pick)
+  await persona(D, `draft.picture = 'ffd8ffe0' + '00'.repeat(200); document.getElementById('nick').value = 'ann'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
+  await waitFor("D: the Persona view says the persona's nick", async () => (await persona(D, text("notice"))).includes("You are now known as ann"));
+  check(await persona(D, "!document.getElementById('picture').hidden"), "D: and shows its picture");
+
+  // 32. one room, which the forum offers as a space
+  for (const tab of [D, E]) {
+    await page(tab, `document.getElementById('relay-url').value = '${relayUrl}'; document.getElementById('relay-room').value = 'forum'; ${click("join-room")}`);
+  }
+  for (const tab of [D, E]) await waitFor(`${tab.name}: linked to the other tab`, async () => /^1 peer/.test(await page(tab, text("peer-pill-text"))));
+  for (const tab of [D, E]) await waitFor(`${tab.name}: the forum offers the room`, async () => (await spaceNames(tab)).includes("#forum"));
+  await waitFor("D: the forum names this node by its persona's nick and picture", async () =>
+    (await forum(D, text("who"))) === "you are ann" && (await forum(D, "!!document.querySelector('#who img')")));
+  check(/^you are [0-9a-f]{8} · no nick/.test(await forum(E, text("who"))), "E: and a browser with no nick by the start of its id, saying where one comes from");
+  await waitFor("E: the shell names D by its persona's nick, from E's Persona app", async () => (await page(E, text("room-list"))).includes("ann"));
+
+  // 33. a thread in the room, read and answered in the other tab
+  await startThread(D, "Hello forum", "Anyone here?");
+  await waitFor("D: the thread opens, with its text", async () => (await postsShown(D)) === "Anyone here?");
+  await waitFor("E: the thread reaches the other tab", async () => (await threadTitles(E)).includes("Hello forum"));
+  await openThread(E, "Hello forum");
+  await waitFor("E: opens it", async () => (await postsShown(E)) === "Anyone here?");
+  await waitFor("E: names the thread's author by its persona's nick", async () => /^ann \([0-9a-f]{8}\)$/.test(await authorsShown(E)));
+  await reply(E, "Me!");
+  await waitFor("D: the answer reaches the thread as it is open", async () => (await postsShown(D)) === "Anyone here? | Me!");
+  check(!(await forum(D, `${postOf("Me!")}.querySelector(':scope > .card > .actions').textContent`)).includes("Edit"),
+    "D: offers no edit of E's post");
+  check(await forum(D, `!!${postOf("Anyone here?")}.querySelector(':scope > .children') && ${postOf("Anyone here?")}.querySelector(':scope > .children').contains(${postOf("Me!")})`),
+    "D: draws the answer under the post it answers");
+  await onPost(E, "Me!", "Edit");
+  await reply(E, "Me too!");
+  await waitFor("D: E's edit replaces its text, marked edited", async () =>
+    (await postsShown(D)) === "Anyone here? | Me too!" && (await forum(D, "document.querySelectorAll('#posts .edited').length")) === 1);
+  await reply(E, "Me!");
+  await waitFor("D: E's next reply is a reply again", async () => (await postsShown(D)) === "Anyone here? | Me too! | Me!");
+  await onPost(E, "Me!", "Delete");
+  await waitFor("D: E deletes it, and it shows deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
+  check(await forum(D, "document.getElementById('older').hidden"), "D: the room's threads are all read: no Show all");
+  // D renames its persona while E has the thread open: E's forum names D anew, with no post
+  await persona(D, `document.getElementById('nick').value = 'annie'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
+  await waitFor("E: the open thread names D by its new nick, with no post of D's", async () => (await authorsShown(E)).startsWith("annie ("));
+
+  // 34. a circle: D makes one and nobody else is in it. E asks to join with the code D's view
+  //     shows, D lets E in, and E is told, reads it, and the forum has it. Then the keeper is
+  //     started asking to join with the same code, and D lets it in too
+  await circles(D, `document.getElementById('name').value = 'friends'; document.getElementById('create').requestSubmit()`);
+  await waitFor("D: the circle is made, and D owns it", async () => /friends.*yours/.test(await circles(D, text("circles"))));
+  const code = await circles(D, "document.querySelector('#circles code.code').textContent");
+  check(/^[0-9a-f]{64}$/.test(code), "D: the circle shows its code");
+  check(await circles(D, "document.getElementById('peers') === null"), "D: Circles lists no linked peers: the Network tab does");
+  await circles(E, `document.getElementById('code').value = '${code}'; document.getElementById('join').requestSubmit()`);
+  await waitFor("E: waits to be let in", async () => /asked to join/.test(await circles(E, text("joining"))));
+  const accept = "[...document.querySelectorAll('#circles button')].find((b) => b.textContent === 'Accept')";
+  await waitFor("D: hears E ask to join", async () => circles(D, `!!${accept}`));
+  await circles(D, `${accept}.click()`);
+  await waitFor("E: is told it is in the circle", async () => /friends.*member/.test(await circles(E, text("circles"))));
+  startKeeper(code);
+  await waitFor("D: hears the keeper ask to join", async () => circles(D, `!!${accept}`), 30000);
+  await circles(D, `${accept}.click()`);
+  await waitFor("the keeper is let in, and keeps the circle, of three members", async () => keeperHolds(/^holds 1 circle\(s\), 3 member\(s\)/), 30000);
+  await waitFor("D: the shell names the keeper by its persona's nick", async () => (await page(D, text("room-list"))).includes("keeper"), 30000);
+  for (const tab of [D, E]) await waitFor(`${tab.name}: the forum offers the circle`, async () => (await spaceNames(tab)).includes("◯ friends"));
+
+  // 35. a thread in the circle
+  await back(D);
+  await pickSpace(D, "◯ friends");
+  await startThread(D, "Circle only", "Just us.");
+  await waitFor("D: the circle's thread opens", async () => (await postsShown(D)) === "Just us.");
+  await pickSpace(E, "◯ friends");
+  await waitFor("E: reads the circle's thread", async () => (await threadTitles(E)).includes("Circle only"));
+  await waitFor("the keeper holds D's tree of the circle", async () => keeperHolds(/1 forum tree\(s\), 1 post\(s\), 0 image\(s\)$/));
+
+  // 35b. who keeps it: D's forum asks the members linked, and shows D's posts in the circle kept
+  //     whole by E, who read them, and by the keeper, each checked on a post: safe
+  await back(D);
+  await forum(D, click("copies-btn"));
+  await waitFor("D: the forum says D's posts in the circle are safe, kept whole by E and the keeper", async () =>
+    (await forum(D, "document.querySelector('#copies-mine .badge')?.textContent")) === "Safe"
+    && /keeper.*checked/.test(await forum(D, text("copies-mine"))), 30000);
+  check(/you · 1/.test(await forum(D, text("copies-map"))), "D: and maps whose posts each member keeps");
+  await forum(D, click("copies-back"));
+
+  // 36. D reloads, and keeps everything: the persona, its nick and what D wrote. Then D clears
+  //     what its forum keeps, and what D wrote comes back from E
+  await send("Page.reload", {}, D.sid);
+  await waitFor("D: the same persona after a reload", async () =>
+    (await page(D, "JSON.parse(localStorage.getItem('shell.seed') ?? '{}').note.slice(0, 64)")) === personaId
+    && (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
+  await waitFor("D: the persona's nick is kept", async () => (await persona(D, "document.getElementById('nick').value")) === "annie", 30000);
+  await waitFor("D: the forum is back, offering the room", async () => (await spaceNames(D)).includes("#forum"), 30000);
+  await pickSpace(D, "#forum");
+  await waitFor("D: with the room's thread, kept", async () => (await threadTitles(D)).includes("Hello forum"), 30000);
+  await clearKept(D, "Forum");
+  await waitFor("D: the forum starts afresh, offering the room", async () => (await spaceNames(D)).includes("#forum"), 30000);
+  await pickSpace(D, "#forum");
+  await waitFor("D: the room's thread comes back from E", async () => (await threadTitles(D)).includes("Hello forum"), 30000);
+  await openThread(D, "Hello forum");
+  await waitFor("D: with D's post, E's edited answer and the one E deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
+
+  // 37. both clear what circles and forum keep, so neither holds anything the other could give
+  //     back: the circle, and its thread, come back from the keeper alone
+  for (const tab of [D, E]) for (const app of ["Forum", "Circles"]) await clearKept(tab, app);
+  await waitFor("D: the same persona", async () => (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
+  // A view goes on listing what it last drew for a few seconds, so each tab is held to what
+  // only the guests having it again can give: the circle's space, picked, and its thread.
+  // The list may lose the circle and get it back while this waits.
+  for (const tab of [D, E]) {
+    await waitFor(`${tab.name}: offers the circle and lists its thread, both back from the keeper`, async () => {
+      if (!(await spaceNames(tab)).split(" | ").includes("◯ friends")) return false;
+      await pickSpace(tab, "◯ friends");
+      return (await threadTitles(tab)).includes("Circle only");
+    }, 60000);
+  }
+  // Opening a thread asks the guest afresh, so its text can only be what it holds again.
+  for (const tab of [D, E]) {
+    await openThread(tab, "Circle only");
+    await waitFor(`${tab.name}: with its text`, async () => (await postsShown(tab)) === "Just us.");
+  }
+  check(threwIn(D, E).length === 0, "D, E: no page or view threw");
+
 } catch (err) {
   failure = err;
 }
 
 if (failure) {
   console.log(`  FAIL ${failure instanceof Failed ? failure.message : `the run stopped: ${failure.message}`}`);
-  for (const tab of [A, B, C]) {
+  for (const tab of [A, B, C, D, E]) {
     if (!tab) continue;
     const lines = await page(tab, "[...document.querySelectorAll('#shell-log div')].map((d) => d.textContent)").catch(() => []);
     console.log(`\n  ${tab.name}'s Diagnostics:\n${lines.map((l) => `      ${l}`).join("\n")}`);
   }
   if (errors.length > 0) console.log(`\n  logged as errors by the pages:\n${[...new Set(errors)].map((e) => `      ${e}`).join("\n")}`);
-  if (radioSaid.length > 0) console.log(`\n  the radio said:\n${radioSaid.join("").trimEnd().split("\n").map((l) => `      ${l}`).join("\n")}`);
+  for (const [who, said] of [["the radio", radioSaid], ["the keeper", keeperSaid]]) {
+    if (said.length > 0) console.log(`\n  ${who} said:\n${said.join("").trimEnd().split("\n").map((l) => `      ${l}`).join("\n")}`);
+  }
 }
 await cleanup();
 console.log(failure ? "\ne2e: FAILED" : "\ne2e: all checks passed");

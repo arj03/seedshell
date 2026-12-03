@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>Circles</title>
+<link rel="stylesheet" href="../view-lib/view.css" />
+</head>
+<body>
+<header>
+  <h1>Circles</h1>
+  <span class="who" id="who"></span>
+  <button id="refresh" class="small" title="Catch up on every circle from the linked members">Refresh</button>
+</header>
+<main>
+  <section>
+    <h2>New circle</h2>
+    <form class="inline" id="create" autocomplete="off">
+      <input id="name" placeholder="name" maxlength="64" />
+      <button>Create</button>
+    </form>
+  </section>
+  <section>
+    <h2>Join a circle</h2>
+    <div class="muted">Paste the code a member gave you. Any member you are linked to can let you in.</div>
+    <form class="inline" id="join" autocomplete="off">
+      <input id="code" placeholder="circle code" maxlength="64" size="40" />
+      <button>Ask to join</button>
+    </form>
+    <ul class="rows" id="joining"></ul>
+  </section>
+  <div id="notice" class="muted"></div>
+  <div id="circles"></div>
+</main>
+<script src="../view-lib/app.js"></script>
+<script src="../view-lib/view.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

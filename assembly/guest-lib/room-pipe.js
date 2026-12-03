@@ -18,15 +18,6 @@ const ASK_TELL = 2;      // [to 32][frame]   to one member of the frame's room
 /** Renders for the view. Type 0 is the context (context.js). */
 const RENDER_FRAME = 1;  // [from 32][frame]   a peer's frame
 
-function concat(parts) {
-  let n = 0;
-  for (const p of parts) n += p.length;
-  const out = new Uint8Array(n);
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
-
 /** A frame's room id, in hex. */
 function roomOf(frame) {
   return toHex(frame.subarray(0, 32));

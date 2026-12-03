@@ -16,6 +16,10 @@ does not change. The apps here:
 | **Jam** | A room's chat with emoji reactions, and a playlist the room keeps and plays together: FLAC and Ogg Vorbis files streamed from peer to peer as they are. |
 | **Hello** | The least an app can be, an `app.json` and a page, and the one to copy. |
 | **Radio** | A jam room member with no page, run from a console with a directory of music behind it. |
+| **Persona** | A name that outlives keys: made and restored from a recovery phrase, with a nick and a small picture, which is what the shell and every app call it. It serves the `names` the other apps read. |
+| **Circles** | Shared members, joined only by asking, with Matrix's knock, kick, ban and ranks. Other apps on the node ask it who is in. |
+| **Forum** | Threads in a room or a circle, with edits and deletions of your own posts, synced by thread and served only to the space's members. |
+| **Keeper** | A circles member with no page, run from a console, that keeps every member's posts, circles and persona on disk, for whoever loses theirs. |
 
 Peers meet on a [seedrelay](https://github.com/arj03/seedrelay) and move to WebRTC when
 they can. The shell lives outside the seedkernel repo because an app is a consumer of the
@@ -24,8 +28,12 @@ runtime, not part of it: it reaches seedkernel only through the published entry 
 [CLIENT](https://github.com/arj03/seedkernel/blob/main/docs/CLIENT.md) guide).
 
 More in [docs/](docs/): [APPS](docs/APPS.md) (writing an app, and chat's wire),
-[JAM](docs/JAM.md) (jam and the radio) and [ARCHITECTURE](docs/ARCHITECTURE.md) (trust
-model, files, and the seedkernel surface).
+[JAM](docs/JAM.md) (jam and the radio), [SOCIAL](docs/SOCIAL.md) (persona, circles, forum
+and the keeper, as built) and [ARCHITECTURE](docs/ARCHITECTURE.md) (trust model, files, and
+the seedkernel surface). Persona, circles and forum have a design each, which says why they
+have their shape: [PERSONA](docs/PERSONA.md), [CIRCLES](docs/CIRCLES.md),
+[FORUM](docs/FORUM.md), and the two stores circles and forum keep their data in,
+[THREADSTORE](docs/THREADSTORE.md) and [BLOBSTORE](docs/BLOBSTORE.md).
 
 ## Quick start
 
@@ -39,8 +47,10 @@ npm run relay        # the relay; prints its URL
 npm run serve        # in another terminal: http://localhost:3000/shell.html
 ```
 
-Open the page in two tabs, join the same room on the **Network** tab in both, and drop
-`bundle/chat.skb` (or `jam.skb`, or `hello.skb`) on the **Apps** tab of each.
+Open the page in two browsers (a browser is one node: another profile, or a private window,
+is a second), join the same room on the **Network** tab in both, and drop `bundle/chat.skb`
+(or `jam.skb`, or `hello.skb`) on the **Apps** tab of each. Persona, circles and forum go in
+that order, `persona.skb` first: an app is installed only once the apps it needs are.
 
 | Script | What it does |
 | --- | --- |
@@ -50,11 +60,13 @@ Open the page in two tabs, join the same room on the **Network** tab in both, an
 | `npm run relay` | Starts a seedrelay on port 8080, with STUN on UDP 3478 and 3479. |
 | `npm run serve` | Re-vendors, then serves `browser/` on port 3000 with caching off. |
 | `npm run radio -- <dir>` | Starts a [radio](#the-radio) on a directory of music. |
+| `npm run keeper -- …` | Starts a [keeper](#a-keeper-for-your-circles) for circles. |
 | `npm run smoke` | Headless test: two shells, the real apps, an upgrade in place, offers and call signals. Run it after every seedkernel update. |
-| `npm run e2e` | The page in a real headless Chrome, Edge or Chromium, two tabs and a relay. Run it after a change to the shell or an app's view. |
+| `npm test` | Threadstore's and blobstore's rules and goal posts, persona, circles and forum in real seedkernel hosts, and a keeper with members on a real relay. Run it after a change to those apps' guests. |
+| `npm run e2e` | The page in a real headless Chrome, Edge or Chromium, tabs and a relay, the radio and a keeper. Run it after a change to the shell or an app's view. |
 | `npm run clean` | Deletes `browser/vendor/`. |
-| `npm run package` | Writes the current build to `release/`: the page as `seedshell-<version>.zip`, and `chat.skb`, `jam.skb` and `hello.skb`. |
-| `npm run release` | Builds from clean checkouts, runs both tests, packages, tags `v<version>` and opens a draft GitHub release. |
+| `npm run package` | Writes the current build to `release/`: the page as `seedshell-<version>.zip`, and each app a page installs as its own `.skb`. |
+| `npm run release` | Builds from clean checkouts, runs every test, packages, tags `v<version>` and opens a draft GitHub release. |
 
 The first build mints the author key `chat-author.key`, and a `<app>-author.version` file
 per app. **Back them up together.** Bundles signed under a new key are a different author,
@@ -84,8 +96,9 @@ node key. One tab runs the node at a time: another tab says it is open elsewhere
 profile or a private window.
 
 **Nicks are an app's.** The shell has none of its own. An installed app that serves
-`names`, such as a persona app, says what this node and its peers are called, and the shell
-hands that to every app in the context. Without one, every peer is the start of its key.
+`names`, such as [Persona](#persona-circles-and-forum), says what this node and its peers
+are called, and the shell hands that to every app in the context. Without one, every peer
+is the start of its key.
 
 **A key from a seed.** An app may ask to restart the browser as the node a seed of its own
 gives, as a persona app does to make it one epoch of a persona, a name that outlives keys,
@@ -141,6 +154,69 @@ direct.
 **Other devices.** `localhost` is a secure context, so plain HTTP is enough on one
 machine. Another device needs the page over HTTPS and a relay it can reach (`wss://`).
 
+## Persona, circles and forum
+
+**Persona.** Every browser is a persona. Without a phrase it is one of the browser's own key,
+which works like any other, nick and all, and lasts as long as the browser keeps its key, but
+nothing restores it anywhere else. For one you can restore, open the Persona app: **Create
+persona** shows a 12-word recovery phrase; write it down, then **I wrote them down: use this
+persona**. A persona has a key of its own, which the browser can only take by restarting: the
+view derives the key's seed from the phrase and asks the shell to restart as the node that
+seed gives; the shell asks you, keeps the seed (never the phrase) on the device, and reloads.
+The Persona app then signs the persona's first record. Apps reading names through Persona
+know you by the persona id.
+
+**Your nick.** Under **Your nick and picture**, type a nick, click the circle to pick a
+picture (cut to a small square), and **Save**. The persona's key signs it and every peer you
+meet keeps it, so the shell and every app, chat and jam among them, call you by it, and it
+comes back with the persona on a new device, for a persona from a phrase. Creating a persona
+from a phrase makes a new persona, which gets a nick of its own.
+
+**When a browser loses its state**, or on a new device: **Restore from phrase**, type the
+words and **Continue**, which asks the linked peers where the persona is. Then either **Use it
+here again** (the same key: this browser forgot it) or **Move it to this device**: the
+persona's next key, which it committed to when it was made, after which the old one counts
+for nothing. Join a room with someone who knows you first, so the new node can fetch the log
+and sign its record. The forum gets your own posts back from the members who hold them,
+thread by thread, and fetches your part of a thread before you write in it again. Write in a
+thread only while someone who has your posts there is linked: if nobody linked has them,
+what you write now takes their place.
+
+**Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
+**code** (shown on the circle) to whoever should join, by any channel. They paste it under
+**Join a circle** and **Ask to join**; their request reaches the members they are linked to,
+and any member can **Accept** it. The one let in is told by a push and reads the circle from
+then on. Removing works by rank, as Matrix's power levels: the owner names admins (**Make
+admin**), an admin removes members and the owner anyone. **Kick** puts someone out until they
+ask again and a member accepts; **Ban** keeps them out until the ban is lifted (**Unban**) by
+whoever banned them or by the owner. [CIRCLES](docs/CIRCLES.md) says why, and how close this
+is to Matrix.
+
+**Forum.** Pick a space: a room you are in (`#`) or a circle (`◯`). Its threads are a card
+each; **New thread** starts one. A thread reads as a tree: **Reply** under a post answers it,
+and the answer is drawn indented under it. A post may carry an image (📎) and emoji (😀),
+and its author shows with their persona's nick and picture. Posts reach the space's members
+as they are written, and a member coming online catches up from whoever is linked. A post's
+image is fetched when it scrolls into view; until then, and while nobody who has it is
+online, the post shows its thumbnail, which travels in the post.
+
+**Who keeps what.** Everything is kept in the browser, and by the peers who hold it: the
+Network tab says how much each app keeps here, and each app says who else keeps what.
+
+- **Forum, Kept by** asks the members linked which posts in the space they hold, and
+  remembers each answer with its time, for 30 days, so someone offline still shows. Your own
+  posts get a badge: **Safe** with two copies elsewhere, **One copy**, or **Only here**. A
+  copy of yours is checked by asking its holder for one of your posts, picked at random. The
+  map under it shows whose posts each member keeps, and a row in red is kept nowhere but its
+  author's device. **Keep** beside a member holds their posts in that space here, images and
+  all, for whenever they need them back: a keeper for one person.
+- **Persona, Who keeps your persona** asks the peers linked whether they hold your persona's
+  history to its newest step, and your profile: those are the peers a new device restored
+  from your phrase can get it back from.
+- **Images** are kept whole by their poster, by keepers and by whoever keeps the poster's
+  posts. Anyone else keeps the ones they looked at in a cache of at most 20 MB, the oldest
+  going first, which counts as no copy.
+
 ## Trust model
 
 **An app is trusted code, as a browser extension is.** Installing it is the decision. The
@@ -179,6 +255,42 @@ The room is `global` unless named. Its key is kept in `radio.key`, so it is the 
 next time. Node has no WebRTC, so its links stay on the relay. How it works is in
 [JAM](docs/JAM.md#the-radio).
 
+## A keeper for your circles
+
+A browser keeps what its apps hold, but it can be cleared, lost or offline, and a member's
+posts can then come back only from the members online. A **keeper** is a member that always
+is: a node with no page that joins circles like any member and keeps every member's data
+whole, on disk: their forum posts in the circle's space and the images those show, every lane
+of the circle, and every member's persona log and profile. It joins as anyone does, by
+asking, and writes nothing but its own persona's record.
+
+```sh
+npm run keeper -- --relay ws://<relay key>.<secret>@localhost:8080 --room <room> --join <circle code>
+                  [--join <another code>]... [--relay-secret <secret>] [--dir keeper-data]
+                  [--key keeper.key] [--nick keeper] [--every 60]
+```
+
+It runs `bundle/persona.skb`, `circles.skb` and `forum.skb`, so build first. The room is only
+where the keeper meets members on the relay; it keeps nothing of a room. It stores in
+`--dir`. It is a persona of its own key, as a browser with no phrase is: `--key` keeps the
+key, minted on its first start, so after a restart it is the same peer and persona, holding
+the same data: back up both. `--nick` is its nick, which members see it by. It catches up on
+everything when it starts and every `--every` seconds, printing what it holds:
+
+```
+holds 1 circle(s), 3 member(s), 2 forum tree(s), 14 post(s), 1 image(s)
+```
+
+**Having it keep a circle.** Copy the circle's code from **Circles** and start the keeper with
+`--join <code>`; it asks to join, as anyone does. Join the keeper's room in the shell, so the
+two link, and **Accept** its request on the circle. Its request is kept on disk with the rest,
+so a keeper restarted before anyone accepts goes on asking; a later `--join` adds another
+circle. Once in, members push to it as they write. A member whose browser was cleared, or who
+restores a persona on a new device, gets the circle, its forum and their own posts back from
+the keeper alone, once linked to it: each node asks the peers it links to which circles it
+may read, and they answer only with its own. How it works is in
+[SOCIAL](docs/SOCIAL.md#keeper-mode).
+
 ## Troubleshooting
 
 - **The shell fails in ways that look like seedkernel bugs after a rebuild.** A stale
@@ -204,3 +316,20 @@ next time. Node has no WebRTC, so its links stay on the relay. How it works is i
 - **Jam shows what is playing, with no sound.** Press **Tune in**.
 - **A track in jam says `nobody here has it`.** Whoever held its audio has left. Remove it
   and add the file again, or start a radio with the file in its directory.
+- **The forum shows no circles.** Install Circles, and be in a circle: ask to join with its
+  code, and have a member you are linked to accept.
+- **Nobody sees my request to join.** It reaches only the members you are linked to now or
+  link to later: join a room with one of them. A member who holds you in already drops it.
+- **A circle member shows `key not known yet`.** A member's persona comes from a linked peer
+  that has its log; link to the member, or to whoever let them in.
+- **Persona says the log is not here yet.** A new device needs the persona's log from a
+  peer that holds it: join a room with someone who has met the persona.
+- **Persona says this key no longer counts.** The persona has moved on to another device's
+  key. Restore from the phrase and move it here again, or forget it on this device.
+- **Using a persona does not restart the browser.** The shell asks before it restarts:
+  look for its dialog. When it does not restart, the Persona view says why.
+- **A cleared browser does not get its circle back from the keeper.** Its Circles app asks
+  each peer it links to which circles it is in: check both are in the same room on the same
+  relay, that the browser has the same key as before (a persona's, or its own), and that the
+  keeper asked to join the circle (`--join`) and a member accepted it (it prints
+  `holds 1 circle(s)` and up once it is in).

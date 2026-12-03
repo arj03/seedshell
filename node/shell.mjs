@@ -24,7 +24,7 @@
 //
 // Node has no WebRTC, so all links stay relayed (§12.7). Needs Node 22+ for WebSocket.
 
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInThisContext } from "node:vm";
@@ -43,6 +43,34 @@ import {
 import { Peers } from "../browser/peers.js";
 
 export { toHex, fromHex };
+
+/** A node's keypair, from the key file at `path`, minted there if there is none: an Ed25519
+ *  secret key in hex, which holds its public half. So a node started again on the same file
+ *  is the same peer. `whose` names it when one is minted. */
+export function identityAt(sodium, path, whose, say = console.log) {
+  if (!existsSync(path)) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, toHex(sodium.crypto_sign_keypair().privateKey) + "\n", { mode: 0o600 });
+    say(`minted the ${whose} key → ${path}`);
+  }
+  const privateKey = fromHex(readFileSync(path, "utf8").trim());
+  if (privateKey.length !== 64) throw new Error(`${path} does not hold a key`);
+  return { publicKey: privateKey.slice(32), privateKey };
+}
+
+/** The relay at `address`, as the relay prints it (`ws[s]://<relay key>.<secret>@host:port`),
+ *  the way `hostApp` and `hostNode` take it. Throws why it is not one a node can dial. */
+export function relayAt(address) {
+  let url;
+  try { url = new URL(address); } catch { throw new Error(`${address} is not a relay's address`); }
+  if (url.protocol !== "ws:" && url.protocol !== "wss:")
+    throw new Error("a relay's address is ws:// or wss://");
+  if (!/^[0-9a-f]{64}(?:\.[0-9a-f]{64})?$/i.test(url.username))
+    throw new Error("a relay's address names its key and secret, ws://<relay key>.<secret>@host:port");
+  if (Number(process.versions.node.split(".")[0]) < 22)
+    throw new Error("a node dials the relay with the platform's WebSocket, which is Node 22's and later's");
+  return `${url.protocol}//${url.username}@${url.host}`;
+}
 
 /** The view interface, which heads use too. */
 const VIEW_LIB = join(dirname(fileURLToPath(import.meta.url)), "../assembly/view-lib/app.js");

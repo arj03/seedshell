@@ -16,13 +16,13 @@
 // where a tab of the shell is by default. The node's key is kept in `radio.key`, so the
 // radio is the same peer each time it is started.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadCrypto } from "seedkernel-wasm";
-import { hostApp, toHex, fromHex } from "./shell.mjs";
+import { hostApp, identityAt, relayAt } from "./shell.mjs";
 import { ROOM_NAME_RE } from "../browser/peers.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -51,10 +51,7 @@ if (!existsSync(dir)) usage(`there is no ${dir}`);
 if (!ROOM_NAME_RE.test(flags.room)) usage("a room's name is 1 to 128 of A-Z a-z 0-9 . _ -");
 if (flags.relay === null) usage("--relay names the relay, ws://<relay key>.<secret>@host:port, as it prints it");
 let relay;
-try { relay = new URL(flags.relay); } catch { usage(`${flags.relay} is not a relay's address`); }
-if (relay.protocol !== "ws:" && relay.protocol !== "wss:") usage("a relay's address is ws:// or wss://");
-if (!/^[0-9a-f]{64}(?:\.[0-9a-f]{64})?$/i.test(relay.username)) usage("a relay's address names its key and secret, ws://<relay key>.<secret>@host:port");
-if (Number(process.versions.node.split(".")[0]) < 22) usage("it dials the relay with the platform's WebSocket, which is Node 22's and later's");
+try { relay = relayAt(flags.relay); } catch (err) { usage(err.message); }
 const bundlePath = join(root, "bundle", "radio.skb");
 if (!existsSync(bundlePath)) usage(`${bundlePath} not found: run \`npm run build\` first`);
 
@@ -112,24 +109,14 @@ const music = {
 // ── the node ──────────────────────────────────────────────────────────────────
 
 const sodium = await loadCrypto();
-
-/** This node's keypair, from the key file, minted if there is none: an Ed25519 secret key
- *  in hex, which holds its public half. */
-function identityAt(path) {
-  if (!existsSync(path)) {
-    writeFileSync(path, toHex(sodium.crypto_sign_keypair().privateKey) + "\n", { mode: 0o600 });
-    console.log(`minted the radio's key → ${path}`);
-  }
-  const privateKey = fromHex(readFileSync(path, "utf8").trim());
-  if (privateKey.length !== 64) usage(`${path} does not hold a key`);
-  return { publicKey: privateKey.slice(32), privateKey };
-}
+let identity;
+try { identity = identityAt(sodium, resolve(flags.key), "radio's"); } catch (err) { usage(err.message); }
 
 console.log(`the radio plays from ${dir}`);
 const node = await hostApp({
   sodium,
-  identity: identityAt(resolve(flags.key)),
-  relay: `${relay.protocol}//${relay.username}@${relay.host}`,
+  identity,
+  relay,
   relaySecret: flags["relay-secret"],
   rooms: [flags.room],
   bundle: new Uint8Array(readFileSync(bundlePath)),

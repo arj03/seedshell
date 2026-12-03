@@ -1,0 +1,164 @@
+// blobs: bytes named by their hash, kept for a context, served only to those who may read it,
+// and fetched from peers. A blob is kept for good while some context pins it, and else in a
+// cache of those kept last, at most `cacheBytes`, the oldest going first. Whatever names a blob
+// by its hash, such as a signed post, is what makes it worth fetching: a blob is kept only when
+// its bytes hash to the hash asked for.
+//
+//   const blobs = Blobs.open({ protocol, mayRead(peer, context), cacheBytes });
+//   blobs.keep(context, hash, bytes, pinned)   keep it for `context`, if the bytes are its
+//   blobs.get(context, hash)                   the bytes, when held for `context`, or null
+//   blobs.pin(context, hash, pinned)           hold it for good, or let it go to the cache
+//   blobs.drop(context, hash)                  `context` holds it no longer
+//   blobs.fetch(peers, context, hashes, { pinned })   those held, and the rest from peers
+//   blobs.ask(peer, context, hashes)           what one peer serves, checked and not kept
+//   blobs.onFrame(peer, frame)                 a peer's request: the reply, or false
+//
+// One request, under the app's protocol beside whatever else it speaks:
+//   BLOBS  [0x10][context length u8][context][n u16] n × [hash 32] → n × [length u32][bytes]
+// A blob not held for the context, or that the peer may not read, is answered as empty.
+//
+//   x.<hash>               the bytes
+//   xc.<hash>.<context>    held for this context: [pinned u8]
+//   xu.<hash>              [kept u32, seconds][size u32]: pinned nowhere, so in the cache
+
+const Blobs = (() => {
+  "use strict";
+
+  const BLOBS = 0x10, MAX_ANSWER = 1 << 20;
+
+  function open({ protocol, mayRead = () => true, cacheBytes = 20 * 1024 * 1024, now = () => Date.now() }) {
+    const data = (hash) => "x." + toHex(hash);
+    const mark = (hash, context) => `xc.${toHex(hash)}.${context.length ? toHex(context) : "_"}`;
+    let cache = null;              // hash (hex) -> { at, size }, and `bytes`, their total
+
+    async function cached() {
+      if (cache) return cache;
+      cache = { entries: new Map(), bytes: 0 };
+      for (const k of await fs.list("xu.")) {
+        const v = await fs.get(k);
+        if (v?.length !== 8) continue;
+        cache.entries.set(k.slice(3), { at: readU32(v, 0), size: readU32(v, 4) });
+        cache.bytes += readU32(v, 4);
+      }
+      return cache;
+    }
+    async function uncache(h) {
+      const c = await cached(), was = c.entries.get(h);
+      if (!was) return;
+      c.entries.delete(h);
+      c.bytes -= was.size;
+      await fs.delete("xu." + h);
+    }
+
+    /** Drop a blob, and every context's hold on it. */
+    async function forget(hash) {
+      for (const k of await fs.list(`xc.${toHex(hash)}.`)) await fs.delete(k);
+      await fs.delete(data(hash));
+      await uncache(toHex(hash));
+    }
+
+    /** Take a blob out of the cache when some context pins it, else put it in as kept now,
+     *  and drop the oldest while the cache holds more than `cacheBytes`. */
+    async function settle(hash) {
+      const h = toHex(hash), marks = await fs.list(`xc.${h}.`);
+      let pinned = false;
+      for (const k of marks) pinned ||= (await fs.get(k))?.[0] === 1;
+      await uncache(h);
+      if (pinned || !marks.length) return;
+      const c = await cached(), size = (await fs.get(data(hash)))?.length ?? 0, at = Math.floor(now() / 1000);
+      await fs.put("xu." + h, concat([u32(at), u32(size)]));
+      c.entries.set(h, { at, size });
+      c.bytes += size;
+      for (const [old] of [...c.entries].sort((a, b) => a[1].at - b[1].at)) {
+        if (c.bytes <= cacheBytes) break;
+        await forget(fromHex(old));
+      }
+    }
+
+    /** Keep `bytes` for `context` if they hash to `hash`: for good when `pinned`, else in the
+     *  cache unless a context pins them. Answers whether they were kept. */
+    async function keep(context, hash, bytes, pinned = false) {
+      if (!equal(await sha256([bytes]), hash)) return false;
+      const was = await fs.get(mark(hash, context));
+      await fs.put(data(hash), bytes);
+      await fs.put(mark(hash, context), u8(pinned || was?.[0] === 1 ? 1 : 0));
+      await settle(hash);
+      return true;
+    }
+
+    const get = async (context, hash) => ((await fs.get(mark(hash, context))) ? await fs.get(data(hash)) : null);
+
+    /** Hold a blob kept for `context` for good, or with `pinned` false let it go to the cache. */
+    async function pin(context, hash, pinned = true) {
+      if (!(await fs.get(mark(hash, context)))) return false;
+      await fs.put(mark(hash, context), u8(pinned ? 1 : 0));
+      await settle(hash);
+      return true;
+    }
+
+    /** `context` holds the blob no longer: it goes once no context does. */
+    async function drop(context, hash) {
+      await fs.delete(mark(hash, context));
+      if ((await fs.list(`xc.${toHex(hash)}.`)).length) await settle(hash);
+      else await forget(hash);
+    }
+
+    async function onFrame(peer, frame) {
+      if (frame[0] !== BLOBS) return false;
+      try {
+        const r = new Reader(frame.subarray(1)), context = r.bytes(r.u8()), parts = [];
+        let may = false, size = 0;
+        try { may = !!(await mayRead(peer, context)); } catch {}
+        for (let n = r.u16(); n > 0; n--) {
+          const hash = r.bytes(32), bytes = (may && (await get(context, hash))) || EMPTY, fits = size + bytes.length <= MAX_ANSWER;
+          size += fits ? bytes.length : 0;
+          parts.push(...(fits ? [u32(bytes.length), bytes] : [u32(0)]));
+        }
+        return concat(parts);
+      } catch {
+        return EMPTY;                  // a malformed frame gets nothing
+      }
+    }
+
+    /** What `peer` serves of `hashes` in `context`, each checked against its hash and not
+     *  kept: hash (hex) -> bytes. */
+    async function ask(peer, context, hashes) {
+      const out = new Map();
+      try {
+        const got = await netSend(peer, protocol, concat([u8(BLOBS), u8(context.length), context, u16(hashes.length), ...hashes]), true);
+        const r = new Reader(got.subarray(1));
+        for (const hash of got[0] === 1 ? hashes : []) {
+          const bytes = r.bytes(r.u32()).slice();
+          if (bytes.length && equal(await sha256([bytes]), hash)) out.set(toHex(hash), bytes);
+        }
+      } catch {}
+      return out;
+    }
+
+    /** The blobs `hashes` of `context`: those held, and the rest asked of `peers` in turn and
+     *  kept, pinned or not. Answers hash (hex) -> bytes, leaving out any nobody had. */
+    async function fetch(peers, context, hashes, { pinned = false } = {}) {
+      const out = new Map();
+      for (const hash of hashes) {
+        const held = await get(context, hash);
+        if (held) out.set(toHex(hash), held);
+        if (held && pinned) await pin(context, hash);
+      }
+      for (const peer of peers) {
+        for (let missing = hashes.filter((h) => !out.has(toHex(h))); missing.length; missing = missing.filter((h) => !out.has(toHex(h)))) {
+          const got = await ask(peer, context, missing);
+          if (!got.size) break;
+          for (const [h, bytes] of got) {
+            await keep(context, fromHex(h), bytes, pinned);
+            out.set(h, bytes);
+          }
+        }
+      }
+      return out;
+    }
+
+    return { keep, get, pin, drop, fetch, ask, onFrame };
+  }
+
+  return { open, BLOBS };
+})();

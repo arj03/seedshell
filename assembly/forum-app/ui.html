@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>Forum</title>
+<link rel="stylesheet" href="../view-lib/view.css" />
+<link rel="stylesheet" href="ui.css" />
+</head>
+<body>
+<header>
+  <h1>Forum</h1>
+  <select id="space" title="A room you are in, or a circle"></select>
+  <span class="who" id="who"></span>
+</header>
+<main id="main">
+  <section id="threads-pane">
+    <div class="pane-head">
+      <h2>Threads</h2>
+      <button id="copies-btn" title="Who keeps the posts of this space">Kept by</button>
+      <button id="new" class="primary">New thread</button>
+    </div>
+    <ul class="threads" id="threads"></ul>
+    <p id="older" class="muted" hidden><span id="older-text"></span> <button id="all" class="small">Show all</button></p>
+  </section>
+
+  <section id="start-pane" hidden>
+    <div class="pane-head">
+      <h2>New thread</h2>
+    </div>
+    <form id="start" class="composer" autocomplete="off">
+      <input id="title" placeholder="title" maxlength="200" />
+      <textarea id="text" rows="5" placeholder="what it is about"></textarea>
+      <div class="attached" id="start-image"></div>
+      <div class="tools">
+        <button type="button" class="icon" data-emoji="text" title="Emoji" aria-label="Insert an emoji">😀</button>
+        <button type="button" class="icon" data-image="start" title="Attach an image" aria-label="Attach an image">📎</button>
+        <span class="grow"></span>
+        <button type="button" id="cancel">Cancel</button>
+        <button class="primary">Post</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="thread-pane" hidden>
+    <div class="pane-head">
+      <button id="back" class="small">← Threads</button>
+      <h2 id="thread-title"></h2>
+    </div>
+    <div id="posts" class="tree"></div>
+  </section>
+
+  <section id="copies-pane" hidden>
+    <div class="pane-head">
+      <button id="copies-back" class="small">← Threads</button>
+      <h2>Who keeps this space</h2>
+    </div>
+    <div id="copies-mine"></div>
+    <p id="copies-give" class="muted"></p>
+    <div class="copies-map-wrap"><table id="copies-map" class="copies-map"></table></div>
+    <p class="muted fine">Each column is a member, as it last answered: ● keeps every thread of
+      that row's author known of, to its newest post, ◐ every thread, some of them behind. In
+      your own column, ◔ means only some of their posts are here. Whoever is linked now is
+      asked again each time this opens, and a copy of your posts is checked by asking for one
+      of them at random. <strong>Keep</strong> holds a member's posts here, images and all,
+      for whenever they need them back.</p>
+  </section>
+
+  <div id="notice" class="muted"></div>
+</main>
+
+<form id="reply" class="composer reply" autocomplete="off" hidden>
+  <div id="answering" class="muted"></div>
+  <textarea id="reply-text" rows="3" placeholder="reply"></textarea>
+  <div class="attached" id="reply-image"></div>
+  <div class="tools">
+    <button type="button" class="icon" data-emoji="reply-text" title="Emoji" aria-label="Insert an emoji">😀</button>
+    <button type="button" class="icon" data-image="reply" title="Attach an image" aria-label="Attach an image">📎</button>
+    <span class="grow"></span>
+    <button type="button" id="stop-reply">Cancel</button>
+    <button id="send" class="primary">Reply</button>
+  </div>
+</form>
+<input id="image-file" type="file" accept="image/*" hidden />
+<div id="picker" hidden></div>
+<div id="lightbox" role="dialog" aria-label="Image viewer"><img id="lightbox-img" alt="" /></div>
+
+<script src="../view-lib/app.js"></script>
+<script src="../view-lib/view.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

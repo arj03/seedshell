@@ -8,7 +8,8 @@ Anything the shell installs has the same parts, and `browser/app-api.js` is the 
 what it and the shell agree on. Hello (`assembly/hello-app/`) is the least an app can be,
 and the one to copy. Chat (`assembly/chat-app/`) is the reference for an app with a guest
 of its own and a module. Jam (`assembly/jam-app/`) is one with no module, whose state lives
-in its view and whose guest is little more than the room pipe.
+in its view and whose guest is little more than the room pipe. Persona, circles and forum
+([SOCIAL](SOCIAL.md)) are apps whose guests keep data and serve one another.
 
 Hello is an `app.json` and a page:
 
@@ -95,11 +96,16 @@ it, so a guest is written as what it does with each caller:
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: render bytes, or EMPTY
 guest.view = async (bytes) => …;     // the view's call: its answer, or EMPTY
+guest.context = (ctx, met) => …;     // the context changed; `met`, the peers newly linked
 guest.boot = (note) => …;            // the boot note: render bytes; by default [255][note]
+guest.names = () => …;               // serving `names`: { [key]: nick } as UTF-8 JSON
+guest.defer = true;                  // every entrypoint defers, to wait on peers' replies
 ```
 
-The context it keeps itself: the rooms a guest decides with (`inRoom`), and all of it
-passed on to the view as render type 0. The note an app kept with the seed the node
+The context it keeps itself, as `context`: the rooms a guest decides with (`inRoom`,
+`linkedIn`), and all of it passed on to the view as render type 0. A guest that asks peers
+and waits for their replies sets `guest.defer`, so a peer's own request of this node gets in
+meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum do. The note an app kept with the seed the node
 booted from goes on to the view too, as render type 255, unless `guest.boot` says
 otherwise; an empty one goes nowhere, since it says nothing. An app's own render types are 2 to 254. To send, a guest calls `_net`
 (`netSend` in `assembly/guest-lib/net.js`); to draw, it calls its own module by name, or

@@ -1,0 +1,71 @@
+/* The look the views of persona, circles and forum share, after chat's: dark, monospace,
+   one panel per section. A view carries it inlined, since nothing loads from outside its bundle. */
+:root {
+  --bg: #0e0f12;
+  --panel: #16181d;
+  --panel-2: #1c1f25;
+  --line: #2a2e36;
+  --line-2: #3a3f49;
+  --text: #d6d8dd;
+  --muted: #8a8f99;
+  --me: #6cc8ff;
+  --peer: #7fd07f;
+  --warn: #e6c36b;
+  --err: #ff6b6b;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+/* Hidden means hidden, whatever display a class gives the element. */
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--mono);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  -webkit-text-size-adjust: 100%;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.5em 0.8em;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex-wrap: wrap;
+}
+header h1 { font-size: 1em; margin: 0; font-weight: 600; }
+header .who { color: var(--muted); font-size: 0.85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+main { flex: 1; min-height: 0; overflow: auto; padding: 0.8em; display: flex; flex-direction: column; gap: 0.8em; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.7em 0.8em; }
+section h2 { font-size: 0.95em; margin: 0 0 0.5em; display: flex; align-items: center; gap: 0.5em; flex-wrap: wrap; }
+.muted { color: var(--muted); }
+.me { color: var(--me); }
+.peer { color: var(--peer); }
+.err { color: var(--err); }
+.badge { display: inline-block; padding: 0.05em 0.5em; border-radius: 999px; font-size: 0.75em; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--muted); }
+.badge.owner { color: var(--warn); border-color: #5a4c25; }
+.badge.admin { color: var(--me); border-color: #24485c; }
+ul.rows { list-style: none; margin: 0; padding: 0; }
+ul.rows li { display: flex; align-items: center; gap: 0.5em; padding: 0.3em 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+ul.rows li:first-child { border-top: none; }
+ul.rows li .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+form.inline { display: flex; gap: 0.4em; flex-wrap: wrap; margin-top: 0.5em; }
+input, select, textarea, button { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 0.3em 0.5em; }
+input, select, textarea { min-width: 0; }
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--me); }
+textarea { width: 100%; resize: vertical; min-height: 4.5em; }
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--me); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.small { font-size: 0.8em; padding: 0.1em 0.5em; }
+#notice { min-height: 1.4em; font-size: 0.85em; }
+.empty { color: var(--muted); font-style: italic; }
+code.code { word-break: break-all; user-select: all; color: var(--text); }
+.avatar-sm { width: 1.4em; height: 1.4em; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 0.3em; }

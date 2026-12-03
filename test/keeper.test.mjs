@@ -1,0 +1,177 @@
+// The keeper, in real hosts on a real relay: members write in a circle while a keeper is
+// linked; then their nodes are replaced by empty ones with the same keys, as a reload does,
+// and they get everything back from the keeper alone. Then the keeper restarts from its
+// directory and still serves it all.
+//
+// Every node here is seedshell's headless shell (node/shell.mjs `hostNode`): the members'
+// store in memory, the keeper's on disk (node/keeper.mjs).
+//
+//   node --test test/keeper.test.mjs
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { hostNode, identityAt } from "../node/shell.mjs";
+import { sodium, until, appBundle } from "./nodes.mjs";
+import { KEEPER_APPS, startKeeper } from "../node/keeper.mjs";
+
+const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
+const dec = (b) => JSON.parse(new TextDecoder().decode(b));
+const bundles = await Promise.all(KEEPER_APPS.map(appBundle));
+const ROOM = "keeper-test";
+const quiet = () => {};
+
+// ── a relay ─────────────────────────────────────────────────────────────────────
+
+const RELAY = fileURLToPath(new URL("../node_modules/seedrelay/server.mjs", import.meta.url));
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer();
+  s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
+});
+const relayProc = spawn(process.execPath, [RELAY, "--port", String(await freePort()),
+  "--stun", "off", "--register-rate", "0", "--max-per-room-ip", "64"], { stdio: ["ignore", "pipe", "inherit"] });
+const relay = await new Promise((resolve, reject) => {
+  let out = "";
+  const timer = setTimeout(() => reject(new Error("the relay did not start")), 10000);
+  relayProc.stdout.on("data", (d) => {
+    out += d;
+    const m = /listening on (ws:\/\/[0-9a-f]{64}\.[0-9a-f]{64}@127\.0\.0\.1:\d+)/.exec(out);
+    if (m) { clearTimeout(timer); resolve(m[1]); }
+  });
+});
+relayProc.stdout.resume();
+
+const work = mkdtempSync(join(tmpdir(), "seedshell-keeper-"));
+const open = new Set();
+after(async () => {
+  for (const n of open) await n.close();
+  relayProc.kill();
+  await new Promise((r) => setTimeout(r, 300));
+  rmSync(work, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+});
+
+// ── members ─────────────────────────────────────────────────────────────────────
+
+/** A member: the three apps in a headless shell, its store in memory, in the room. Started
+ *  again with the same `identity`, it is the same peer and persona, holding nothing. */
+async function member(name, identity = sodium.crypto_sign_keypair()) {
+  const node = await hostNode({ sodium, identity, relay, rooms: [ROOM], bundles, say: quiet });
+  const call = async (label, request) => {
+    const a = dec(await node.invoke(label, "ui", enc(request)));
+    if (!a.ok) throw new Error(`${name}: ${a.error}`);
+    return a;
+  };
+  const m = {
+    name, identity, me: node.key,
+    forum: (request) => call("forum", request),
+    circles: async (request) => (await call("circles", request)).state,
+    linked: async () => (await m.circles({ op: "state" })).peers.map((p) => p.key).sort(),
+    /** What this member's persona app calls each peer key, as the shell asks it. */
+    names: async () => dec(await node.invoke("persona", "names")),
+    close: async () => { open.delete(m); node.close(); },
+  };
+  open.add(m);
+  return m;
+}
+
+async function keeperAt(dir, keyFile) {
+  const identity = identityAt(sodium, keyFile, "keeper's", quiet);
+  const k = await startKeeper({
+    sodium, identity, nick: "keeper", relay, room: ROOM, dir, bundles,
+    everyMs: 2000, say: quiet,
+  });
+  const box = { key: k.key, keep: k.keep, join: k.join, close: async () => { open.delete(box); await k.close(); } };
+  open.add(box);
+  return box;
+}
+
+/** `by`, a member, lets in whoever with peer key `key` asked to join `circle`. */
+async function letIn(by, circle, key) {
+  const asked = async () => (await by.circles({ op: "state" })).circles.find((c) => c.id === circle)?.requests.find((r) => r.key === key);
+  await until(asked, 20000, `${by.name} hears ${key.slice(0, 8)} ask to join`);
+  await by.circles({ op: "accept", circle, knock: (await asked()).knock });
+}
+const titles = (open) => open.threads.map((t) => t.title).sort();
+const topics = (n) => Array.from({ length: n }, (_, i) => `topic ${i + 1}`);
+
+test("members get a circle and its forum back from the keeper alone, and again once it restarts", async () => {
+  const dir = join(work, "keeper-data"), keyFile = join(work, "keeper.key");
+  let box = await keeperAt(dir, keyFile);
+  const ann = await member("ann"), bob = await member("bob");
+  await until(async () => (await ann.linked()).length === 2 && (await bob.linked()).length === 2, 30000, "everyone linked on the relay");
+  // The keeper is a persona of its own key, and members know it by its nick.
+  await until(async () => (await ann.names())[box.key] === "keeper", 20000, "ann names the keeper by its nick");
+
+  // Ann makes a circle. Bob and the keeper ask to join it with its code, as anyone does, and
+  // Ann lets them in.
+  const circle = (await ann.circles({ op: "create", name: "club" })).circles[0].id;
+  await bob.circles({ op: "knock", circle });
+  await box.join(circle);
+  await letIn(ann, circle, bob.me);
+  await letIn(ann, circle, box.key);
+  await until(async () => (await box.keep()).circles.some((c) => c.id === circle && c.members === 3), 20000, "the keeper is told it keeps the circle");
+  const space = "02" + circle;
+  await until(async () => (await bob.forum({ op: "spaces" })).spaces.some((s) => s.context === space), 20000, "bob has the circle");
+
+  // They write: twelve threads by Ann, more than a member reads at first, and Bob's reply.
+  for (const t of topics(12)) await ann.forum({ op: "start", space, title: t, text: `about ${t}` });
+  await until(async () => titles(await bob.forum({ op: "open", space })).includes("topic 12"), 20000, "bob reads ann's newest");
+  const newest = (await bob.forum({ op: "open", space })).threads.find((t) => t.title === "topic 12").thread;
+  const start = (await bob.forum({ op: "thread", space, thread: newest })).posts[0];
+  const jpeg = "ffd8ffe0" + "07".repeat(400);
+  await bob.forum({ op: "reply", space, thread: newest, parent: start.link, text: "count me in", image: jpeg });
+  await until(async () => { const h = await box.keep(); return h.trees === 2 && h.posts === 13; }, 20000, "the keeper holds both trees whole");
+  // The keeper writes in no space, and keeps nothing of the room.
+  const held = await box.keep();
+  assert.deepEqual(held.spaces.map((s) => s.space), [space]);
+  assert.ok(held.personas >= 3, "it holds every member's persona log");
+
+  // Both lose everything, as a reload does, and are gone while Ann comes back alone.
+  await ann.close();
+  await bob.close();
+  const ann2 = await member("ann", ann.identity);
+  assert.equal(ann2.me, ann.me);
+  await until(async () => (await ann2.linked()).join() === box.key, 30000, "ann, reloaded, is linked to the keeper alone");
+  await until(async () => (await ann2.circles({ op: "state" })).circles.some((c) => c.id === circle && c.rank === 2), 20000, "ann learns her circle again from the keeper");
+  await until(async () => (await ann2.forum({ op: "spaces" })).spaces.some((s) => s.context === space), 20000, "the forum offers it");
+  // Her own tree is read whole, as a member's own always is.
+  let opened = await ann2.forum({ op: "open", space });
+  assert.deepEqual(titles(opened), topics(12).sort());
+  assert.equal(opened.unread, 0);
+  const back = (await ann2.forum({ op: "thread", space, thread: newest })).posts;
+  assert.deepEqual(back.map((p) => p.text), ["topic 12\nabout topic 12", "count me in"]);
+  // Her own tree came back whole, so she writes on in it.
+  await ann2.forum({ op: "start", space, title: "after the reload", text: "all here" });
+  await until(async () => (await box.keep()).posts === 14, 20000, "the keeper takes her new thread");
+
+  // The keeper restarts from its directory, with nobody else around, then Bob comes back.
+  await ann2.close();
+  await box.close();
+  const was = box.key;
+  box = await keeperAt(dir, keyFile);
+  assert.equal(box.key, was, "the same peer after a restart");
+  const after = await box.keep();
+  assert.deepEqual([after.circles.length, after.members, after.trees, after.posts], [1, 3, 2, 14], "and the same data");
+  const bob2 = await member("bob", bob.identity);
+  await until(async () => (await bob2.linked()).join() === box.key, 30000, "bob, reloaded, is linked to the keeper alone");
+  await until(async () => (await bob2.circles({ op: "state" })).circles.some((c) => c.id === circle && c.in && c.members.length === 3), 20000, "bob learns the circle again");
+  await until(async () => (await bob2.forum({ op: "spaces" })).spaces.some((s) => s.context === space), 20000, "the forum offers it");
+  opened = await bob2.forum({ op: "open", space });
+  assert.equal(opened.threads.length, 10, "another member's tree is read newest ten first, as ever");
+  assert.equal(opened.unread, 3);
+  opened = await bob2.forum({ op: "all", space });
+  assert.deepEqual(titles(opened), [...topics(12), "after the reload"].sort());
+  const mine = (await bob2.forum({ op: "thread", space, thread: newest })).posts[1];
+  assert.equal(mine.text, "count me in");
+  // The image his reply shows came with nothing he read: shown, it is fetched from the keeper,
+  // which fetched it when it kept the space.
+  assert.equal((await bob2.forum({ op: "image", space, thread: newest, hash: mine.image.hash })).image, jpeg);
+  // His own reply came back whole too: he edits it.
+  await bob2.forum({ op: "edit", space, thread: newest, link: mine.link, text: "count me in, twice" });
+  assert.equal((await bob2.forum({ op: "thread", space, thread: newest })).posts[1].text, "count me in, twice");
+});

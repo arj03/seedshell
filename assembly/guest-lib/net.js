@@ -1,10 +1,22 @@
-// Shared guest source for any guest that uses the network: the transport's `send`, and hex
-// helpers. The builder concatenates it after seedkernel's op-frame prelude (which provides
-// `readOp`, `writeOp`, `utf8Encode` and `utf8Decode`), so it is signed into each
-// bundle that lists it rather than imported.
+// Shared guest source for any guest that uses the network: the transport's `send`, and
+// bytes as hex, joined and empty. The builder concatenates it after seedkernel's op-frame
+// prelude (which provides `readOp`, `writeOp`, `utf8Encode` and `utf8Decode`), so it is
+// signed into each bundle that lists it rather than imported.
 
 /** The transport's service name (browser/app-api.js `NET_PROTO`). */
 const NET = "_net";
+
+const EMPTY = new Uint8Array(0);
+
+/** Byte arrays (or plain arrays of bytes) end to end, in a new buffer. */
+function concat(parts) {
+  let n = 0;
+  for (const p of parts) n += p.length;
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
 
 const HEX = "0123456789abcdef";
 function toHex(b) {

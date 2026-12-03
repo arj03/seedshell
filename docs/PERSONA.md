@@ -1,0 +1,258 @@
+# Persona: a name that outlives keys
+
+Persona gives a node an id that outlives its keys. A persona is a sequence of node keys, one
+per epoch, all derived from one recovery phrase, each committing to the next by its hash, so
+only the phrase can move the persona to a new key and a stolen key cannot. The persona bundle
+keeps and serves the signed logs that say this, and answers other apps which key a persona had
+and which persona a key belongs to.
+
+## The model
+
+- A **node key** is what seedkernel calls a node's identity: an Ed25519 key, which is its
+  peer id, and its ML-DSA-65 half. Nothing revokes or recovers it: a lost or leaked seed is a
+  lost identity, and anything that names the key loses it too.
+- A **persona** names one node key at a time. Its id is the hash of its first record, so it
+  stays the same as its keys change.
+- A **record** names one node key and the hash of the next, and is signed by the key it
+  names. Record 0, the **inception**, starts a persona; each later record is a **rotation**.
+- A persona's **log** is its records in order. It checks from record 0 with nothing else, so
+  any holder can serve it.
+- The **epoch** is the number of rotations: epoch e's key is the one record e names.
+- The **recovery phrase** gives the seed of every epoch's key, one way only. A node holds only
+  its own epoch's seed, and the phrase is kept on no node.
+
+This is pre-rotation, as in KERI. Only whoever shows the key the last record committed to can
+rotate, and that key has never been shown, so a thief holding the current key cannot. The
+current key cannot name its successor either, or a thief holding it would name theirs first.
+
+**Every node is a persona.** A node booted from a phrase is that phrase's persona at an epoch:
+the shell says which before anything else, and the node signs its record, record 0 at epoch
+0 and the rotation to itself at a later one. A node booted from no phrase is a persona of its
+own key: its record 0 commits to a next key of zero, which no key hashes to, so it never
+rotates. A node that takes a phrase later is a new persona under a new key, and what it wrote
+before stays under its old id.
+
+**One node key, one persona.** A persona is not a set of devices: someone with two devices has
+two personas, and linking them is a layer above. A persona is the same everywhere it is used,
+so two apps that both see it can tell; two unlinked names are two personas.
+
+## Keys from the phrase
+
+A phrase is 12 BIP-39 English words: 128 bits and a 4-bit checksum, so a mistyped word is
+caught before it derives some other persona.
+
+```
+root    = PBKDF2-HMAC-SHA256(phrase, salt "persona-phrase-v1\0", 600,000 rounds)
+seed_n  = SHA-256("persona-seed-v1\0" ‖ root ‖ n u32)       the node's master seed at epoch n
+K_n     = the node key seedkernel derives from seed_n       Ed25519, and its ML-DSA-65 half from that
+H(K)    = SHA-256("persona-next-v1\0" ‖ ed pk ‖ ml pk)
+```
+
+- **A node holds only its own seed.** The hash is one way, so `seed_n` gives no other
+  epoch's. Only the bundle's view ever sees the phrase; the guest never does.
+- **Every key follows from the phrase** before any node holds it, since seedkernel derives the
+  ML-DSA half from the Ed25519 seed. So record 0, and with it the persona id, comes from the
+  phrase alone.
+- **The KDF is slow,** because a phrase is guessable in a way a random seed is not.
+
+## Records
+
+```
+record      [1][n u32][persona id 32, not in record 0][node key 1,984][next H(K(n+1)) 32]
+            ‖ hybrid signature 3,373, by the key it names, over "persona-record-v1\0" ‖ the body
+persona id  SHA-256("persona-id-v1\0" ‖ body of record 0)
+```
+
+A record is about 5.4 KB, and a log changes only when its persona rotates.
+
+**Checking a log** is the same for every record. Record 0 must hash to the persona id. Record
+n > 0 must name the persona, and its key must hash to the `next` of record n − 1. Every
+record's signature must verify under the key it names, both halves, since a log is trusted
+for as long as anything names the persona and must outlast Ed25519. The signature:
+
+- **proves possession:** nobody can name another node's key as theirs, because that node
+  would have to sign;
+- **binds the two halves:** the hybrid preimage names both public keys, so the record fixes
+  which ML-DSA key belongs to the peer id, which seedkernel does not gossip;
+- **is the right to rotate:** the key's hash was fixed by the record before.
+
+**A log cannot fork honestly.** Each step is bound to one committed key, so an honest owner has
+one valid next record. Two different ones at the same index can only come from that key's
+holder, and together they prove it: the persona is **frozen** at the record before, and the
+second is kept as proof. Records compare by their bodies, never byte for byte: signing is
+randomized, so a node that lost its log and signs its record again before it fetches it back
+makes the same record with another signature, and that is no fork. The copy held stands.
+
+**Rotating:**
+1. On the new device, the phrase gives the persona id. The log, fetched from any linked peer,
+   gives the current epoch n − 1.
+2. The new node boots with `seed_n`.
+3. Its persona bundle signs record n, naming its own key and `H(K(n+1))`, and pushes it to the
+   peers linked.
+4. It fetches back what the persona wrote, each before it writes in it again.
+
+A planned move to a new device is the same steps, and so is a routine rotation that only
+limits how long one key is in use.
+
+**The next key need not come from the phrase.** `next` is any key's hash. The phrase is the
+default because it needs nothing else. The alternatives:
+
+- **A spare device:** commit to the key of a device kept for this, with no persona of its own.
+  When needed, it boots and signs the rotation.
+- **Nobody:** commit to the hash of a key that is thrown away. The persona can then never
+  rotate, and the app should say so when it is created.
+
+**What this protects:**
+
+| Case | What happens |
+| --- | --- |
+| A device is lost | The user boots a new device from the phrase at the next epoch and rotates. Everything naming the persona follows. |
+| A node key is stolen | The thief can act as the persona until it rotates. After that the key is no longer current. The thief cannot rotate: the next key has never been shown, and the device holds nothing that gives it. |
+| The phrase is stolen | The persona is stolen: the thief can derive every future key. If thief and owner rotate to different keys, the two records at one index prove it and freeze the persona. If the thief only copies the owner's next key, nothing shows it. The owner starts a new persona. |
+| The phrase is lost | The persona can no longer rotate. It goes on working on the current device, and is frozen once that device is lost. The user should start a new persona while the device still works. |
+| A node key is named by two personas | Only that key's holder could have signed both, so the two prove the key misused or stolen. `idOf` answers neither persona for it. |
+
+## From a key to its persona
+
+The tie runs one way: a log names node keys, and a node key knows nothing of its persona. The
+transport authenticates only the node key, so which persona a peer is acting as is asked of
+the persona service.
+
+- **`idOf(peer key)` answers only when exactly one known log names the key, and names it as
+  current.** After a rotation the old key is nobody, so a stolen old device is nobody. Nodes
+  that have not seen the rotation still answer for it, until they do.
+- **Two logs naming one node key, at any epoch, are a fault.** The service keeps both and
+  answers neither persona for that key. A persona that still has the key as current rotates
+  away from it, as for a stolen key. `keyOf` still answers by epoch, so what each signed in
+  the past still checks.
+- **A node refuses** to start or rotate a persona to a key that a log it holds already names.
+
+A node finds the fault only if it sees both logs, so the rule makes misuse provable, not
+impossible.
+
+## What a stolen key signed
+
+A rotation does not say which of the old key's signatures were honest: a thief holding the
+old key can go on signing at the old epoch, and the log cannot tell those from the persona's
+own. Each structure the persona signs draws that line for itself. What persona gives it is
+the epoch: a signed object names the epoch whose key signed it, and `keyOf` answers that
+epoch's key.
+
+The line is not in the rotation record. A record naming a position in everything the persona
+signed would grow with every app, and would tell anyone who fetches the log which apps it
+uses.
+
+## The profile
+
+A persona has a **nick and a small picture**, which people and apps know it by. The shell
+has no nicks of its own and asks the bundle's `names` service, so a nick is the persona's and
+the same in every app on every node that holds it.
+
+```
+profile     [1][persona id 32][epoch u32][time u32, seconds][n u8][nick, UTF-8][m u16][picture]
+            ‖ Ed25519 signature, by the persona's key at that epoch, over "persona-profile-v1\0" ‖ all before
+```
+
+- **The newest counts,** by epoch and then time, so a rotation outranks whatever the old key
+  signed, and the new key signs the profile again as soon as it holds it. A time more than a
+  day ahead of the node's clock is refused.
+- **A nick is at most 32 characters,** and a picture a JPEG of at most 16 KB, cut down by the
+  view.
+- **Peers keep and serve it, as they do the log,** so a node whose storage was cleared, or a
+  new device restored from the phrase, gets its own profile back from whoever it meets.
+- **A persona of a node's own key has one too,** signed, kept and served as any other's. It
+  lasts as long as the key: no phrase restores it.
+- **It is the persona's word,** not proof: anyone can call themselves anything, and the id is
+  what names them.
+
+## Requests
+
+Under the `persona` protocol, by the transport's request and reply; anyone linked may ask,
+since a log and a profile hold nothing private:
+
+```
+ASK       [1][id 32, zero: the asked node's own][from u32]
+          → [0] nothing known | [1][id 32][from u32][n u16] n × [length u32][record]
+PROFILES  [3][n u16] n × [id 32], none for every profile held → [n u16] n × [length u32][profile]
+PUSH      [2][id 32][from u32][n u16] n × [length u32][record]     one-way: a rotation
+PROFILE   [4][profile]                                             one-way: a new profile
+```
+
+- **Each peer newly linked** is asked for this node's own log, to catch up or learn it moved
+  on, and for every profile it holds.
+- **A log is fetched** when an app asks for it (`fetch`), and from index `from` when a newer
+  epoch is seen. A profile whose persona is not held has its log asked of the peer that sent
+  it.
+- **A rotation and a new profile are pushed** to the peers linked when they are signed.
+- **A PROFILES answer stops at 900 KB,** well inside a reply.
+
+## Storage
+
+In the bundle's own `fs` scope:
+
+| Key | |
+| --- | --- |
+| `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
+| `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
+| `prof.<persona id>` | the newest profile held |
+| `version` | `[n u32]`: moves whenever a record is learned |
+| `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
+
+A `hold.` receipt is written each time the view asks who keeps this node's persona: every
+linked peer is asked for the log's last record and the profile, with the frames above. A
+receipt shows a peer offline as of when it last answered, and goes after 30 days, so a peer
+gone for good stops counting.
+
+## The service
+
+Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
+
+| Call | Answer |
+| --- | --- |
+| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch |
+| `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
+| `version()` | a count that moves whenever this node learns a record |
+| `fetch(id?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and answers the current key |
+| `keys(id)` | every node key the persona has had, by epoch |
+| `names()` | each persona's current node key with its nick |
+| `profiles(ids)` | the profiles held of these personas: nick and picture |
+
+- **Live and past questions use different calls.** `idOf` answers only for a current key: the
+  question for a peer on a live link. Something signed earlier, under a key since rotated, is
+  checked by epoch with `keyOf`, or against `keys`.
+- **An app checks its own signatures.** What an app signs is signed by the node key under the
+  app's own scope, so the app checks it with its own `identity/verify-hybrid` against the key
+  `keyOf` gives.
+- **Changes are the bundle's own.** Records and profiles are signed at `onHost`, from its
+  view (`status`, `find`, `profile`, `copies`) or the operator (`keep`, which fetches the logs
+  and profiles of the given personas to hold and serve). No app call reaches them.
+
+## On seedkernel and seedshell
+
+| Need | seedkernel / seedshell |
+| --- | --- |
+| Sign records | `identity/sign-hybrid` under the bundle's scope, on the node the record names |
+| Verify records | `identity/verify-hybrid` under the same scope, so only this bundle can, and other apps ask it |
+| Sign and verify profiles | `identity/sign` and `identity/verify` |
+| A node's own key | `identity/hybrid-key` |
+| Ids and key hashes | `crypto/sha256` |
+| Storage | `fs/*`, scoped to the bundle |
+| Requests | a `persona` protocol, answered at `onPeer` |
+| The service | a `persona` service at `onApp`, and `names` for the shell at `onHost` |
+| Boot from the phrase | the view derives `seed_n` and asks seedshell to boot from it (`boot`); the shell passes `deriveNodeKey(seed_n)` as the node's `identity` and keeps the seed on the device |
+
+The bundle needs `identity`, `fs` and `_net`, all of which seedshell grants. Seedkernel needs
+no change for personas: every record is signed by a node with its own key.
+
+## Open questions
+
+- **Reaching someone after a recovery.** The phrase gives the persona id, and any linked peer
+  can serve the log. What the new device lacks is a first link: whoever it knew was on the
+  lost device.
+- **Learning of a rotation quickly.** A rotation is pushed to the peers linked when it is
+  signed. Any other node learns of it only when it sees a signed object naming a newer epoch,
+  or fetches the log. Pushing the record to each peer linked later, while the rotation is
+  recent, would close that.
+- **Bundle authors as personas.** Admission keys on a bundle author's id, so a rotated author
+  has to be admitted again. An embedder could feed persona logs into its admission policy,
+  which keeps lineage out of the kernel's install path.

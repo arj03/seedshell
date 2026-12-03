@@ -1,0 +1,25 @@
+.phrase {
+  font-size: 1.05em;
+  line-height: 1.7;
+  word-spacing: 0.4em;
+  padding: 0.6em 0.8em;
+  border: 1px dashed var(--line-2);
+  border-radius: 6px;
+  user-select: all;
+}
+.check { display: flex; align-items: center; gap: 0.4em; margin-bottom: 0.4em; }
+.inline { display: flex; gap: 0.4em; flex-wrap: wrap; align-items: center; margin-top: 0.4em; }
+input[type="number"] { width: 5em; }
+.profile-row { display: flex; gap: 0.5em; flex-wrap: wrap; align-items: center; margin-bottom: 0.4em; }
+.profile-row input[type="text"] { flex: 1 1 12em; min-width: 0; }
+.avatar-pick { padding: 0; border: none; background: none; cursor: pointer; border-radius: 50%; }
+.avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: block; }
+.avatar-empty { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-2); font-size: 1.4em; }
+.profile-row button.save { padding: 0.35em 1em; }
+.kind { font-weight: 600; margin: 0 0 0.3em; }
+#standing { margin: 0 0 0.4em; }
+button.primary { background: #17344a; border-color: #2b5a7a; color: #e6f4ff; padding: 0.35em 0.9em; }
+#found { margin-top: 0.6em; }
+
+/* who keeps this persona */
+ul.copies-list { list-style: none; margin: 0.3em 0 0.5em; padding: 0; font-size: 0.9em; display: flex; flex-direction: column; gap: 0.15em; }
