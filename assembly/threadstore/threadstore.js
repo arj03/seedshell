@@ -44,14 +44,15 @@
 // signature over "threadstore-root-v5\0" ‖ context ‖ those 112 bytes; a closed count of 0
 // closes nothing.
 //
-//   t.<author>.<ref>.<context, or _>      [root][end u32][peaks at end][n u32] n × lane:
+//   t.<author>.<ref>.<context, or _>      [format u8][root][end u32][peaks at end][n u32] n × lane:
 //                                         [thread 32][end u32][peaks at end][index u32][count u32]
 //                                         [top 32][path]
 //   d.<tag>.log, d.<tag>.l.<thread>       a log: [start u32][peaks before][items]
 //   d.<tag>.c                             [count u32][top 32]: where a later key closed this tree
 // where a tree's tag is the first 16 bytes of H(author ‖ ref u32 ‖ context), so that a lane's
 // key, 101 characters, can be a file's name. Only a tree's state is under t., so listing the
-// trees reads no lane's name.
+// trees reads no lane's name. A state of an earlier format, or of 0.2.0, which had none, is
+// brought to this one before any is read.
 
 const Threadstore = (() => {
   "use strict";
@@ -59,7 +60,7 @@ const Threadstore = (() => {
   const POST = 173, WIRE = POST - 32, UPDATE = 68, ROOT = 112, SIGNED = ROOT + 3373, ED = 32;
   const DOMAIN_ROOT = utf8Encode("threadstore-root-v5\0");
   const READ = 1, LIST = 2, OLDER = 3, PUSH = 4;
-  const ANY = 0xffffffff, MAX_ANSWER = 1 << 20;
+  const ANY = 0xffffffff, MAX_ANSWER = 1 << 20, FORMAT = 1;
 
   const fail = (why) => { throw new Error("threadstore: " + why); };
   const timeOf = (p) => p.subarray(32, 40).reduce((v, x) => v * 256 + x, 0);
@@ -249,26 +250,52 @@ const Threadstore = (() => {
 
     /** A tree's state alone: its logs are read when needed. */
     async function load(author, ref, context) {
+      await ready();
+      return await read(author, ref, context);
+    }
+
+    /** A tree's state, of this format or 0.2.0's. That had none: a state began with its root,
+     *  whose first 32 bytes are the author its key names, and kept no lane's peaks, which the
+     *  lane makes. A lane whose file is gone is left out, as not held. */
+    async function read(author, ref, context) {
       const p = prefix(author, ref, context), value = await fs.get("t." + p);
       const t = { p, d: null, author, ref, context, root: null, end: 0, peaks: [], log: null, lanes: new Map() };
       if (!value) return t;
-      const r = new Reader(value);
+      t.old = equal(value.subarray(0, 32), author);
+      if (!t.old && value[0] !== FORMAT) fail("a state of a later format");
+      const r = new Reader(t.old ? value : value.subarray(1));
       Object.assign(t, { root: readRoot(r.bytes(SIGNED).slice()), end: r.u32() });
       t.peaks = readPeaks(r, t.end);
       for (let n = r.u32(); n > 0; n--) {
-        const thread = toHex(r.bytes(32)), end = r.u32(), peaks = readPeaks(r, end);
+        const thread = toHex(r.bytes(32)), end = r.u32(), peaks = t.old ? null : readPeaks(r, end);
         const at = { index: r.u32(), count: r.u32(), top: r.bytes(32).slice(), path: readHashes(r) };
         t.lanes.set(thread, { thread, end, peaks, at, log: null });
       }
+      for (const lane of t.old ? [...t.lanes.values()] : []) {
+        const log = await laneLog(t, lane.thread);
+        if (log) lane.peaks = await add(log.before, log.start, log.items);
+        else t.lanes.delete(lane.thread);
+      }
       return t;
     }
+
+    let upgraded = null;
+    /** Before any state is loaded, each of an earlier format is written in this one: a start
+     *  reads each state, as a READ does. Each is written whole, so an upgrade cut short is taken
+     *  up again at the next start. */
+    const ready = () => (upgraded ??= (async () => {
+      for (const h of await trees(null)) {
+        const t = await read(h.author, h.ref, h.context);
+        if (t.old) await save(t);
+      }
+    })());
 
     /** Write a tree: its lanes and log read, then the state that covers them. */
     async function save(t) {
       const d = await tagOf(t);
       for (const l of t.lanes.values()) if (l.log) await saveLog(`${d}.l.${l.thread}`, l.log);
       if (t.log) await saveLog(`${d}.log`, t.log);
-      await fs.put("t." + t.p, concat([t.root.bytes, u32(t.end), ...t.peaks, u32(t.lanes.size),
+      await fs.put("t." + t.p, concat([u8(FORMAT), t.root.bytes, u32(t.end), ...t.peaks, u32(t.lanes.size),
         ...[...t.lanes.values()].flatMap((l) => [fromHex(l.thread), u32(l.end), ...l.peaks, u32(l.at.index), u32(l.at.count), l.at.top, ...hashes(l.at.path)])]));
     }
 

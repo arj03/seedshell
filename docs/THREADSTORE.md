@@ -187,7 +187,7 @@ In the application's own `fs` scope:
 
 | Key | |
 | --- | --- |
-| `t.<author>.<ref>.<context, or _>` | the signed root; the log's end and its peaks there; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
+| `t.<author>.<ref>.<context, or _>` | `[format u8]`, 1; the signed root; the log's end and its peaks there; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
 | `d.<tag>.log` | the tree's log: `[start u32][peaks before][updates]`, appended |
 | `d.<tag>.l.<thread>` | a lane: `[start u32][peaks before][posts]`, appended |
 | `d.<tag>.c` | `[count u32][top 32]`: where a later key closed this tree |
@@ -201,6 +201,13 @@ so a crash between leaves some that count for nothing, and the next write clears
 added, and a log is read only when its items are wanted: a tree with nothing to send costs a
 read of its state. A run is served from those peaks: only the items of the end's subtree that
 holds where the run starts or stops are hashed.
+
+**A state names its format** in its first byte. Before it reads any, a store brings each state
+of an earlier format to this one, which costs a start a read of each state, as a READ does. A
+state written by 0.2.0 has no format: it begins with its root, whose first 32 bytes are the
+author its key names, and it lacks each lane's peaks, which are made from the lane's file.
+Each state is written whole, so an upgrade cut short is taken up again at the next start. A
+state of a later format is refused.
 
 ## The driver
 
