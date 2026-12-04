@@ -215,22 +215,27 @@ test("goal posts: a long lane is read from its end, and paged back", async () =>
   assert.equal((await laneOf(reader, A, T)).start, 0);
 });
 
-test("goal post: a read with nothing new, from a holder of 40 authors", async () => {
-  const net = network(), hub = node(net, { name: "hub" });
+test("goal post: a holder of 40 authors reads no tree that has nothing new", async () => {
+  const net = network(), hub = node(net, { name: "hub" }), writers = [];
   let T = null;
   for (let i = 0; i < 40; i++) {
     const writer = node(net, { name: "writer " + i });
     const { posts } = await publish(writer, [{ thread: T, body: said(i) }, ...Array.from({ length: 20 }, (_, k) => ({ thread: null, body: said(k) }))]);
     T ??= posts[0].thread;
     await sync(hub, writer, "all");
+    writers.push(writer);
   }
   const reader = node(net, { name: "reader" });
   await sync(reader, hub, [T]);
-  const m = await measured(net, reader, () => sync(reader, hub, [T]));
-  goal("nothing new, 40 authors in a thread", m, 1, 200, 0, 100);
+  let m = await measured(net, reader, () => sync(reader, hub, [T]));
+  goal("nothing new, 40 authors in a thread", m, 1, 200, 0, 5);
+  await publish(writers[0], [{ thread: T, body: said(40) }]);
+  m = await measured(net, hub, () => sync(hub, writers[0], "all"));
+  goal("the hub of 40 takes one new post", m, 2, 8000, 1, 50);
 });
 
-/** Write `n`'s states that `which` names as 0.2.0 did: with no format, and no lane's peaks. */
+/** Write `n`'s states that `which` names as 0.2.0 did: with no format, no lane's peaks, and
+ *  not how far the log was checked. */
 function as020(n, which = () => true) {
   const ones = (x) => x.toString(2).split("1").length - 1;
   for (const key of n.fs.list("forum.t.").filter(which)) {
@@ -239,6 +244,7 @@ function as020(n, which = () => true) {
     const keep = (length) => { out.push(v.subarray(o, o + length)); o += length; };
     keep(3485);                                    // the root
     keep(4 + 32 * ones(v.readUInt32BE(o)));        // the log's end and peaks
+    o += 4;                                        // how far it was checked
     const lanes = v.readUInt32BE(o);
     keep(4);
     for (let i = 0; i < lanes; i++) {
@@ -662,6 +668,21 @@ test("a sync cut off between answers keeps every lane that came, and the next br
   }
   await sync(reader, author, "all");
   assert.deepEqual(await Promise.all(threads.map((t) => heldOf(reader, A, t))), [61, 61]);
+});
+
+test("\"all\" brings the lanes of a log read on its own, and of the older updates paged back", async () => {
+  const net = network();
+  const author = node(net, { name: "author" }), reader = node(net, { name: "reader" });
+  for (let i = 0; i < 10; i++) await publish(author, [{ thread: null, body: enc("t" + i) }]);
+  const A = await idOf(author), held = async () => (await reader.store.lanes(CTX)).length;
+  clean(await reader.store.sync([author.key], CTX, "logs", { tail: 3 }));
+  assert.equal(await held(), 0);
+  await sync(reader, author, "all");
+  assert.equal(await held(), 3);
+  assert.equal(await reader.store.older(author.key, A, CTX, null, 7), 7);
+  await sync(reader, author, "all");
+  assert.equal(await held(), 10);
+  assert.deepEqual(await everything(reader, A), await everything(author, A));
 });
 
 test("random threads and partial peers: every lane held is as its update has it, never goes back, and the author brings it up", async () => {

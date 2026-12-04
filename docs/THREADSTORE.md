@@ -170,7 +170,8 @@ stands for each of that author's trees not named on its own.
 - **An answer stays under 1 MiB.** A piece with no room for all its items has the first of
   them and the hashes after, so it checks at once, and `more` says to ask again.
 - **`sync(…, "all")`** reads the logs, then the lanes they show to be behind, and asks again
-  while any is behind and something comes.
+  while any is behind and something comes. Of each log it reads only the updates not yet
+  checked.
 - **OLDER** reads up to n items before `start` of a lane or log. They must make the peaks held,
   so they need no signature, and any holder that has them will do.
 - **LIST is a hint,** unsigned: what a peer holds that the asker may read, in one context or,
@@ -187,7 +188,7 @@ In the application's own `fs` scope:
 
 | Key | |
 | --- | --- |
-| `t.<author>.<ref>.<context, or _>` | `[format u8]`, 1; the signed root; the log's end and its peaks there; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
+| `t.<author>.<ref>.<context, or _>` | `[format u8]`, 1; the signed root; the log's end and its peaks there; `[checked u32]`; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
 | `d.<tag>.log` | the tree's log: `[start u32][peaks before][updates]`, appended |
 | `d.<tag>.l.<thread>` | a lane: `[start u32][peaks before][posts]`, appended |
 | `d.<tag>.log.h`, `d.<tag>.l.<thread>.h` | a log's nodes, once it has any: `[start u32][nodes]`, appended |
@@ -200,9 +201,20 @@ so a crash between leaves some that count for nothing: a file holding more than 
 counts is written again with what counts when it is next added to.
 
 **Every log's peaks at its end are kept** in the state, so adding to a log hashes only what is
-added, and a log is read only when its items are wanted: a tree with nothing to send costs a
-read of its state. **A log is read by range:** its start and the peaks before it, then only
+added, and a log is read only when its items are wanted. **A log is read by range:** its start and the peaks before it, then only
 the run wanted, so what a write, a read or a page costs does not grow with the log.
+
+**Each tree's head is kept in memory:** its root's count, where its log ends and how far it
+is checked, and each lane's end and count, about 44 B a lane. A start reads every state for
+it, and each state written updates its head. A sync names what it holds, and a peer finds
+what it has to send, from the heads alone: a tree is read only when it is sent or taken, so a
+tree with nothing new costs nothing, however many are held.
+
+**How far a log is checked is kept:** no lane is behind an update before `checked`. A count
+names one root of the tree, as the log only extends. A sync of "all" reads a log only from
+there, and where none of those updates leaves a lane behind, moves it to the log's end, so a
+log is read only while it has something new. Publishing moves it on with the updates it adds,
+and paging back a log moves it to the log's new start.
 
 **Every log keeps its nodes:** the top of each full subtree of 16 items or more that an item
 it holds completes, in the order its items complete them, smallest first. They are the
@@ -215,10 +227,10 @@ another start than the log's, as a crash can leave when paging back writes a lan
 none, are made from its items, and written whole when the log is next added to.
 
 **A state names its format** in its first byte. Before it reads any, a store brings each state
-of an earlier format to this one, which costs a start a read of each state, as a READ does. A
+of an earlier format to this one, as it reads each for its head. A
 state written by 0.2.0 has no format: it begins with its root, whose first 32 bytes are the
 author its key names, and it lacks each lane's peaks and every log's nodes, which are made from
-the log's file.
+the log's file, and how far its log is checked, which starts at 0.
 Each state is written whole, so an upgrade cut short is taken up again at the next start. A
 state of a later format is refused.
 
