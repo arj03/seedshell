@@ -11,9 +11,9 @@
 // write. The counts are the same on every run and every machine; the times are this one's.
 // `holder` is the node that publishes or serves, `reader` the one that takes. A lane is built
 // to a power of two less two. Its next post makes the usual case for serving, and the one after
-// the worst: with the lane's end at a power of two, the posts before it are all in one
-// subtree, which is hashed to serve any run of them. A new reader takes a lane whole in
-// answers of 1 MiB, each of which hashes the rest of the subtree it stops in. The goal posts in
+// the case that was the worst: with the lane's end at a power of two, the posts before it are
+// all in one subtree, whose nodes serve any run of them. A new reader takes a lane whole in
+// answers of 1 MiB, each served from the nodes of the subtree it stops in. The goal posts in
 // assembly/threadstore/test/threadstore.test.mjs hold a few of these at one size; this shows
 // how they grow. The nodes are test/guest-harness.mjs's: the drivers over seedkernel's own fs
 // and identity handlers, in one process.

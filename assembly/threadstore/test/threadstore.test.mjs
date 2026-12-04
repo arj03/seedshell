@@ -207,6 +207,9 @@ test("goal posts: a long lane is read from its end, and paged back", async () =>
   m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
   goal("then 20 older posts", m, 1, 3500, 0, 120);
   assert.deepEqual(await numbered(reader, A, T), run(960, 1001));
+  assert.equal(await reader.store.older(author.key, A, CTX, T, 448), 448);
+  m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
+  goal("then 20 more, from 512 back", m, 1, 3500, 0, 120);
   while (await reader.store.older(author.key, A, CTX, T, 301));
   assert.deepEqual(await numbered(reader, A, T), run(0, 1001));
   assert.equal((await laneOf(reader, A, T)).start, 0);

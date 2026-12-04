@@ -190,6 +190,7 @@ In the application's own `fs` scope:
 | `t.<author>.<ref>.<context, or _>` | `[format u8]`, 1; the signed root; the log's end and its peaks there; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
 | `d.<tag>.log` | the tree's log: `[start u32][peaks before][updates]`, appended |
 | `d.<tag>.l.<thread>` | a lane: `[start u32][peaks before][posts]`, appended |
+| `d.<tag>.log.h`, `d.<tag>.l.<thread>.h` | a log's nodes, once it has any: `[start u32][nodes]`, appended |
 | `d.<tag>.c` | `[count u32][top 32]`: where a later key closed this tree |
 
 A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a lane's
@@ -199,13 +200,24 @@ so a crash between leaves some that count for nothing, and the next write clears
 
 **Every log's peaks at its end are kept** in the state, so adding to a log hashes only what is
 added, and a log is read only when its items are wanted: a tree with nothing to send costs a
-read of its state. A run is served from those peaks: only the items of the end's subtree that
-holds where the run starts or stops are hashed.
+read of its state.
+
+**Every log keeps its nodes:** the top of each full subtree of 16 items or more that an item
+it holds completes, in the order its items complete them, smallest first. They are the
+subtrees of the tree whose leaves are runs of 16 items, so the first i items complete
+`2m − popcount(m)` of them, m being i / 16 rounded down, and a node is found by where it ends.
+A run is served from the peaks and the nodes, hashing fewer than 16 items at either side of
+it, wherever it is in however long a log. They cost 4 B an item, and are read only when a run
+needs one. A log's new nodes are written after its new items, and a log written whole after
+its nodes, so a crash between leaves more items than the state covers, and the next write
+writes the log whole again. Nodes kept from another start than the log's, or none, are made
+from its items.
 
 **A state names its format** in its first byte. Before it reads any, a store brings each state
 of an earlier format to this one, which costs a start a read of each state, as a READ does. A
 state written by 0.2.0 has no format: it begins with its root, whose first 32 bytes are the
-author its key names, and it lacks each lane's peaks, which are made from the lane's file.
+author its key names, and it lacks each lane's peaks and every log's nodes, which are made from
+the log's file.
 Each state is written whole, so an upgrade cut short is taken up again at the next start. A
 state of a later format is refused.
 
@@ -256,12 +268,9 @@ checking, saving and every rule above are the driver's. What it builds from them
   thread wanted and 40 a lane of it held. A request is not split.
 - **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
   is not cut at 1 MiB.
-- **Serving hashes within a subtree.** No hash inside a tree is stored, only the peaks at a
-  log's end, so serving a run hashes the end's subtree that holds where it starts or stops:
-  about 30 host calls for one new post in a lane of 1,000, but up to the whole lane just past
-  a power of two. A lane too long for one answer hashes the rest of that subtree for each
-  answer it is cut into: a reader of 96,000 posts whole costs the server 1.9 million host
-  calls over 14 answers, and itself 290,000.
+- **A page reads and writes a whole lane.** A lane is read whole to serve any run of it, and
+  paging back writes the reader's copy again whole, so history is read back in answers of
+  1 MiB, not a screenful at a time.
 - **A state is written whole** at each publish or take: 77 B a lane, and 32 B for each hash of
   its peaks and its path, however few lanes changed.
 - **How often an author publishes.** Each publish is a new signature, which every reader of a
