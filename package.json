@@ -23,6 +23,6 @@
     "seedrelay": "file:../seedrelay"
   },
   "devDependencies": {
-    "assemblyscript": "0.28.14"
+    "assemblyscript": "0.28.21"
   }
 }
