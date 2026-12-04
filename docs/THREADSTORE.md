@@ -100,9 +100,12 @@ each lane it writes in. It adds the posts to those lanes, one update for each la
 and signs the log: one publish is one signature, however many threads it writes in.
 
 A device must hold the end of its own history before it adds to it: a signature shows who
-signed, not that what it signs is the newest. The driver refuses to sign otherwise, and every
-read brings the asker's own logs to the end the peer has, whatever it names. Fetching the lane
-to write in is an ordinary sync of that thread.
+signed, not that what it signs is the newest. That is the end of its log and of each lane it
+writes in, and its log back to that lane's update, or to 0 for a thread whose lane it does not
+hold, so that it sees a later update by another device. The driver refuses to sign otherwise,
+and every read brings the asker's own logs to the end the peer has, whatever it names.
+Fetching the lane to write in is an ordinary sync of that thread, and a log held from past it
+is paged back with OLDER.
 
 ## Taking
 
@@ -262,11 +265,11 @@ checking, saving and every rule above are the driver's. What it builds from them
 
 ## Open questions
 
-- **Paths are always sent.** Each lane comes with its update's path, about 260 B in a large
-  log, even when its log came in the same answer. It is most of what a whole author costs
-  over its posts.
-- **The root comes twice to a keeper** with one new post: with the log, and again with the
-  lane in the second read, 3.5 KB of about 7 KB.
+- **Paths are always sent.** Each lane comes with its update's path, 32 B for each doubling
+  of the log, 256 B at 256 updates, even when its log came in the same answer. It is most of
+  what a whole author costs over its posts.
+- **The root comes twice to a sync of "all"** with one new post, a keeper's or not: with the
+  log, and again with the lane in the second read, 3.5 KB of about 7 KB.
 - **A fork at the same count goes unseen** unless the root is sent: a peer at the asker's
   count sends nothing of that tree. The roots that prove a fork are not kept, and the author
   is not shunned.
@@ -275,18 +278,21 @@ checking, saving and every rule above are the driver's. What it builds from them
   application does it with OLDER.
 - **A close and an old tree held past it.** A reader that already holds the old tree beyond
   where the new key closed it keeps what it has, and is not told.
-- **A request grows with what is held** by a node that does not keep: 40 bytes a tree, 34 a
-  thread wanted and 40 a lane of it held. A request is not split.
+- **A request grows with what is held:** 40 bytes a tree, 34 a thread wanted and 40 a lane of
+  it held. A request is not split, and its counts are u16, which wrap past 65,535 trees.
 - **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
   is not cut at 1 MiB.
 - **A page writes a whole lane.** Paging back puts the older posts before the reader's copy,
-  which is written again whole, so history is read back in answers of 1 MiB, not a screenful
-  at a time.
+  which is written again whole with its nodes, so history is read back in answers of 1 MiB,
+  not a screenful at a time.
 - **A first post in a thread not held reads the whole log** of the writer's tree, 68 B an
-  update, to see that no other device of the author's wrote there.
+  update, to see that no other device of the author's wrote there: a log held from past 0 is
+  paged back first.
 - **A state is written whole** at each publish or take: 77 B a lane, and 32 B for each hash of
-  its peaks and its path, however few lanes changed.
+  its peaks and its path, however few lanes changed, and again when a sync of "all" moves on
+  how far a log is checked.
 - **How often an author publishes.** Each publish is a new signature, which every reader of a
   thread it writes in fetches and checks.
 - **Stored files are capped at 16 MiB a log,** the largest value seedkernel stores: about
-  97,000 posts a lane, or 246,000 updates a tree.
+  97,000 posts a lane, or 246,000 updates a tree. A tree's state has the same cap, which
+  bounds how many lanes a tree holds.

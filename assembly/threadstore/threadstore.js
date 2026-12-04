@@ -741,11 +741,13 @@ const Threadstore = (() => {
       const writes = new Map(), n = t.end, updates = [], written = [];
       for (const post of made) writes.set(threadIn(post), [...(writes.get(threadIn(post)) ?? []), post]);
       // A lane is behind where the log has a later update of its thread than the lane's own,
-      // by another device of the author's: only those after it are read, none for a new thread.
+      // by another device of the author's: only those after it are read, none for a new thread,
+      // and they must be held.
       const after = [...writes].filter(([, [p]]) => !equal(p.subarray(0, 32), idIn(p)))
         .map(([thread]) => (t.lanes.get(thread)?.at.index ?? -1) + 1);
-      const own = await logOf(t);
-      const last = await latestIn(own, Math.min(n, ...after));
+      const own = await logOf(t), from = Math.min(n, ...after);
+      if (from < own.start) fail("page back first: this node does not hold its log that far");
+      const last = await latestIn(own, from);
       for (const [thread, added] of writes) {
         const lane = t.lanes.get(thread), log = lane ? await laneLog(t, thread) : newLog(await logKey(t, thread), POST);
         if ((last.get(thread) ?? 0) > (lane?.end ?? 0) || (lane && (!log || lane.end !== lane.at.count))) fail("sync the thread first: this node does not have the end of its lane");

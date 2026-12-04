@@ -476,6 +476,25 @@ test("a device that has not the end of its own lane may not write in it", async 
   assert.deepEqual(await texts(again, await idOf(ann), T), ["one", "two"]);
 });
 
+test("a device holding its log from past a thread's last update may not write in it", async () => {
+  const net = network();
+  const ann = node(net, { name: "ann" }), holder = node(net, { name: "holder" });
+  const T = (await publish(ann, [{ thread: null, body: enc("one") }])).posts[0].thread;
+  const U = (await publish(ann, [{ thread: null, body: enc("another thread") }])).posts[0].thread;
+  await publish(ann, [{ thread: U, body: enc("more") }]);
+  clean(await holder.store.sync([ann.key], CTX, [U], { tail: 1 }));
+  // Her key's second device has only the holder, whose copy of her log starts past T's update.
+  const again = node(net, { name: "again", seed: sha(enc("ann")) });
+  await sync(again, holder, [U]);
+  await assert.rejects(publish(again, [{ thread: T, body: enc("from nothing") }]), /page back first/);
+  link(net, ann);
+  assert.equal(await again.store.older(ann.key, await idOf(ann), CTX, null, 10), 3);
+  await assert.rejects(publish(again, [{ thread: T, body: enc("from nothing") }]), /sync the thread first/);
+  await sync(again, ann, [T]);
+  await publish(again, [{ thread: T, body: enc("two") }]);
+  assert.deepEqual(await texts(again, await idOf(ann), T), ["one", "two"]);
+});
+
 /** Two devices of one key, which can sign what no single honest one would, and a reader.
  *  `to(device)` links that one. */
 async function twins(names) {
