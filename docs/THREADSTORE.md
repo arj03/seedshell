@@ -187,7 +187,7 @@ In the application's own `fs` scope:
 
 | Key | |
 | --- | --- |
-| `t.<author>.<ref>.<context, or _>` | the signed root; the log's end and its peaks there; `[n u32]`, then for each lane `[thread 32][end u32]` and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
+| `t.<author>.<ref>.<context, or _>` | the signed root; the log's end and its peaks there; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
 | `d.<tag>.log` | the tree's log: `[start u32][peaks before][updates]`, appended |
 | `d.<tag>.l.<thread>` | a lane: `[start u32][peaks before][posts]`, appended |
 | `d.<tag>.c` | `[count u32][top 32]`: where a later key closed this tree |
@@ -196,6 +196,11 @@ A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, s
 key, 101 characters, can be a file's name on every backend. Only a tree's state is under `t.`,
 so listing the trees reads no lane's name. New items are appended and the state written after,
 so a crash between leaves some that count for nothing, and the next write clears them.
+
+**Every log's peaks at its end are kept** in the state, so adding to a log hashes only what is
+added, and a log is read only when its items are wanted: a tree with nothing to send costs a
+read of its state. A run is served from those peaks: only the items of the end's subtree that
+holds where the run starts or stops are hashed.
 
 ## The driver
 
@@ -244,8 +249,14 @@ checking, saving and every rule above are the driver's. What it builds from them
   thread wanted and 40 a lane of it held. A request is not split.
 - **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
   is not cut at 1 MiB.
-- **Serving hashes again.** Neither Merkle tree is stored: the peaks at a given item are made
-  by hashing the items a holder has up to it, to serve a run of a log. Not measured.
+- **Serving hashes within a subtree.** No hash inside a tree is stored, only the peaks at a
+  log's end, so serving a run hashes the end's subtree that holds where it starts or stops:
+  about 30 host calls for one new post in a lane of 1,000, but up to the whole lane just past
+  a power of two. A lane too long for one answer hashes the rest of that subtree for each
+  answer it is cut into: a reader of 96,000 posts whole costs the server 1.9 million host
+  calls over 14 answers, and itself 290,000.
+- **A state is written whole** at each publish or take: 77 B a lane, and 32 B for each hash of
+  its peaks and its path, however few lanes changed.
 - **How often an author publishes.** Each publish is a new signature, which every reader of a
   thread it writes in fetches and checks.
 - **Stored files are capped at 16 MiB a log,** the largest value seedkernel stores: about

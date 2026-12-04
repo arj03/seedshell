@@ -4,7 +4,8 @@
 //
 // The goal posts are limits on round trips, bytes received and root signatures checked, over a
 // world of the shape the first prototype measured (commit cf51054): three authors with 704, 403
-// and 262 posts across about 300 threads. A post names its body by hash and the body is the
+// and 262 posts across about 300 threads; and on host calls, every node's, where the work
+// should not grow with what is held. A post names its body by hash and the body is the
 // application's, so no body is counted here: blobstore's tests count those. A change that
 // misses a goal post is a regression. The nodes run the driver over seedkernel's own fs and
 // identity handlers (test/guest-harness.mjs); bytes leave out the transport's framing.
@@ -36,11 +37,13 @@ const link = (net, ...nodes) => { for (const n of nodes) net.nodes.set(hex(n.key
 const sync = async (n, from, threads, ctx = CTX) => clean(await n.store.sync([from.key], ctx, threads));
 const storedBytes = (n) => n.fs.list("").reduce((s, k) => s + n.fs.get(k).length, 0);
 
-/** What `read()` cost `n`: round trips, bytes sent and received, root signatures checked. */
+/** What `read()` cost `n`: round trips, bytes sent and received, root signatures checked,
+ *  and every node's host calls. */
 async function measured(net, n, read) {
-  const s = { ...net.stats }, v = n.verifies();
+  const s = { ...net.stats }, v = n.verifies(), calls = () => net.ever.reduce((sum, x) => sum + x.calls(), 0), c = calls();
   const r = await read();
-  return { r, trips: net.stats.frames - s.frames, sent: net.stats.bytes - s.bytes, got: net.stats.received - s.received, sigs: n.verifies() - v };
+  return { r, trips: net.stats.frames - s.frames, sent: net.stats.bytes - s.bytes, got: net.stats.received - s.received, sigs: n.verifies() - v,
+    calls: calls() - c };
 }
 
 // ---- the world: the shape of the prototype's -------------------------------------------------
@@ -75,39 +78,42 @@ async function world(options = {}) {
 
 const report = [];
 after(() => {
-  console.log("\n  case                                trips  received    sent  sigs   limit");
+  console.log("\n  case                                trips  received    sent  sigs  calls   limit");
   for (const r of report) console.log("  " + r);
 });
-/** Hold `m` to its goal post: round trips, bytes received at most, and signatures checked. */
-function goal(name, m, trips, got, sigs) {
-  report.push(`${name.padEnd(36)}${String(m.trips).padStart(5)}${String(m.got).padStart(10)}${String(m.sent).padStart(8)}${String(m.sigs).padStart(6)}   ${trips}, ≤ ${got} B, ${sigs}`);
+/** Hold `m` to its goal post: round trips, bytes received at most, signatures checked, and
+ *  host calls at most. */
+function goal(name, m, trips, got, sigs, calls) {
+  report.push(`${name.padEnd(36)}${String(m.trips).padStart(5)}${String(m.got).padStart(10)}${String(m.sent).padStart(8)}${String(m.sigs).padStart(6)}` +
+    `${String(m.calls).padStart(7)}   ${trips}, ≤ ${got} B, ${sigs}, ≤ ${calls}`);
   assert.equal(m.trips, trips, "round trips");
   assert.ok(m.got <= got, `${m.got} bytes received, over ${got}`);
   assert.equal(m.sigs, sigs, "signatures checked");
+  assert.ok(m.calls <= calls, `${m.calls} host calls, over ${calls}`);
 }
 
 test("goal posts: reading and keeping up with a thread", async () => {
   const { net, alice, hub, ids: [A], T, U } = await world();
   const reader = node(net, { name: "reader" });
   let m = await measured(net, reader, () => sync(reader, hub, [T]));
-  goal("first read: 3 authors, 8 posts", m, 1, 13000, 3);
+  goal("first read: 3 authors, 8 posts", m, 1, 13000, 3, 100);
   const counts = await Promise.all((await reader.store.authors(CTX)).map(async (a) => (await reader.store.posts(a, CTX, T)).length));
   assert.deepEqual([counts.length, counts.reduce((a, b) => a + b)], [3, 8]);
   report.push(`${"  stored for it".padEnd(36)}${String(storedBytes(reader)).padStart(15)} B`);
 
   m = await measured(net, reader, () => sync(reader, hub, [T]));
-  goal("nothing new in a held thread", m, 1, 200, 0);
+  goal("nothing new in a held thread", m, 1, 200, 0, 12);
 
   await publish(alice, [{ thread: T, body: enc("n".repeat(240)) }]);
   await sync(hub, alice, "all");
   m = await measured(net, reader, () => sync(reader, hub, [T]));
-  goal("one new post in a held thread", m, 1, 4500, 1);
+  goal("one new post in a held thread", m, 1, 4500, 1, 50);
   assert.equal((await texts(reader, A, T)).length, 4);
 
   await publish(alice, [{ thread: U, body: enc("u".repeat(240)) }]);
   await sync(hub, alice, "all");
   m = await measured(net, reader, () => sync(reader, hub, [T]));
-  goal("a new post in another thread", m, 1, 200, 0);
+  goal("a new post in another thread", m, 1, 200, 0, 12);
 });
 
 test("goal post: a whole author", async () => {
@@ -116,7 +122,7 @@ test("goal post: a whole author", async () => {
   assert.equal((await alice.store.posts(A, CTX)).length, 704);
   const keeper = node(net, { name: "keeper", keeps: () => true });
   const m = await measured(net, keeper, () => sync(keeper, alice, "all"));
-  goal("whole author, 704 posts", m, 2, 180000, 1);
+  goal("whole author, 704 posts", m, 2, 180000, 1, 4600);
   assert.equal((await keeper.store.posts(A, CTX)).length, 704);
   report.push(`${"  stored for it".padEnd(36)}${String(storedBytes(keeper)).padStart(15)} B`);
 });
@@ -192,17 +198,33 @@ test("goal posts: a long lane is read from its end, and paged back", async () =>
   const { net, author, T, A } = await longLane(1000);
   const reader = node(net, { name: "reader" });
   let m = await measured(net, reader, () => newest(reader, author, T, 20));
-  goal("newest 20 of a lane of 1,000", m, 1, 7500, 1);
+  goal("newest 20 of a lane of 1,000", m, 1, 7500, 1, 140);
   assert.deepEqual(await numbered(reader, A, T), run(980, 1000));
-  await publish(author, [{ thread: T, body: said(1000) }]);
+  m = await measured(net, author, () => publish(author, [{ thread: T, body: said(1000) }]));
+  goal("its author publishes one more", m, 0, 0, 0, 25);
   m = await measured(net, reader, () => sync(reader, author, [T]));
-  goal("then one new post", m, 1, 4500, 1);
+  goal("then one new post", m, 1, 4500, 1, 40);
   m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
-  goal("then 20 older posts", m, 1, 3500, 0);
+  goal("then 20 older posts", m, 1, 3500, 0, 120);
   assert.deepEqual(await numbered(reader, A, T), run(960, 1001));
   while (await reader.store.older(author.key, A, CTX, T, 301));
   assert.deepEqual(await numbered(reader, A, T), run(0, 1001));
   assert.equal((await laneOf(reader, A, T)).start, 0);
+});
+
+test("goal post: a read with nothing new, from a holder of 40 authors", async () => {
+  const net = network(), hub = node(net, { name: "hub" });
+  let T = null;
+  for (let i = 0; i < 40; i++) {
+    const writer = node(net, { name: "writer " + i });
+    const { posts } = await publish(writer, [{ thread: T, body: said(i) }, ...Array.from({ length: 20 }, (_, k) => ({ thread: null, body: said(k) }))]);
+    T ??= posts[0].thread;
+    await sync(hub, writer, "all");
+  }
+  const reader = node(net, { name: "reader" });
+  await sync(reader, hub, [T]);
+  const m = await measured(net, reader, () => sync(reader, hub, [T]));
+  goal("nothing new, 40 authors in a thread", m, 1, 200, 0, 100);
 });
 
 test("a holder of a lane's end serves it on, newest and older, with the author offline", async () => {
