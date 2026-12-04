@@ -234,49 +234,15 @@ test("goal post: a holder of 40 authors reads no tree that has nothing new", asy
   goal("the hub of 40 takes one new post", m, 2, 8000, 1, 50);
 });
 
-/** Write `n`'s states that `which` names as 0.2.0 did: with no format, no lane's peaks, and
- *  not how far the log was checked. */
-function as020(n, which = () => true) {
-  const ones = (x) => x.toString(2).split("1").length - 1;
-  for (const key of n.fs.list("forum.t.").filter(which)) {
-    const v = Buffer.from(n.fs.get(key)), out = [];
-    let o = 1;
-    const keep = (length) => { out.push(v.subarray(o, o + length)); o += length; };
-    keep(3485);                                    // the root
-    keep(4 + 32 * ones(v.readUInt32BE(o)));        // the log's end and peaks
-    o += 4;                                        // how far it was checked
-    const lanes = v.readUInt32BE(o);
-    keep(4);
-    for (let i = 0; i < lanes; i++) {
-      const end = v.readUInt32BE(o + 32);
-      keep(36);                                    // the thread and the lane's end
-      o += 32 * ones(end);                         // its peaks, which 0.2.0 did not keep
-      keep(72);                                    // its update's index, count and top
-      keep(1 + 32 * v[o]);                         // and path
-    }
-    n.fs.put(key, new Uint8Array(Buffer.concat(out)));
+test("a store refuses a state of another format", async () => {
+  const { author, A } = await longLane(10);
+  for (const key of author.fs.list("forum.t.")) {
+    const state = Uint8Array.from(author.fs.get(key));
+    state[0] = 2;
+    author.fs.put(key, state);
   }
-}
-
-test("a store as 0.2.0 wrote it, with no format, is upgraded before it is read", async () => {
-  const { net, author, T, A } = await longLane(100);
-  const elsewhere = enc("elsewhere");
-  await publish(author, [{ thread: null, body: enc("in another context") }], elsewhere);
-  const reader = node(net, { name: "reader" });
-  await newest(reader, author, T, 10);
-  const held = await author.store.posts(A, CTX);
-  as020(author, (key) => key.endsWith("._"));     // as if an upgrade was cut short after its other
-  as020(reader);
-  for (const n of [author, reader]) n.store = n.open();
-  assert.deepEqual(await author.store.posts(A, CTX), held);
-  assert.equal((await author.store.posts(A, elsewhere)).length, 1);
-  await publish(author, [{ thread: T, body: said(100) }]);
-  await sync(reader, author, [T]);
-  for (const n of [author, reader]) {
-    for (const key of n.fs.list("forum.t.")) assert.deepEqual([...n.fs.get(key).subarray(0, 33)], [1, ...A]);
-  }
-  assert.equal(await reader.store.older(author.key, A, CTX, T, 10), 10);
-  assert.deepEqual(await numbered(reader, A, T), run(80, 101));
+  author.store = author.open();
+  await assert.rejects(author.store.posts(A, CTX), /another format/);
 });
 
 test("a holder of a lane's end serves it on, newest and older, with the author offline", async () => {
@@ -610,11 +576,11 @@ async function regardless(net, read) {
   net.tamper = (frame) => {
     if (frame[0] !== 1) return null;
     const out = Uint8Array.from(frame);
-    let o = 2 + frame[1] + 5;                             // type, context, tail, logs
-    for (let n = (frame[o] << 8) | frame[o + 1], i = 0, at = o + 2; i < n; i++, at += 41) {
+    const o = 2 + frame[1] + 5;                           // type, context, tail, logs
+    out[o - 1] = 1;                                       // the logs wanted
+    for (let n = (frame[o] << 8) | frame[o + 1], i = 0, at = o + 2; i < n; i++, at += 40) {
       const end = Buffer.from(frame).readUInt32BE(at + 36);
       if (end > 0 && end !== 0xffffffff) out.set(Buffer.from([(end - 1) >>> 24, (end - 1) >>> 16 & 255, (end - 1) >>> 8 & 255, (end - 1) & 255]), at + 36);
-      out[at + 40] = 1;
     }
     return out;
   };

@@ -49,6 +49,14 @@ async function together(nodes) {
 const roomSpace = "01" + ROOM;
 /** `n` in the room by itself, to write before anyone else is there to be pushed to. */
 const alone = (n) => n.context({ rooms: [{ id: ROOM, name: "town", members: [n.me] }] });
+/** `n`'s forum cleared as the shell does it: what it keeps deleted, and the app started afresh,
+ *  then told it is in the room with `members` again. */
+async function cleared(n, members) {
+  const fs = n.apps.get("forum").fs;
+  for (const k of await fs.list("")) await fs.delete(k);
+  await n.install(bundles.forum, { replaces: "forum" });
+  await n.context({ rooms: [{ id: ROOM, name: "town", members: members.map((m) => m.me) }] });
+}
 const titles = async (n, space) => (await forum(n, { op: "open", space })).threads.map((t) => t.title);
 
 test("a thread in a room: started by one member, read and answered by the others", async () => {
@@ -223,8 +231,7 @@ test("a reply to a thread, from a node holding only part of what it wrote before
   for (const title of ["one", "two"]) threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
   await until(async () => (await titles(bob, roomSpace)).length === 2, 8000, "bob has both");
   // Ann's forum is cleared. She replies in one thread having read nothing else.
-  const fs = ann.apps.get("forum").fs;
-  for (const k of await fs.list("")) await fs.delete(k);
+  await cleared(ann, [ann, bob]);
   await forum(ann, { op: "reply", space: roomSpace, thread: threads[1], text: "still here" });
   await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread: threads[1] })).posts.length === 2, 8000, "bob gets the reply, after her first post");
   assert.equal((await forum(bob, { op: "thread", space: roomSpace, thread: threads[0] })).posts.length, 1, "and keeps her other thread");
@@ -236,8 +243,7 @@ test("a node that cleared its forum starts a thread before it reads anything: it
   const threads = [];
   for (const title of ["one", "two"]) threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
   await until(async () => (await titles(bob, roomSpace)).length === 2, 8000, "bob has both");
-  const fs = ann.apps.get("forum").fs;
-  for (const k of await fs.list("")) await fs.delete(k);
+  await cleared(ann, [ann, bob]);
   await forum(ann, { op: "start", space: roomSpace, title: "three", text: "" });
   await until(async () => (await titles(bob, roomSpace)).includes("three"), 8000, "bob takes the new thread");
   // And what she wrote before is still hers to write in.

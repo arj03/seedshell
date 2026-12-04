@@ -144,7 +144,7 @@ shows to have changed: two round trips, the first the same size for 10 lanes as 
 ```
 request [type u8][body]; a context is [length u8][bytes]; a tree is [author 32][ref u32]
 READ    [context][tail u32][logs u8]
-        [n u16] n × [tree][end u32][log u8]                 trees held, to where their logs go
+        [n u16] n × [tree][end u32]                         trees held, to where their logs go
         [k u16] k × [thread 32][j u16] j × [tree][end u32]  threads wanted, their lanes held
         → [more u8][t u16] t × ([root][has log u8][piece of updates]
             [l u16] l × [thread 32][index u32][path][count u32][piece of posts])
@@ -158,12 +158,12 @@ Peaks, paths and hashes are `[n u8] n × [hash 32]`. A **piece** is
 stands for each of that author's trees not named on its own.
 
 - **READ** reads what is new. The asker names every tree it holds in the context and how far
-  its log goes, flagging those whose log it wants: its own, and with `logs` every one. Each
-  tree with something to send is answered on its own: the root, the log from where the
-  asker's ends, and each lane wanted from where the asker's ends, with its update's path. A
-  log or lane the asker holds none of comes whole, or as its last `tail` items. The asker also
-  names itself with ref `0xffffffff`, so its own trees come whole. A first read of a thread is
-  one round trip, and a lane held and not asked about stays where it is.
+  its log goes, and with `logs` wants every tree's log. Each tree with something to send is
+  answered on its own: the root, the log from where the asker's ends, and each lane wanted
+  from where the asker's ends, with its update's path. A log or lane the asker holds none of
+  comes whole, or as its last `tail` items. The asker also names itself with ref
+  `0xffffffff`, so its own logs come too, whole where it holds none. A first read of a thread
+  is one round trip, and a lane held and not asked about stays where it is.
 - **A peer leaves a tree out** when its root is behind the asker's, when its copy of the log
   begins after the asker's ends, or when it has nothing asked for. It sends a lane only when
   it holds it to its update.
@@ -191,7 +191,7 @@ In the application's own `fs` scope:
 | `t.<author>.<ref>.<context, or _>` | `[format u8]`, 1; the signed root; the log's end and its peaks there; `[checked u32]`; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
 | `d.<tag>.log` | the tree's log: `[start u32][peaks before][updates]`, appended |
 | `d.<tag>.l.<thread>` | a lane: `[start u32][peaks before][posts]`, appended |
-| `d.<tag>.log.h`, `d.<tag>.l.<thread>.h` | a log's nodes, once it has any: `[start u32][nodes]`, appended |
+| `d.<tag>.log.h`, `d.<tag>.l.<thread>.h` | a log's nodes, once it has any: `[from u32][nodes]`, from at or before its start, appended |
 | `d.<tag>.c` | `[count u32][top 32]`: where a later key closed this tree |
 
 A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a lane's
@@ -201,8 +201,9 @@ so a crash between leaves some that count for nothing: a file holding more than 
 counts is written again with what counts when it is next added to.
 
 **Every log's peaks at its end are kept** in the state, so adding to a log hashes only what is
-added, and a log is read only when its items are wanted. **A log is read by range:** its start and the peaks before it, then only
-the run wanted, so what a write, a read or a page costs does not grow with the log.
+added, and a log is read only when its items are wanted. **A log is read by range:** its start
+and the peaks before it, then only the run wanted, so what a write, a read or a page costs
+does not grow with the log.
 
 **Each tree's head is kept in memory:** its root's count, where its log ends and how far it
 is checked, and each lane's end and count, about 44 B a lane. A start reads every state for
@@ -222,17 +223,14 @@ subtrees of the tree whose leaves are runs of 16 items, so the first i items com
 `2m − popcount(m)` of them, m being i / 16 rounded down, and a node is found by where it ends.
 A run is served from the peaks and the nodes, hashing fewer than 16 items at either side of
 it, wherever it is in however long a log. They cost 4 B an item, and each is read on its own
-when a run needs it. A log's new nodes are appended after its new items. Nodes kept from
-another start than the log's, as a crash can leave when paging back writes a lane whole, or
-none, are made from its items, and written whole when the log is next added to.
+when a run needs it. A log's new nodes are appended after its new items. Its nodes file names
+where its nodes go from, at or before the log's start: paging back writes the nodes whole
+before the items, so a crash between leaves nodes from before the log's start, which serve it
+as it is. Until a log's items complete a node its nodes file counts for nothing, and it is
+written whole when they first do.
 
-**A state names its format** in its first byte. Before it reads any, a store brings each state
-of an earlier format to this one, as it reads each for its head. A
-state written by 0.2.0 has no format: it begins with its root, whose first 32 bytes are the
-author its key names, and it lacks each lane's peaks and every log's nodes, which are made from
-the log's file, and how far its log is checked, which starts at 0.
-Each state is written whole, so an upgrade cut short is taken up again at the next start. A
-state of a later format is refused.
+**A state's first byte is its format,** 1 for now. A version that changes the format reads
+the earlier ones and upgrades them; a store refuses a format later than its own.
 
 ## The driver
 
@@ -277,7 +275,7 @@ checking, saving and every rule above are the driver's. What it builds from them
   application does it with OLDER.
 - **A close and an old tree held past it.** A reader that already holds the old tree beyond
   where the new key closed it keeps what it has, and is not told.
-- **A request grows with what is held** by a node that does not keep: 41 bytes a tree, 34 a
+- **A request grows with what is held** by a node that does not keep: 40 bytes a tree, 34 a
   thread wanted and 40 a lane of it held. A request is not split.
 - **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
   is not cut at 1 MiB.
