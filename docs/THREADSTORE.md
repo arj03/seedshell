@@ -196,22 +196,23 @@ In the application's own `fs` scope:
 A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a lane's
 key, 101 characters, can be a file's name on every backend. Only a tree's state is under `t.`,
 so listing the trees reads no lane's name. New items are appended and the state written after,
-so a crash between leaves some that count for nothing, and the next write clears them.
+so a crash between leaves some that count for nothing: a file holding more than its state
+counts is written again with what counts when it is next added to.
 
 **Every log's peaks at its end are kept** in the state, so adding to a log hashes only what is
 added, and a log is read only when its items are wanted: a tree with nothing to send costs a
-read of its state.
+read of its state. **A log is read by range:** its start and the peaks before it, then only
+the run wanted, so what a write, a read or a page costs does not grow with the log.
 
 **Every log keeps its nodes:** the top of each full subtree of 16 items or more that an item
 it holds completes, in the order its items complete them, smallest first. They are the
 subtrees of the tree whose leaves are runs of 16 items, so the first i items complete
 `2m − popcount(m)` of them, m being i / 16 rounded down, and a node is found by where it ends.
 A run is served from the peaks and the nodes, hashing fewer than 16 items at either side of
-it, wherever it is in however long a log. They cost 4 B an item, and are read only when a run
-needs one. A log's new nodes are written after its new items, and a log written whole after
-its nodes, so a crash between leaves more items than the state covers, and the next write
-writes the log whole again. Nodes kept from another start than the log's, or none, are made
-from its items.
+it, wherever it is in however long a log. They cost 4 B an item, and each is read on its own
+when a run needs it. A log's new nodes are appended after its new items. Nodes kept from
+another start than the log's, as a crash can leave when paging back writes a lane whole, or
+none, are made from its items, and written whole when the log is next added to.
 
 **A state names its format** in its first byte. Before it reads any, a store brings each state
 of an earlier format to this one, which costs a start a read of each state, as a READ does. A
@@ -268,9 +269,11 @@ checking, saving and every rule above are the driver's. What it builds from them
   thread wanted and 40 a lane of it held. A request is not split.
 - **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
   is not cut at 1 MiB.
-- **A page reads and writes a whole lane.** A lane is read whole to serve any run of it, and
-  paging back writes the reader's copy again whole, so history is read back in answers of
-  1 MiB, not a screenful at a time.
+- **A page writes a whole lane.** Paging back puts the older posts before the reader's copy,
+  which is written again whole, so history is read back in answers of 1 MiB, not a screenful
+  at a time.
+- **A first post in a thread not held reads the whole log** of the writer's tree, 68 B an
+  update, to see that no other device of the author's wrote there.
 - **A state is written whole** at each publish or take: 77 B a lane, and 32 B for each hash of
   its peaks and its path, however few lanes changed.
 - **How often an author publishes.** Each publish is a new signature, which every reader of a

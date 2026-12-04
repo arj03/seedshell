@@ -37,6 +37,13 @@ const fs = {
     const got = await host.call("fs/get", utf8Encode(key));
     return got[0] === 1 ? got.subarray(1) : null;
   },
+  /** `length` bytes of `key` from `offset`, fewer where it ends first, or null for none. */
+  async read(key, offset, length) {
+    const got = await host.call("fs/read", [u32(offset), u32(length), utf8Encode(key)]);
+    return got[0] === 1 ? got.subarray(1) : null;
+  },
+  /** How many bytes `key` holds, or -1 for none. */
+  async size(key) { return readU32(await host.call("fs/size", utf8Encode(key)), 0) | 0; },
   put(key, value) { const k = utf8Encode(key); return host.call("fs/put", [u32(k.length), k, value]); },
   append(key, value) { const k = utf8Encode(key); return host.call("fs/append", [u32(k.length), k, value]); },
   delete(key) { return host.call("fs/delete", utf8Encode(key)); },
