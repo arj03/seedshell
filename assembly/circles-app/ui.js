@@ -89,7 +89,9 @@ function circleCard(c) {
     if (!c.banned && !c.waiting) card.append(button("Ask to join again", () => ask({ op: "knock", circle: c.id })));
     return card;
   }
-  card.append(el("div", { className: "muted" }, "code ", el("code", { className: "code", textContent: c.id, title: "Give this to whoever should ask to join" })));
+  card.append(el("div", { className: "muted" }, "code ",
+    el("code", { className: "code", textContent: c.id, title: "Give this to whoever should ask to join" }),
+    " ", button("Copy code", () => copyText(c.id))));
 
   const members = el("ul", { className: "rows" });
   for (const m of c.members) {

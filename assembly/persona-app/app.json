@@ -2,7 +2,7 @@
   "app": "persona",
   "api": 3,
   "name": "Persona",
-  "version": "v1",
+  "version": "v2",
   "description": "names that outlive keys: made and restored from a recovery phrase, with a nick and a picture, kept, checked and served to the other apps",
   "protocols": ["persona"],
   "services": ["persona", "names"],

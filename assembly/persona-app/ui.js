@@ -163,7 +163,7 @@ $("words").addEventListener("input", () => { if (chosen && !chosen.created && ch
 $("use").addEventListener("click", () => run(() => start(0)));
 $("again").addEventListener("click", () => run(() => start(chosen.found.epoch ?? 0)));
 $("move").addEventListener("click", () => run(() => start(chosen.found.epoch + 1)));
-$("copy").addEventListener("click", () => navigator.clipboard?.writeText(status.id).catch(() => {}));
+$("copy").addEventListener("click", () => copyText(status.id));
 $("forget").addEventListener("click", () => {
   app.boot(null);
   notice("The shell asks you to restart the browser as its own key.");

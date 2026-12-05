@@ -14,6 +14,16 @@ const short = (h, n = 8) => (h ? h.slice(0, n) : "?");
 const call = async (request) => JSON.parse(dec.decode(await app.call(enc.encode(JSON.stringify(request)))));
 const notice = (text) => { $("notice").textContent = text ?? ""; };
 const run = (fn) => fn().catch((e) => notice(String(e.message || e)));
+/** Put `text` on the clipboard, from a click. A sandboxed view has no clipboard API, but it
+ *  may still copy a selection. */
+function copyText(text) {
+  const box = el("textarea", { value: text, readOnly: true });
+  document.body.append(box);
+  box.select();
+  const copied = document.execCommand("copy");
+  box.remove();
+  notice(copied ? "Copied." : "Copy failed: select the text and copy it yourself.");
+}
 
 /** A picked image file as JPEG bytes of at most `maxBytes`, its longer side at most `side`
  *  pixels, or cropped to a centred square of `side` with `square`: smaller and rougher until
