@@ -20,7 +20,9 @@
 //
 // A space is read by thread: the end of each member's log names its newest threads, and this
 // node takes each member's NEWEST of them, those it holds, and every thread of an author it
-// keeps, itself among them, until the view asks for all of a space (sync.js). Then it fetches
+// keeps, itself among them, each when the logs show something new in it. The view pages back
+// to older threads, NEWEST of each member's at a time, or asks for all of a space (sync.js).
+// Then it fetches
 // the bodies they name. A thread is synced before this node writes in it, so that a node that
 // lost posts of its own writes after them.
 //
@@ -64,8 +66,13 @@ const views = {
   async open({ space }) {
     const ctx = await spaceArg(space);
     await catchUp(ctx);
-    const threads = await threadsOf(ctx);
-    return { space, threads, unread: await unread(ctx), keys: await keysFor(threads.map((t) => t.author)) };
+    return await listed(space, ctx);
+  },
+  /** Take the next page of older threads: each member's newest not held yet. */
+  async older({ space }) {
+    const ctx = await spaceArg(space);
+    await olderThreads(ctx);
+    return await listed(space, ctx);
   },
   /** Take the whole space from now on, not only its newest threads. */
   async all({ space }) {
@@ -201,6 +208,14 @@ const views = {
     return { space, thread };
   },
 };
+
+/** The space's threads as the view lists them, how many posts are unread, and whether there
+ *  are older threads to take. */
+async function listed(space, ctx) {
+  const threads = await threadsOf(ctx);
+  return { space, threads, unread: await unread(ctx), older: await hasOlder(ctx),
+    keys: await keysFor(threads.map((t) => t.author)) };
+}
 
 /** One of this node's own posts in a thread of a space it is in, as shown. */
 async function own(space, thread, link) {

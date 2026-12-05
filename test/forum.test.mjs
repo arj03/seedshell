@@ -208,20 +208,32 @@ test("edits and deletions: a post's own author's alone count, and a deleted body
   await assert.rejects(forum(bob, { op: "edit", space: roomSpace, thread, link: reply.link, text: "back" }), /deleted/);
 });
 
-test("a space's newest threads are read first, and all of them on asking", async () => {
-  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+test("a space's newest threads are read first, then older ones a page at a time, and all of them on asking", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
   await alone(ann);
-  for (let i = 1; i <= 13; i++) await forum(ann, { op: "start", space: roomSpace, title: `topic ${i}`, text: "" });
-  await together([ann, bob]);
+  for (let i = 1; i <= 23; i++) await forum(ann, { op: "start", space: roomSpace, title: `topic ${i}`, text: "" });
+  await together([ann, bob, cat]);
+  const newest = (from, n) => Array.from({ length: n }, (_, i) => `topic ${from - i}`);
   let open = await forum(bob, { op: "open", space: roomSpace });
-  assert.deepEqual(open.threads.map((t) => t.title), Array.from({ length: 10 }, (_, i) => `topic ${13 - i}`));
+  assert.deepEqual(open.threads.map((t) => t.title), newest(23, 10));
+  assert.equal(open.unread, 13);
+  assert.equal(open.older, true);
+  open = await forum(bob, { op: "older", space: roomSpace });
+  assert.deepEqual(open.threads.map((t) => t.title), newest(23, 20), "the next page");
   assert.equal(open.unread, 3);
-  open = await forum(bob, { op: "all", space: roomSpace });
-  assert.equal(open.threads.length, 13);
+  // Opened again with nothing new, the threads held stay as they are.
+  open = await forum(bob, { op: "open", space: roomSpace });
+  assert.equal(open.threads.length, 20);
+  open = await forum(bob, { op: "older", space: roomSpace });
+  assert.equal(open.threads.length, 23);
+  assert.equal(open.older, false, "nothing older is left");
+  open = await forum(cat, { op: "all", space: roomSpace });
+  assert.equal(open.threads.length, 23);
   assert.equal(open.unread, 0);
+  assert.equal(open.older, false);
   // What is written while a member is there reaches it, and it keeps what it had.
-  await forum(ann, { op: "start", space: roomSpace, title: "topic 14", text: "" });
-  await until(async () => (await titles(bob, roomSpace)).length === 14, 8000, "bob gets the new one");
+  await forum(ann, { op: "start", space: roomSpace, title: "topic 24", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).length === 24, 8000, "bob gets the new one");
 });
 
 test("a reply to a thread, from a node holding only part of what it wrote before", async () => {
@@ -229,7 +241,8 @@ test("a reply to a thread, from a node holding only part of what it wrote before
   await together([ann, bob]);
   const threads = [];
   for (const title of ["one", "two"]) threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
-  await until(async () => (await titles(bob, roomSpace)).length === 2, 8000, "bob has both");
+  // Both with their bodies: a thread whose body has not come yet is listed untitled.
+  await until(async () => (await titles(bob, roomSpace)).sort().join() === "one,two", 8000, "bob has both");
   // Ann's forum is cleared. She replies in one thread having read nothing else.
   await cleared(ann, [ann, bob]);
   await forum(ann, { op: "reply", space: roomSpace, thread: threads[1], text: "still here" });
@@ -242,7 +255,8 @@ test("a node that cleared its forum starts a thread before it reads anything: it
   await together([ann, bob]);
   const threads = [];
   for (const title of ["one", "two"]) threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
-  await until(async () => (await titles(bob, roomSpace)).length === 2, 8000, "bob has both");
+  // Both with their bodies: a thread whose body has not come yet is listed untitled.
+  await until(async () => (await titles(bob, roomSpace)).sort().join() === "one,two", 8000, "bob has both");
   await cleared(ann, [ann, bob]);
   await forum(ann, { op: "start", space: roomSpace, title: "three", text: "" });
   await until(async () => (await titles(bob, roomSpace)).includes("three"), 8000, "bob takes the new thread");

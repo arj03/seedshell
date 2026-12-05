@@ -247,6 +247,7 @@ store.create(first, more); store.push(peers, context, threads)
 store.posts(author, context, thread)        // → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
 store.lanes(context)                        // → [{ author, ref, thread, start, end, count, latest }]
 store.threads(context)                      // → [{ author, ref, thread, count, held }], each tree's newest first
+store.logs(context)                         // → [{ author, ref, start, end }]: each tree's log held
 store.authors(context); store.names
 store.onFrame(peer, frame)                  // a request: the reply; a push: what onPush answers; else false
 ```
@@ -258,6 +259,7 @@ checking, saving and every rule above are the driver's. What it builds from them
 | --- | --- |
 | An author's newest threads | `sync(…, "logs", { tail })`, then `threads()` |
 | Older threads, or older posts of a lane | `older`, with no thread or with one |
+| Whether there are older threads to read | `logs()`, a `start` past 0 |
 | The newest posts of a long lane | `sync([thread], { tail })` |
 | A thread | `posts()` of every author, with its id |
 | Unread | `latest` against `end` |

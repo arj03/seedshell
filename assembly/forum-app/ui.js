@@ -1,7 +1,8 @@
 // Forum's view: the threads of a space, one thread's posts as a tree of replies, and what
 // this node writes in it: threads and replies, each with an image if it likes, and edits and
-// deletions of its own posts. A space shows each member's newest threads until "Show all"
-// takes the whole space. Authors are named by their persona's profile, nick and
+// deletions of its own posts. A space shows each member's newest threads, then a page older
+// at each "Older threads", until "Show all" takes the whole space. Authors are named by their
+// persona's profile, nick and
 // picture, which the guest asks of the persona service.
 // It speaks JSON to its guest (forum/guest.js), which keeps the posts and syncs them; a
 // render `[2][{ changed: space }]` says a member's push changed a space, which is redrawn.
@@ -93,9 +94,11 @@ async function showThreads() {
 }
 
 /** Draw a space's threads, a card each, and how much of the space is not read yet. */
-function showOpened({ threads, unread }) {
-  $("older").hidden = !unread;
-  $("older-text").textContent = unread ? `Showing the newest threads; ${unread} post${unread === 1 ? " in an older one is" : "s in older ones are"} not read.` : "";
+function showOpened({ threads, unread, older }) {
+  $("older").hidden = !older;
+  $("older-text").textContent = !older ? ""
+    : unread ? `Showing the newest threads; ${unread} post${unread === 1 ? " in an older one is" : "s in older ones are"} not read.`
+    : "Showing the newest threads; members may hold older ones.";
   const list = $("threads");
   list.replaceChildren();
   if (threads.length === 0) list.append(el("li", { className: "empty", textContent: "No threads yet. Start one." }));
@@ -423,11 +426,14 @@ $("cancel").addEventListener("click", () => run(showThreads));
 $("copies-btn").addEventListener("click", () => run(showCopies));
 $("copies-back").addEventListener("click", () => run(showThreads));
 $("back").addEventListener("click", () => run(showThreads));
-$("all").addEventListener("click", () => run(async () => {
-  const opened = await ask({ op: "all", space });
+/** Take more of the space, `op` "older" or "all", and draw its threads again. */
+const more = (op) => run(async () => {
+  const opened = await ask({ op, space });
   await loadProfiles(opened.threads.map((t) => t.author));
   showOpened(opened);
-}));
+});
+$("older-btn").addEventListener("click", () => more("older"));
+$("all").addEventListener("click", () => more("all"));
 $("stop-reply").addEventListener("click", () => stopReply());
 /** A new image chosen, as the guest takes it: the image and its thumbnail, in hex. */
 const attachment = (image) => ({ image: image?.hex ?? "", thumb: image?.thumb ?? "" });

@@ -53,18 +53,22 @@ A space is read by thread. On opening it, and on linking to a member of it, a no
 up from the members linked:
 
 1. **The end of each member's log,** its last 256 updates, which names their newest threads.
-2. **The threads to take:** each member's 10 newest, those held already, those the view asks
-   for, and every thread of an author kept here, this node among them. An author kept here
-   has its log read back to its start, so that a node that lost its own posts gets them back.
+2. **The threads to take:** those the view asks for, and of those the logs show something new
+   in, each member's 10 newest, those held already, and every thread of an author kept here,
+   this node among them. With nothing new, nothing is asked. An author kept here has its log
+   read back to its start, so that a node that lost its own posts gets them back.
 3. **The bodies** those posts name that are missing, from the same members. A body of a post
    deleted, or of an edit of one, is not asked for. Any body still missing from before is
    asked again.
 
 **A thread is synced whole,** every member's lane of it, so its counts and edits are all
-there. It is synced when opened, and before this node writes in it. **Asked to show all,** the
-node takes the whole space instead, every log and lane from its start, until it restarts. A
-thread once held stays held. **Unread** is the count of posts the logs held show in lanes not
-held.
+there. It is synced when opened, and before this node writes in it. **Asked for older
+threads,** the node takes each member's 10 newest it does not hold, reading back 256 more
+updates first of a member's log whose part held names fewer, until it is held from its start.
+**Asked to show all,** it takes the whole space instead, every log and lane from its start,
+until it restarts. A thread once held stays held. **Unread** is the count of posts the logs
+held show in lanes not held. **There are older threads** while the logs held show a thread not
+held, or a log is held from past its start.
 
 **A push brings its thread:** a member that writes pushes the thread to the space's members
 linked, and each syncs it from the sender, whichever thread it is.
@@ -141,7 +145,8 @@ In the app's own `fs` scope, beside threadstore's keys (`t.`, `d.`) and blobstor
 | Call | What it does |
 | --- | --- |
 | `spaces` | the rooms and circles this node is in |
-| `open(space)` | catches up, and answers the threads, newest first, and how many posts are unread |
+| `open(space)` | catches up, and answers the threads, newest first, how many posts are unread, and whether there are older threads |
+| `older(space)` | takes a page of older threads, then as `open` |
 | `all(space)` | takes the whole space from now on, then as `open` |
 | `thread(space, thread)` | syncs the thread, and answers its posts as shown |
 | `image(space, thread, hash)` | the image a post of the thread shows: held, or fetched |
@@ -170,7 +175,11 @@ The bundle needs `_net`, `identity`, `fs`, `persona` and `circles`.
 - **No body is pushed.** A reader fetches the bodies of the posts it took after the sync, in a
   second round trip: with threadstore's first read of a thread, two in all.
 - **Lanes are taken whole.** Forum does not yet ask for only a lane's newest posts, which
-  threadstore can.
+  threadstore can, so a thread has nothing older to page back to.
+- **A lane older than the log held goes unseen until its thread is opened.** A thread held is
+  asked for only when a log shows something new in it, so a member's lane in it whose update
+  is before where that member's log held starts is taken when the thread is opened, or the
+  log is paged back past it.
 - **Nothing says who holds a blob.** A body or image is asked of the members linked, who may
   not have it.
 - **Deleting keeps bytes still named.** Bodies are shared by hash within a node, so a deletion

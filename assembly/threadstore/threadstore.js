@@ -839,9 +839,21 @@ const Threadstore = (() => {
       return out;
     }
 
+    /** The logs held under `context`: { author, ref, start, end }, so that a log held from past
+     *  its first update shows. */
+    async function logs(context = EMPTY) {
+      const out = [];
+      for (const h of await trees(context)) {
+        const t = await load(h.author, h.ref, context);
+        if (t.root) out.push({ author: h.author, ref: h.ref, start: (await logOf(t)).start, end: t.end });
+      }
+      return out;
+    }
+
     const authors = async (context = EMPTY) => [...new Map((await trees(context)).map((h) => [toHex(h.author), h.author])).values()];
 
-    return { onFrame, sync, older, list, push, publish, create, posts, lanes, threads, authors, names };
+    return { onFrame, sync, older, list, push, publish, create, posts, lanes, threads, logs, authors,
+      names };
   }
 
   return { open, DOMAIN_ROOT };

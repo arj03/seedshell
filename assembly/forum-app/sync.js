@@ -3,8 +3,9 @@
 
 const FORUM = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "forum";
 
-/** How many of each member's newest threads in a space are taken until all are asked for,
- *  and how far back each member's log is read to know of them. */
+/** How many of each member's newest threads in a space are taken, and at each page back, until
+ *  all are asked for; and how many updates of a member's log are read, first and at each page
+ *  back, to know of them. */
 const NEWEST = 10, LOG_TAIL = 256;
 /** The spaces, in hex, taken whole. */
 const readAll = new Set();
@@ -80,20 +81,65 @@ async function fetchBodies(ctx, peers, threads = null) {
 /** The keys of the space's linked members, whom to read from and tell. */
 const linkedKeys = async (ctx) => (await readersOf(ctx)).map((m) => m.key);
 
-/** The threads of the space to take, in hex: those in `wanted`, those held, each member's
- *  newest as its log has them, and every one of an author kept here, this node among them,
- *  so that a node that lost its own posts gets them back. */
+/** The threads held in the space, in hex: those with a lane of any member's here. */
+const heldThreads = async (ctx) =>
+  new Set((await store.lanes(ctx)).map((l) => toHex(l.thread)));
+
+/** The threads of the space to take, in hex: those in `wanted`, and of those the logs held
+ *  show a lane behind in, those held, each member's newest as its log has them, and every
+ *  one of an author kept here, this node among them, so that a node that lost its own posts
+ *  gets them back. The logs were just read, so a thread they show nothing new in is not
+ *  asked for. */
 async function threadsToTake(ctx, wanted) {
-  const take = new Set(wanted);
-  for (const l of await store.lanes(ctx)) take.add(toHex(l.thread));
+  const take = new Set(wanted), held = await heldThreads(ctx);
   const seen = new Map(), keeps = new Map();
   for (const t of await store.threads(ctx)) {          // each author's newest first
-    const who = toHex(t.author), n = (seen.get(who) ?? 0) + 1;
+    const who = toHex(t.author), th = toHex(t.thread), n = (seen.get(who) ?? 0) + 1;
     seen.set(who, n);
+    if (t.held >= t.count) continue;
     if (!keeps.has(who)) keeps.set(who, await keepsWhole(ctx, t.author));
-    if (n <= NEWEST || keeps.get(who)) take.add(toHex(t.thread));
+    if (held.has(th) || n <= NEWEST || keeps.get(who)) take.add(th);
   }
   return [...take];
+}
+
+/** Take the next page of older threads from `peers` (by default every member linked): each
+ *  member's NEWEST newest not held yet. A member's log held from past its start, whose part
+ *  names fewer, is read back first. Answers whether anything came. */
+async function olderThreads(ctx, peers = null) {
+  const sources = peers ?? (await linkedKeys(ctx));
+  const backOne = async (author) => {
+    for (const p of sources) {
+      if (await store.older(p, author, ctx, null, LOG_TAIL).catch(() => 0)) return true;
+    }
+    return false;
+  };
+  for (;;) {
+    const held = await heldThreads(ctx), fresh = new Map();   // author hex -> threads not held
+    for (const t of await store.threads(ctx)) {               // each author's newest first
+      const who = toHex(t.author), th = toHex(t.thread);
+      if (!fresh.has(who)) fresh.set(who, new Set());
+      if (!held.has(th)) fresh.get(who).add(th);
+    }
+    const short = new Map();
+    for (const l of await store.logs(ctx)) {
+      const who = toHex(l.author);
+      if (l.start && (fresh.get(who)?.size ?? 0) < NEWEST) short.set(who, l.author);
+    }
+    let back = false;
+    for (const author of short.values()) back = (await backOne(author)) || back;
+    if (back) continue;
+    const take = new Set([...fresh.values()].flatMap((ths) => [...ths].slice(0, NEWEST)));
+    return take.size > 0 && (await read(ctx, sources, [...take].map(fromHex)));
+  }
+}
+
+/** Whether the space has threads not taken here: the logs held show them, or a log is held
+ *  from past its start. */
+async function hasOlder(ctx) {
+  const held = await heldThreads(ctx);
+  if ((await store.threads(ctx)).some((t) => !held.has(toHex(t.thread)))) return true;
+  return (await store.logs(ctx)).some((l) => l.start > 0);
 }
 
 /** Catch up on the space from `peers` (by default every member linked), and on the threads
