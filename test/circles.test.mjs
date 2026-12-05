@@ -8,7 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
+import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
+import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
 
 const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
 const dec = (b) => JSON.parse(new TextDecoder().decode(b));
@@ -19,9 +20,11 @@ const personaBlob = await appBundle("persona");
 /** An app that reads the circles service, as a storage app's embedder or the forum does. */
 const probe = probeOf("circles");
 
-async function circleNode(name) {
-  const n = await standUp(name);
-  await n.install(personaBlob);
+/** A node with persona, circles and the probe: booted from `root` at `epoch` when given. */
+async function circleNode(name, { root = null, epoch = 0 } = {}) {
+  const boot = root ? await bootFrom(sodium, root, epoch) : null;
+  const n = await standUp(name, boot ? { identity: boot.identity } : {});
+  await n.install(personaBlob, { note: boot?.note });
   await n.install(circlesBlob);
   await n.install(probe);
   return n;
@@ -128,4 +131,23 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   await ui(owner, { op: "kick", circle: id, id: await idOf(a2) });
   await until(async () => !(await inCircle(m, id, a2)), 8000, "the member sees admin 2 kicked");
   assert.ok(await inCircle(m, id, x), "x, whom admin 2 let in, stays");
+});
+
+test("a member's new device: the service's version moves, and it hands out the new key", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(7)), 1000);
+  const [owner, ann] = [await circleNode("owner"), await circleNode("ann", { root })];
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(ann, id, owner);
+  const service = async (n, request) => dec(await n.op("probe", "ask", enc(request)));
+  await until(async () => (await service(owner, { op: "keys", circle: id })).current.includes(ann.me), 8000, "ann's key");
+  const before = await service(owner, { op: "version" });
+
+  // Ann's phrase boots a new device at epoch 1, which rotates her persona. Nothing in the
+  // circle changes, but the key an app holds for her does.
+  const fresh = await circleNode("ann-new", { root, epoch: 1 });
+  await mesh(owner, fresh);
+  await until(async () => (await service(owner, { op: "keys", circle: id })).current.includes(fresh.me), 8000, "her new key");
+  assert.notEqual(await service(owner, { op: "version" }), before, "an app holding the keys is told to take them again");
+  assert.ok((await service(owner, { op: "keys", circle: id })).retired.includes(ann.me), "the old key is retired");
 });

@@ -161,7 +161,8 @@ since who is in depends on every post.
 | a knock, one-way: `[0x20][knock]` | kept for the view, by a member of the circle, when it is the sender's own | sent by the joiner to the peers it reaches |
 
 **A node catches up by asking what it may read.** When it links to a peer, it asks which lanes
-it may read, in every context, and syncs each circle where one differs from what it holds. A
+it may read, in every context, and syncs each circle where the peer's log or a lane of it goes
+further than what it holds, or it holds none. A circle with nothing new costs no request. A
 circle it does not know is synced too, and taken if the rule puts this node in it, which only
 a knock of its own can do.
 
@@ -215,7 +216,7 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 | `members(circle)` | each member's id, current peer key and retired peer keys, after local exclusions |
 | `keys(circle)` | the circle as plain peer keys: every member's current key, and every member's retired keys |
 | `isMember(circle, peer key)` | whether this is the current peer key of a member |
-| `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves |
+| `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |
 
 `keys` hands out plain keys, so an app that only takes sets of keys needs to know nothing of
 circles, ids or personas: it takes the sets again whenever `version()` has moved.

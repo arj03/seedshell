@@ -70,19 +70,33 @@ const blobs = Blobs.open({ protocol: CIRCLES, mayRead: (peer, ctx) => mayRead(pe
 
 let circles = null;               // circle hex -> owner id
 let excluded = new Set();         // id hex
-let version = 0;                  // moves when any circle's members change here
+// Moves when any circle's members change here, or the names do. It starts anywhere, so that
+// an app holding the count from before this one restarted does not meet it again.
+let version = Math.floor(Math.random() * 0x100000000);
 const memo = new Map();           // circle hex -> state
 let namesVersion = -1;
 const verified = new Set();       // knock id hex whose signature checked
 
-async function loadIndex() {
-  if (circles) return;
-  circles = new Map();
-  for (const k of await fs.list("c.")) circles.set(k.slice(2), await fs.get(k));
+/** Read the index once: every caller waits on the same read, so none sees it half done. */
+let indexed = null;
+const loadIndex = () => (indexed ??= (async () => {
+  const known = new Map();
+  for (const k of await fs.list("c.")) known.set(k.slice(2), await fs.get(k));
   for (const k of await fs.list("e.")) excluded.add(k.slice(2));
-}
+  circles = known;
+})());
 
 const changed = () => { version = (version + 1) >>> 0; memo.clear(); };
+
+/** Whether the names moved on: what was worked out from them goes, and `version` moves, so
+ *  that an app holding a circle's keys takes them again after a member's key changed. */
+async function namesChecked() {
+  const nv = await store.names.version();
+  if (nv === namesVersion) return;
+  namesVersion = nv;
+  verified.clear();
+  changed();
+}
 
 // ---- what posts say -------------------------------------------------------------------------
 
@@ -177,12 +191,11 @@ async function knockValid(k, from = null) {
  *  in, who is banned and which knocks are kicked, after local exclusions. */
 async function circleState(circle) {
   const h = toHex(circle);
-  const nv = await store.names.version();
-  if (nv !== namesVersion) { namesVersion = nv; memo.clear(); verified.clear(); }
+  await namesChecked();
   const hit = memo.get(h);
-  if (hit && hit.version === version) return hit;
+  if (hit) return hit;
   const owner = circles.get(h);
-  const state = { circle, owner, name: "", named: [], admins: new Set(), members: new Map(), banned: new Map(), kicked: new Set(), knocks: new Map(), lists: null, version };
+  const state = { circle, owner, name: "", named: [], admins: new Set(), members: new Map(), banned: new Map(), kicked: new Set(), knocks: new Map(), lists: null };
   if (!owner) return state;
   const o = toHex(owner);
 
@@ -298,37 +311,61 @@ async function keysOf(circle) {
 /** The linked peers. One that does not run circles answers its requests with nothing, at once. */
 const linked = () => context.linked.map(fromHex);
 
+/** How far each log and lane of `circle` held here goes, by `author.ref.thread`, "log" for
+ *  the log. */
+async function endsHeld(circle) {
+  const ends = new Map(), at = (l, what) => `${toHex(l.author)}.${l.ref}.${what}`;
+  for (const l of await store.logs(circle)) ends.set(at(l, "log"), l.end);
+  for (const l of await store.lanes(circle)) ends.set(at(l, toHex(l.thread)), l.end);
+  return ends;
+}
+
+/** The circles `peer` lets this node read (threadstore's `list`), by hex, each with whether
+ *  the peer holds more of it than this node: a log or lane that goes further, or one not
+ *  held here. */
+async function listedBy(peer) {
+  const out = new Map(), held = new Map();
+  for (const l of await store.list(peer, null).catch(() => [])) {
+    if (l.context.length !== 32) continue;
+    const h = toHex(l.context);
+    if (!held.has(h)) held.set(h, await endsHeld(l.context));
+    const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
+    out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? 0));
+  }
+  return out;
+}
+
 /** Take from each of `peers` what is new of the circles it lets this node read, and the
- *  bodies missing: `only`, if given, else every circle known here and every one the peer
- *  lists (threadstore's `list`), which finds the circles not known here. Such a circle is
- *  taken if this node turns out to be in it, which it can be only by a knock of its own.
- *  Answers whether anything moved. */
+ *  bodies missing: `only`, if given, else each circle the peer lists that it holds more of,
+ *  which finds the circles not known here too. Such a circle is taken if this node turns out
+ *  to be in it, which it can be only by a knock of its own. Answers whether anything moved. */
 async function sync(peers, only = null) {
   let moved = false;
   for (const p of peers) {
-    const of = new Map(only ? [[toHex(only), only]] : [...circles.keys()].map((h) => [h, fromHex(h)]));
-    if (!only) for (const l of await store.list(p, null).catch(() => [])) if (l.context.length === 32) of.set(toHex(l.context), l.context);
-    for (const circle of of.values()) {
-      const { changed: came } = await store.sync([p], circle, "all");
-      if (came.length) moved = true;
-      if (await fetchBodies(circle, [p])) moved = true;
-      if (!circles.has(toHex(circle)) && (await store.authors(circle)).length && (await adopt(circle))) moved = true;
+    const of = only ? new Map([[toHex(only), true]]) : await listedBy(p);
+    for (const [h, more] of of) {
+      const circle = fromHex(h);
+      const came = more && (await store.sync([p], circle, "all")).changed.length > 0;
+      const bodies = await fetchBodies(circle, [p]);
+      if (!came && !bodies) continue;
+      moved = true;
+      if (!circles.has(h) && (await store.authors(circle)).length) await adopt(circle);
     }
   }
   if (moved) changed();
   return moved;
 }
 
-/** A circle not known here, whose lanes are held: its owner is the writer whose first post
- *  is the circle id (only the owner can have started it), and this node takes it if it is a
- *  member. Answers whether it did. */
+/** A circle not known here, whose lanes are held: its owner is the writer with a post whose
+ *  id is the circle id (only the owner can have started it), whatever time its posts claim,
+ *  and this node takes it if it is a member. Answers whether it did. */
 async function adopt(circle) {
   const h = toHex(circle);
   if (circles.has(h)) return false;
   let owner = null;
   for (const w of await store.authors(circle)) {
-    const first = (await store.posts(w, circle))[0];
-    if (first && equal(first.id, circle) && equal(first.thread, circle)) { owner = w; break; }
+    const started = (await store.posts(w, circle, circle)).some((p) => equal(p.id, circle));
+    if (started) { owner = w; break; }
   }
   if (!owner) return false;
   circles.set(h, owner.slice());
@@ -602,7 +639,10 @@ async function onApp(app, body) {
   globalThis.__deferred = true;
   await loadIndex();
   const ask = fromJson(body);
-  if (ask.op === "version") return toJson(version);
+  if (ask.op === "version") {
+    await namesChecked();
+    return toJson(version);
+  }
   const me = toHex((await store.names.self()).id);
   if (ask.op === "circles") {
     const out = [];
