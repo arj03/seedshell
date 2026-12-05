@@ -148,18 +148,19 @@ A persona has a **nick and a small picture**, which people and apps know it by. 
 has no nicks of its own and asks the bundle's `names` service, so a nick is the persona's and
 the same in every app on every node that holds it.
 
-```
-profile     [1][persona id 32][epoch u32][time u32, seconds][n u8][nick, UTF-8][m u16][picture]
-            ‖ Ed25519 signature, by the persona's key at that epoch, over "persona-profile-v1\0" ‖ all before
-```
+A profile is a **threadstore post** in its persona's own tree under the context `profiles`
+(THREADSTORE.md), signed as any tree is, by the persona's key at that epoch. Its body is a
+blob (BLOBSTORE.md): `[n u8][nick, UTF-8][picture, a JPEG or nothing]`.
 
-- **The newest counts,** by epoch and then time, so a rotation outranks whatever the old key
-  signed, and the new key signs the profile again as soon as it holds it. A time more than a
-  day ahead of the node's clock is refused.
+- **The newest counts:** of the latest key's tree, then the latest post, so a rotation
+  outranks whatever the old key signs. Once a persona has moved to a node's key, that node
+  posts its newest profile again in the new tree, which also tells its peers of the move.
 - **A nick is at most 32 characters,** and a picture a JPEG of at most 16 KB, cut down by the
   view.
-- **Peers keep and serve it, as they do the log,** so a node whose storage was cleared, or a
-  new device restored from the phrase, gets its own profile back from whoever it meets.
+- **Every node keeps every profile tree it is offered,** whole, and syncs them as threadstore
+  does: a link costs a request naming each tree held, and brings only what is new. So a node
+  whose storage was cleared, or a new device restored from the phrase, gets its own profile
+  back from whoever it meets.
 - **A persona of a node's own key has one too,** signed, kept and served as any other's. It
   lasts as long as the key: no phrase restores it.
 - **It is the persona's word,** not proof: anyone can call themselves anything, and the id is
@@ -167,24 +168,23 @@ profile     [1][persona id 32][epoch u32][time u32, seconds][n u8][nick, UTF-8][
 
 ## Requests
 
-Under the `persona` protocol, by the transport's request and reply; anyone linked may ask,
-since a log and a profile hold nothing private:
+Under the `persona` protocol, by the transport's request and reply, beside threadstore's and
+blobstore's for the profiles; anyone linked may ask, since a log and a profile hold nothing
+private. The logs cannot be threadstore's, which checks every root by the key a log gives,
+so they have two frames of their own:
 
 ```
-ASK       [1][id 32, zero: the asked node's own][from u32]
+ASK       [0x30][id 32, zero: the asked node's own][from u32]
           → [0] nothing known | [1][id 32][from u32][n u16] n × [length u32][record]
-PROFILES  [3][n u16] n × [id 32], none for every profile held → [n u16] n × [length u32][profile]
-PUSH      [2][id 32][from u32][n u16] n × [length u32][record]     one-way: a rotation
-PROFILE   [4][profile]                                             one-way: a new profile
+PUSH      [0x31][id 32][from u32][n u16] n × [length u32][record]     one-way: a rotation
 ```
 
 - **Each peer newly linked** is asked for this node's own log, to catch up or learn it moved
-  on, and for every profile it holds.
-- **A log is fetched** when an app asks for it (`fetch`), and from index `from` when a newer
-  epoch is seen. A profile whose persona is not held has its log asked of the peer that sent
-  it.
-- **A rotation and a new profile are pushed** to the peers linked when they are signed.
-- **A PROFILES answer stops at 900 KB,** well inside a reply.
+  on, and for what is new of the profiles.
+- **A log is fetched** when an app asks for it (`fetch`), when a profile tree comes of a
+  persona whose key is not held, and from where the log held ends when a rotation is pushed
+  past it.
+- **A rotation is pushed** to the peers linked when it is signed.
 
 ## Storage
 
@@ -194,12 +194,13 @@ In the bundle's own `fs` scope:
 | --- | --- |
 | `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
 | `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
-| `prof.<persona id>` | the newest profile held |
 | `version` | `[n u32]`: moves whenever a record is learned |
+| `t.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
 | `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
 
 A `hold.` receipt is written each time the view asks who keeps this node's persona: every
-linked peer is asked for the log's last record and the profile, with the frames above. A
+linked peer is asked for the log's last record (`ASK`) and what it holds of the profiles
+(threadstore's `LIST`). A
 receipt shows a peer offline as of when it last answered, and goes after 30 days, so a peer
 gone for good stops counting.
 
@@ -225,7 +226,8 @@ Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
   `keyOf` gives.
 - **Changes are the bundle's own.** Records and profiles are signed at `onHost`, from its
   view (`status`, `find`, `profile`, `copies`) or the operator (`keep`, which fetches the logs
-  and profiles of the given personas to hold and serve). No app call reaches them.
+  of the given personas, and what is new of every profile, to hold and serve). No app call
+  reaches them.
 
 ## On seedkernel and seedshell
 
@@ -233,7 +235,7 @@ Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
 | --- | --- |
 | Sign records | `identity/sign-hybrid` under the bundle's scope, on the node the record names |
 | Verify records | `identity/verify-hybrid` under the same scope, so only this bundle can, and other apps ask it |
-| Sign and verify profiles | `identity/sign` and `identity/verify` |
+| Profiles | threadstore and blobstore, under the bundle's scope and protocol |
 | A node's own key | `identity/hybrid-key` |
 | Ids and key hashes | `crypto/sha256` |
 | Storage | `fs/*`, scoped to the bundle |
