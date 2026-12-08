@@ -54,7 +54,7 @@ const alone = (n) => n.context({ rooms: [{ id: ROOM, name: "town", members: [n.m
 async function cleared(n, members) {
   const fs = n.apps.get("forum").fs;
   for (const k of await fs.list("")) await fs.delete(k);
-  await n.install(bundles.forum, { replaces: "forum" });
+  await n.install(bundles.forum);
   await n.context({ rooms: [{ id: ROOM, name: "town", members: members.map((m) => m.me) }] });
 }
 const titles = async (n, space) => (await forum(n, { op: "open", space })).threads.map((t) => t.title);

@@ -717,15 +717,18 @@ async function applyAppBundle(bundleBytes, peeked = peekBundle(bundleBytes), fre
 
 async function installApp(bundleBytes, peeked, fresh) {
   const { key } = peeked;
-  // Taking over a label takes its data too. Same author = upgrade; a different author's
-  // bundle under the same label needs explicit confirmation.
+  // Taking over a label takes its data and signing scope too, and the label stays its
+  // author's after a removal. The owner's bundle is an install or an upgrade; another
+  // author's is a handover, which the user confirms.
   const standing = installedApps.get(key);
+  const owner = shell.owner(key);
+  const handover = owner !== null && toHex(owner) !== toHex(peeked.authorPk);
   // An app goes in only once the app services it requires are served, and never takes a
   // service away from an app that stands on it.
   const refusal = installRefusal(peeked, installedApps.values(), standing ?? null);
   if (refusal) throw new Error(refusal);
-  if (standing && toHex(standing.authorPk) !== toHex(peeked.authorPk)
-      && !confirm(`Replace ${standing.name} ${standing.version} with ${peeked.name} ${peeked.version} ` +
+  const was = standing ? `${standing.name} ${standing.version}` : `the ${key} app this node had before`;
+  if (handover && !confirm(`Replace ${was} with ${peeked.name} ${peeked.version} ` +
         `by a different author (${toHex(peeked.authorPk).slice(0, 12)}…)?`)) {
     throw new Error("replacing an app from a different author was declined");
   }
@@ -753,8 +756,9 @@ async function installApp(bundleBytes, peeked, fresh) {
   let loaded;
   try {
     loaded = await shell.install(bundleBytes, {
-      // Replacing an installed label must be explicit (§12.4).
-      replaces: standing ? key : undefined,
+      // Only a handover names the label; the kernel refuses another author's bundle
+      // without it (§12.5).
+      replaces: handover ? key : undefined,
       // The guest's answer to a one-way peer frame is render bytes for this app's view; its
       // answer to a request is the peer's reply, and the view never sees it (§12.10).
       onInbound: (claim, from, answer, oneWay) => {

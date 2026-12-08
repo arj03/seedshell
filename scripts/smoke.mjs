@@ -216,6 +216,8 @@ try {
     },
   };
   const blob = signBundle(sodium, authorA, forgedManifest, forgedGuest, []);
+  // Consented, so the predicate a transport also passes admits it and the link rule decides.
+  consent(blob);
   await A.install(blob);
   throw new Error("forged transport bundle was admitted!");
 } catch (err) {
@@ -359,15 +361,15 @@ const parse = (r) => ({ type: r[0], from: toHex(r.slice(2, 34)), body: r.slice(3
 
 // 5b. the upgrade: a later build of chat replaces it under the same label on both shells,
 //     with no change to the shell — a new guest, module and view, driven through the same
-//     two ops. A bundle under a standing label says which slot it retires (`replaces`), as
-//     shell.js `applyAppBundle` does for one dropped over an app already installed.
+//     two ops. The author's own next version installs as it is, as shell.js
+//     `applyAppBundle` does for one dropped over an app already installed.
 try {
   const next = authorBundle(sodium, authorA, { ...chatSource, version: 2 });
   assert(digestOf(verifyBundle(sodium, next.blob)) !== digestOf(verifyBundle(sodium, chat.blob)), "a later build is another bundle");
   consent(next.blob);
-  chatApp = await A.install(next.blob, { replaces: chatKey });
+  chatApp = await A.install(next.blob);
   consent(next.blob);
-  chatAppB = await B.install(next.blob, { replaces: chatKey, onInbound: onChatInbound });
+  chatAppB = await B.install(next.blob, { onInbound: onChatInbound });
   assert(chatApp.manifest.version === 2 && A.resolve(CHAT_PROTO) === chatKey, "the later build holds the chat claim");
   // A replacement is a fresh realm: its guest is told the context again.
   await chatApp.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB)], [peerB])));
@@ -760,7 +762,7 @@ async function onHost(body) {
   // the slot's own, so nothing is left to be told, and nothing of the old build's remains.
   const next = gatedSource([NEXT_PROTO], 2);
   consent(next.blob);
-  const nextA = await A.install(next.blob, { replaces: "gated" });
+  const nextA = await A.install(next.blob);
   assert(/does not claim "gated\/smoke"/.test(await refusal(sendUnder(nextA, OWN_PROTO, "the old claim"))),
     "a replacement is refused the protocol its predecessor claimed");
   assert(await refusal(sendUnder(nextA, NEXT_PROTO, "the new claim")) === "", "and sends under the one it claims");

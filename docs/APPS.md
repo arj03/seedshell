@@ -316,7 +316,7 @@ node runs one chat app at a time, beside any apps that claim other ids. A second
 under the same `app` label **replaces** the first: accept a peer's Offer and their app
 becomes the one this node chats with. The author's own next version upgrades in one
 click; a different author's app asks first, because it takes over the label's data and
-signing scope along with the slot (seedkernel §12.4). One under a different label is
+signing scope along with the slot (seedkernel §12.5). One under a different label is
 refused while the first holds `chat`: remove the first to install it.
 
 ## Troubleshooting
