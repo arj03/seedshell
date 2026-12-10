@@ -22,6 +22,10 @@
 // fs-node) on a directory keeps every app's data across restarts. Each app reaches only its
 // own scope of it, so the same bundles over the same directory find their data again.
 //
+// It installs the shell app, as the page does, for one thing only: room proofs, which make
+// it a member of its rooms at the other end (peers.js). Contacts, offers and calls stay the
+// page's, so what else comes under the shell app's protocols is dropped.
+//
 // Node has no WebRTC, so all links stay relayed (§12.7). Needs Node 22+ for WebSocket.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,6 +45,8 @@ import {
   admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex,
 } from "../browser/app-api.js";
 import { Peers } from "../browser/peers.js";
+import { SHELL_OP_TELL, SHELL_PROTO } from "../browser/shell-app.js";
+import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "../browser/shell-bundle.js";
 
 export { toHex, fromHex };
 
@@ -105,8 +111,7 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
     for (const key of linkedWas) if (!peers.linked.has(key)) say(`${label(key)} is gone`);
   }
 
-  // Same gate as the page, a consent for each app named. No shell app is installed: what it
-  // carries, contacts, calls and offers, is the page's alone.
+  // Same gate as the page: the shell app by its pin, and a consent for each app named.
   const consents = new Set();
   const digest = (bytes) => genesisHash(sodium, bytes);
   const { shell } = await bootShell({
@@ -119,16 +124,27 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
         config: { linkIdleTimeoutMs: 0 },
       },
     },
-    admit: admitGate([], consents, digest),
+    admit: admitGate([{ author: SHELL_AUTHOR_HEX, app: SHELL_APP }], consents, digest),
   });
 
+  // Only room proofs are told: contacts are the page's.
+  let shellApp = null;
+  const tell = async (key, bytes) => {
+    if (!shellApp) return false;
+    const arg = new Uint8Array(32 + bytes.length);
+    arg.set(fromHex(key), 0);
+    arg.set(bytes, 32);
+    return (await shellApp.invoke(writeOp(SHELL_OP_TELL, arg)))[0] === 1;
+  };
   const peers = new Peers({
-    shell, identity, sodium,
-    // Contacts are the page's, so there is never a notice to tell.
-    tell: async () => false,
-    names,
+    shell, identity, sodium, tell, names,
     changed: () => { if (standing) onContext(); },
     onRefused: (name) => say(`the room ${name} is full`),
+  });
+  shellApp = await shell.install(shellBundleBytes(), {
+    onInbound: (claim, from, answer) => {
+      if (claim === SHELL_PROTO && answer.length > 0) peers.onNotice(toHex(from), answer);
+    },
   });
 
   return {

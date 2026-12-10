@@ -12,7 +12,7 @@ text, and an image it shows, are blobs, fetched when they are shown.
 
   | Space | Context | Read by |
   | --- | --- | --- |
-  | Room | `[1][room id 32]` | the room's members, as the relay lists them |
+  | Room | `[1][room id 32]` | the room's members, as the context says |
   | Circle | `[2][circle id 32]` | the circle's members, as the circles service says |
 
 - A **thread** is the lanes with its id: one per member who wrote in it, and one more for each

@@ -368,7 +368,8 @@ const shellApp = await shell.install(shellBundleBytes(), {
     if (answer.length === 0) return;
     if (claim === CALL_PROTO) void media.onSignal(toHex(from), answer);
     else if (claim === OFFER_PROTO) handleOffer(answer, toHex(from));
-    else onPageNotice(toHex(from), answer);
+    // Room proofs are the peers' (peers.js); the rest of shell/v1 is about contacts.
+    else if (!peers.onNotice(toHex(from), answer)) onPageNotice(toHex(from), answer);
   },
 });
 

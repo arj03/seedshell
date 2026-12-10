@@ -124,7 +124,7 @@ the body:
 | What it renders | |
 | --- | --- |
 | `[0][context JSON]` | The node's context (`context.js`). |
-| `[1][from 32][frame]` | A peer's frame, passed on only if the relay lists its sender in the room it names. |
+| `[1][from 32][frame]` | A peer's frame, passed on only if its sender is a member of the room it names. |
 
 An app that needs more than the pipe lists a guest file of its own behind it and sets
 `guest.peer` or `guest.view` again, handing the rest to `pipePeer` and `pipeView`. Jam's
@@ -156,7 +156,9 @@ prelude's `utf8Decode`, since its realm has no `TextDecoder`:
 ```
 
 It is the shell's to know and the same for every app: rooms are joined on the Network
-tab. Nicks are not the shell's: they are what the app serving `names` answers to the
+tab. A room's members are the keys the relay lists there that have proved to this node
+that they know the room's name, so a key the relay seats in a room of its own accord is
+none. Nicks are not the shell's: they are what the app serving `names` answers to the
 `names` op, if one is installed, and none otherwise. Any app may claim `names`, and no
 app needs it: an app reads nicks from the context, or calls the service itself. A contact's
 secret is never in it. A view hears it as
@@ -289,8 +291,8 @@ several rooms at once, so a room message names its room.
 
 **The guest** (`chat-app/guest.js`) does three things with a frame. Its own, from
 the view, it sends to the linked members of the frame's room, or to the one peer a direct
-frame names. A peer's it draws only if it is for this node: a room frame from someone the
-relay lists in that room, or a direct one addressed to this node. A frame of a type it
+frame names. A peer's it draws only if it is for this node: a room frame from a member of
+that room, or a direct one addressed to this node. A frame of a type it
 does not speak is not drawn. And either way it has the module draw the frame, and answers
 what was drawn: a peer's frame as a render, and the view's own as the answer to the call
 that sent it, which is the local echo.

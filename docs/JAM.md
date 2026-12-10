@@ -25,8 +25,8 @@ by their hash and so need no trust in whoever sent them.
 
 **The guest** is the room pipe (`guest-lib/room-pipe.js`), which reads the room of every
 frame: one its view *casts* goes to the linked members of the frame's room, one it *tells*
-goes to a single member, and a peer's frame is passed to the view only if the relay lists
-its sender in that room. `jam-app/guest.js` adds what a block is called. A BLOCK is hashed
+goes to a single member, and a peer's frame is passed to the view only if its sender is a
+member of that room. `jam-app/guest.js` adds what a block is called. A BLOCK is hashed
 on the way in, so its render (`[2][from 32][room 32][id 32][bytes]`) carries the id this
 node's own guest gave those bytes, never the one the sender claimed. The view also asks it
 to name the blocks of a file being added (`[3][bytes]`, answered with the id), so the two

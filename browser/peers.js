@@ -16,6 +16,9 @@
 //
 // The contact secret (§12.6.3) is 32 bytes that a caller who isn't a room-mate must present
 // to be answered at all. With none set, anyone can call.
+//
+// Who the relay lists in a room is only dialed. A room's members are those the room client
+// says proved its name (`onMate`), over shell/v1.
 
 import { OpArgs } from "seedkernel-wasm/op-frame";
 import { roomClient, roomId, roomSecret } from "seedrelay/rooms";
@@ -51,8 +54,8 @@ export class Peers {
     this.me = toHex(identity.publicKey);
     /** This node's nick, or "": the names app's word (`names`), not the shell's. */
     this.nick = "";
-    /** Joined rooms by name: `{ id, members }`, with the relay room id in hex and the
-     *  member keys the room client last reported. */
+    /** Joined rooms by name: `{ id, secret, listed, members }`, with the relay room id in
+     *  hex, the keys the relay lists, and the room-mates among them. */
     this.rooms = new Map();
     /** Contacts: key hex → contact secret, or null. */
     this.contacts = new Map();
@@ -86,10 +89,10 @@ export class Peers {
   /** Names of the joined rooms `key` is in. */
   roomsOf(key) { return [...this.rooms].filter(([, r]) => r.members.has(key)).map(([name]) => name); }
 
-  /** Everyone in any of our rooms. */
+  /** Everyone the relay lists in any of our rooms. */
   mates() {
     const mates = new Set();
-    for (const r of this.rooms.values()) for (const key of r.members) mates.add(key);
+    for (const r of this.rooms.values()) for (const key of r.listed) mates.add(key);
     return mates;
   }
 
@@ -138,8 +141,8 @@ export class Peers {
    *  else its contact secret) and the relay to dial through. Unwanted keys, or any key
    *  while we're on no relay, get an empty destination, so the transport won't dial them. */
   teach(key) {
-    const [room] = this.roomsOf(key);
-    const secret = room !== undefined ? this.rooms.get(room).secret : this.contacts.get(key);
+    const room = [...this.rooms.values()].find((r) => r.listed.has(key));
+    const secret = room !== undefined ? room.secret : this.contacts.get(key);
     void this.netOp(new OpArgs("addr").blob(fromHex(key)).blob(secret ?? EMPTY)
       .text(this.relay && this.wanted.has(key) ? `relay+${this.relay.origin}` : ""));
   }
@@ -223,8 +226,11 @@ export class Peers {
       // Closing the old client reports its rooms' members as leaving.
       this.relay?.client.close();
       const client = roomClient({
+        me: this.me,
         tell: async (bytes) => (await this.net(new OpArgs("tell").blob(bytes)))[0] === 1,
+        send: (key, bytes) => this.tell(key, bytes),
         onMember: (room, key, present) => this.onMember(room, key, present),
+        onMate: (room, key, present) => this.onMate(room, key, present),
         onRefused: (name) => {
           this.rooms.delete(name);
           this.onRefused(name);
@@ -265,7 +271,7 @@ export class Peers {
     if (this.rooms.has(name)) return false;
     const [id, secret] = await Promise.all([roomId(name), roomSecret(name)]);
     if (this.rooms.has(name)) return false;
-    this.rooms.set(name, { id, secret, members: new Set() });
+    this.rooms.set(name, { id, secret, listed: new Set(), members: new Set() });
     return true;
   }
 
@@ -300,11 +306,23 @@ export class Peers {
   onMember(room, key, present) {
     const r = this.rooms.get(room);
     if (!r || key === this.me) return;
-    if (present) { r.members.add(key); this.wanted.delete(key); }
-    else r.members.delete(key);
+    if (present) { r.listed.add(key); this.wanted.delete(key); }
+    else r.listed.delete(key);
     this.onRooms(false);
     this.sync([key]);
   }
+
+  /** The room client says `key` became or stopped being a member of `room`. */
+  onMate(room, key, present) {
+    const r = this.rooms.get(room);
+    if (!r) return;
+    if (present) r.members.add(key); else r.members.delete(key);
+    this.onRooms(false);
+    this.changed();
+  }
+
+  /** A shell/v1 notice from `from`: whether it was the room client's. */
+  onNotice(from, bytes) { return this.relay?.client.fromPeer(from, bytes) ?? false; }
 
   // ── contacts ───────────────────────────────────────────────────────────────
 
