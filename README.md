@@ -131,9 +131,12 @@ link** (`…/shell.html#room=<name>`) and a **Leave**. The relay sees a hash of 
 never the name.
 
 **Contacts.** A contact is a peer you link to by key, room or not: **Add peer** beside a
-room-mate, or under the Peers list with a contact link. **Remove peer** undoes it at both
-ends. The node's **contact secret** gates who may call it: a caller who shares no room
-with you must present it, and a wrong one is refused silently. **Copy contact link** gives
+room-mate, or under the Peers list with a contact link. A peer that adds you by your
+contact link is added back, since you gave it your secret; one you only share a room with,
+or any that adds an open node, is shown under Peers on the Network tab, and is your contact
+only once you press **Add back** there. **Remove peer**
+undoes it at both ends. The node's **contact secret** gates who may call it: a caller who
+shares no room with you must present it, and a wrong one is refused silently. **Copy contact link** gives
 `…#pk=<key>&s=<secret>`. Emptying the field makes the node public. Links carry what they
 share in the URL fragment, which browsers never send.
 

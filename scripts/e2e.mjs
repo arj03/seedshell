@@ -689,16 +689,25 @@ try {
   await waitFor("B: chat draws a room message from the app that replaced it", async () => (await logOf(B)).includes("and from its replacement"));
 
   // 8. a direct message, which makes its addressee a contact: the view asks the shell,
-  //    and the shell tells the other end
+  //    and the shell tells the other end. A met B in a room and holds no secret of B's, so
+  //    B is only told: A is not its contact, and gets nothing of B's, till B adds A too
   await view(A, "document.querySelector('#direct-list button').click()");
   await say(A, "psst, just you");
   await waitFor("B: chat draws A's direct message", async () => (await logOf(B)).includes("psst, just you"));
   await waitFor("A: B is a contact, as the view asked", async () => (await contactsOf(A)).includes(keyB));
-  await waitFor("B: and lists A as its peer too", async () => (await contactsOf(B)).includes(keyA));
-  // Each is gated by its key's own secret, and each now holds the other's, told over the
-  // link, so either can redial the other once they share no room.
+  await waitFor("B: the Network tab says A added it", async () =>
+    /added you as a peer/.test(await page(B, text("added-list"))));
   const ownSecret = (tab) => page(tab, "document.getElementById('contact-secret').value");
   const heldFor = async (tab, key) => JSON.parse(await contactsOf(tab))[key];
+  check(!(await contactsOf(B)).includes(keyA) && !(await heldFor(A, keyB)),
+    "B: an add from a room-mate does not make A its contact, nor give A its contact secret");
+  // Each is gated by its key's own secret. Once B adds A back, by the button beside what said
+  // A added it, each holds the other's, told over the link, so either can redial the other
+  // once they share no room.
+  await page(B, clickButton("added-list", "Add back"));
+  await waitFor("B: lists A as its peer once it adds it back, and the notice goes", async () =>
+    (await contactsOf(B)).includes(keyA) &&
+    (await page(B, "document.getElementById('added-list').hidden")));
   await waitFor("A and B: each holds the other's contact secret", async () =>
     /^[0-9a-f]{64}$/.test(await ownSecret(A)) && (await heldFor(A, keyB)) === (await ownSecret(B)) &&
     (await heldFor(B, keyA)) === (await ownSecret(A)));
@@ -993,12 +1002,30 @@ try {
   check(!(await contactsOf(A)).includes(stranger) && (await contactsOf(A)).includes(keyB), "A: and its contacts are as they were");
 
   // 23. A removes B as its peer, and hangs up right behind telling it. B still hears, over
-  //     the link A is closing, and neither lists the other any more.
-  await page(A, `[...document.querySelectorAll("#peer-list .peer-row")].find((li) => li.querySelector(".peer-row-name").title === "${keyB}")
-    .querySelectorAll("button")[1].click()`);
+  //     the link A is closing, and neither lists the other any more. Then A adds B again by
+  //     B's contact link, which carries B's contact secret, and so reaches B with no room: B
+  //     adds A back, since A shows it holds what B gave it. A removes B again, and B hears it.
+  const removePeer = (key) => `[...document.querySelectorAll("#peer-list .peer-row")]
+    .find((li) => li.querySelector(".peer-row-name").title === "${key}")
+    .querySelectorAll("button")[1].click()`;
+  await page(A, removePeer(keyB));
   await waitFor("B: is told A removed it, on the link A then closed", async () =>
     /removed you as a peer/.test(await page(B, text("shell-log"))));
-  await waitFor("neither lists the other as its peer", async () => !(await contactsOf(A)).includes(keyB) && !(await contactsOf(B)).includes(keyA));
+  const neither = async () =>
+    !(await contactsOf(A)).includes(keyB) && !(await contactsOf(B)).includes(keyA);
+  await waitFor("neither lists the other as its peer", neither);
+  const linkB = `#pk=${keyB}&s=${await ownSecret(B)}`;
+  await page(A, `document.getElementById('add-contact').value = '${linkB}';
+    ${click("add-contact-btn")}`);
+  await waitFor("B: adds A back, which reached it by B's contact link", async () =>
+    (await contactsOf(B)).includes(keyA));
+  await waitFor("A and B: each holds the other's contact secret again", async () =>
+    (await heldFor(A, keyB)) === (await ownSecret(B)) &&
+    (await heldFor(B, keyA)) === (await ownSecret(A)));
+  await page(A, removePeer(keyB));
+  await waitFor("B: is told A removed it again", async () =>
+    ((await page(B, text("shell-log"))).match(/removed you as a peer/g) ?? []).length === 2);
+  await waitFor("neither lists the other as its peer again", neither);
 
   // 24. a peer that has left a room is not called again. B joins A's room and the two link,
   //     each calling the other. B leaves. Then A looks for a peer that is not there, and is

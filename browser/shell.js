@@ -42,6 +42,7 @@ const contactCopyBtn = document.getElementById("copy-contact");
 const contactHint = document.getElementById("contact-hint");
 const relayStatus = document.getElementById("relay-status");
 const peerListEl = document.getElementById("peer-list");
+const addedListEl = document.getElementById("added-list");
 const appStatus = document.getElementById("app-status");
 const appPanel = document.getElementById("panel-app");
 const diagnostics = appPanel.querySelector("details.diagnostics");
@@ -355,7 +356,7 @@ try {
 
 function saveContacts() {
   kept.set("shell.contacts",
-    JSON.stringify(Object.fromEntries([...peers.contacts].map(([k, s]) => [k, s ? toHex(s) : ""]))));
+    JSON.stringify(Object.fromEntries([...peers.contacts].map(([k, s]) => [k, secretHex(s)]))));
 }
 
 // ─── boot the shell app ─────────────────────────────────────────────────
@@ -384,29 +385,40 @@ async function tellPage(peerId, notice) {
   return (await sendPage(SHELL_OP_TELL, peerId, notice))[0] === 1;
 }
 
-/** Handle a shell/v1 notice from `from`. Contact adds and removals are mirrored, so both
- *  ends agree on being peers. An add carries the sender's contact secret, over the
- *  authenticated link, so each end can redial the other once they share no room: the end
- *  that is added adds back, and tells its own in turn; the first end, already holding the
- *  contact, only takes the secret, so the exchange stops there. */
+/** Handle a shell/v1 notice from `from`. An add carries the sender's contact secret, over the
+ *  authenticated link, so each end can redial the other once they share no room. A peer is
+ *  made a contact only by this node's choice: the user's, or giving it this node's contact
+ *  secret, which its add shows it holds (`yours`), as one that came by this node's contact
+ *  link does. Such a peer is added back, and told this node's secret in turn; anyone else's
+ *  add is only shown, with Add back (`showAdded`), and gets nothing till the user adds it
+ *  back. An open node gave no secret, so anyone may call it, but nobody makes itself its
+ *  contact. A contact's add is answered with this node's secret, which the end that added
+ *  first is owed; the answer asks nothing back. A contact's removal is mirrored. */
 function onPageNotice(from, bytes) {
   let msg;
   try { msg = JSON.parse(new TextDecoder().decode(bytes)); } catch { return; }
-  if (typeof msg?.peer !== "boolean") return;
-  const theirs = typeof msg.secret === "string" && HEX32_RE.test(msg.secret) ? fromHex(msg.secret) : null;
-  if (msg.peer && !peers.contacts.has(from)) {
-    addContact(from, theirs);
-    shellPrint(`${peers.label(from)} added you as a peer.`, "sys");
-  } else if (msg.peer) {
-    const known = peers.contacts.get(from);
-    if (theirs && (!known || toHex(known) !== msg.secret.toLowerCase())) {
-      peers.addContact(from, theirs);
-      saveContacts();
-    }
-  } else if (peers.contacts.has(from)) {
+  const theirs = typeof msg?.secret === "string" && HEX32_RE.test(msg.secret)
+    ? msg.secret : null;
+  if (!peers.contacts.has(from)) {
+    if (msg?.peer !== true) return;
+    const secret = theirs && fromHex(theirs);
+    if (myContactSecret && msg.yours === toHex(myContactSecret)) {
+      addContact(from, secret);
+      shellPrint(`${peers.label(from)} added you as a peer.`, "sys");
+    } else showAdded(from, secret);
+    return;
+  }
+  if (msg?.peer === false) {
     removeContact(from, { tell: false });
     shellPrint(`${peers.label(from)} removed you as a peer.`, "sys");
+    return;
   }
+  const known = peers.contacts.get(from);
+  if (theirs && (!known || toHex(known) !== theirs)) {
+    peers.addContact(from, fromHex(theirs));
+    saveContacts();
+  }
+  if (msg?.peer === true) void tellPage(from, peerNotice(from)).catch(() => {});
 }
 
 const media = new MediaCalls({
@@ -1373,16 +1385,46 @@ const ownsBuffer = (bytes) => bytes.byteOffset === 0 && bytes.byteLength === byt
 // put in shared links.
 // ---------------------------------------------------------------------------
 
-/** Make `key` a contact (secret or null). It's told once linked, so it adds us back;
- *  `tell: false` when it told us first. */
-function addContact(key, secret, { tell = true } = {}) {
+/** Make `key` a contact (secret or null). It's told once linked, with this node's contact
+ *  secret, and adds this node back if it holds that secret already (`onPageNotice`). */
+function addContact(key, secret) {
   if (key === myPkHex) return;
-  if (!peers.contacts.has(key)) {
-    if (tell) untoldPeers.set(key, true); else untoldPeers.delete(key);
-  }
+  if (!peers.contacts.has(key)) untoldPeers.set(key, true);
   peers.addContact(key, secret);
   saveContacts();
   renderRoomList();
+  dropAdded(key);
+}
+
+// Peers that added this node and are not its contacts, on the Network tab: key hex → row.
+const addedRows = new Map();
+
+/** Show on the Network tab that `key` added this node, with Add back, which makes it a
+ *  contact with `secret`, the one its add carried, and Dismiss. One row a peer, which goes
+ *  once the peer is a contact. */
+function showAdded(key, secret) {
+  dropAdded(key);
+  const li = document.createElement("li");
+  li.className = "peer-row";
+  const name = document.createElement("span");
+  name.className = "peer-row-id";
+  name.textContent = peers.label(key);
+  name.title = key;
+  const said = document.createElement("span");
+  said.className = "peer-row-where";
+  said.textContent = "added you as a peer";
+  li.append(name, said, iconButton("Add back", () => addContact(key, secret)),
+    iconButton("Dismiss", () => dropAdded(key)));
+  addedRows.set(key, li);
+  addedListEl.append(li);
+  addedListEl.hidden = false;
+  if (!tabs.relay.btn.classList.contains("active")) tabs.relay.btn.classList.add("unread");
+}
+
+function dropAdded(key) {
+  addedRows.get(key)?.remove();
+  addedRows.delete(key);
+  addedListEl.hidden = addedRows.size === 0;
 }
 
 /** Remove contact `key` and tell it, unless it told us first. */
@@ -1398,10 +1440,17 @@ function removeContact(key, { tell = true } = {}) {
   void tellRemoved(key, before);
 }
 
-/** The shell/v1 notice that we added (true) or removed (false) a peer. An add carries this
- *  node's contact secret, none when it is open, so the peer can reach it without a room. */
-const peerNotice = (added) => new TextEncoder().encode(JSON.stringify(
-  added ? { peer: true, secret: myContactSecret ? toHex(myContactSecret) : "" } : { peer: false }));
+/** A contact secret in hex, "" for none. */
+const secretHex = (secret) => (secret ? toHex(secret) : "");
+
+/** The shell/v1 notice to `key` that we added (true) or removed (false) it, or, with no
+ *  `added`, the answer to its add. An add and an answer carry this node's contact secret,
+ *  none when it is open, so the peer can reach it without a room, and the peer's own as held
+ *  here (`yours`), which shows it this node holds what it gave. */
+const peerNotice = (key, added) => new TextEncoder().encode(JSON.stringify(added === false
+  ? { peer: false }
+  : { peer: added, secret: secretHex(myContactSecret),
+      yours: secretHex(peers.contacts.get(key)) }));
 
 /** Tell `key` we removed it, then hang up on peers in `before` no longer wanted. (A closing
  *  link still delivers what was sent first, §12.6.) If `key` isn't linked, the notice is
@@ -1409,7 +1458,7 @@ const peerNotice = (added) => new TextEncoder().encode(JSON.stringify(
 async function tellRemoved(key, before) {
   let told = false;
   try {
-    if (peers.linked.has(key)) told = await tellPage(key, peerNotice(false));
+    if (peers.linked.has(key)) told = await tellPage(key, peerNotice(key, false));
   } catch { /* not told: owed, below */ }
   if (!told && !peers.contacts.has(key)) untoldPeers.set(key, false);
   peers.hangUpUnwanted(before);
@@ -1420,7 +1469,7 @@ function tellPeers() {
   for (const [key, added] of [...untoldPeers]) {
     if (!peers.linked.has(key)) continue;
     untoldPeers.delete(key);
-    const told = tellPage(key, peerNotice(added)).catch(() => {});
+    const told = tellPage(key, peerNotice(key, added)).catch(() => {});
     // A removed peer that relinked is told again, then hung up on.
     if (!added) void told.then(() => peers.hangUpUnwanted([key]));
   }

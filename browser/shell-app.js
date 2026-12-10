@@ -2,8 +2,9 @@
 // peer's frame only reaches a bundle that claims its protocol (§12.10), so the shell needs a
 // bundle of its own to hold these three claims:
 //
-//   shell/v1   what a shell tells a peer about itself: `{ peer }` (it added
-//              or removed the peer as a contact).
+//   shell/v1   what a shell tells a peer about itself: `{ peer }` (it added or removed the
+//              peer as a contact), or no `peer`, the answer to a contact's add. A shell
+//              heeds them only from a contact, or an add showing its own contact secret.
 //   call/v1    call signaling. The media itself rides peer connections the page owns
 //              (media-rtc.js).
 //   offer/v1   a signed bundle offered to a peer. Nothing else could hold this claim, since
