@@ -189,10 +189,14 @@ blob (BLOBSTORE.md): `[n u8][nick, UTF-8][picture, a JPEG or nothing]`.
   posts its newest profile again in the new tree, which also tells its peers of the move.
 - **A nick is at most 32 characters,** and a picture a JPEG of at most 16 KB, cut down by the
   view.
-- **Every node keeps every profile tree it is offered,** whole, and syncs them as threadstore
-  does: a link costs a request naming each tree held, and brings only what is new. So a node
-  whose storage was cleared, or a new device restored from the phrase, gets its own profile
-  back from a peer it meets that kept it.
+- **A node keeps only the profile trees it has a reason to:** its own persona's, a linked
+  peer's or a contact's, one an app asked for (`profiles`) or a keeper (`keep`), and one it
+  holds already. Persona knows no app: circles and forum ask for the profiles of the members
+  and authors they draw, and that is the reason. Any other tree a peer offers is refused
+  (threadstore's `accepts`), so a peer cannot fill a node with personas it minted.
+- **A profile asked for and not held** is synced from the linked peers, the first time it is
+  asked for. A node whose storage was cleared, or a new device restored from the phrase, gets
+  its own profile back from a peer it meets that kept it.
 - **A persona of a node's own key has one too,** signed, kept and served as any other's. It
   lasts as long as the key: no phrase restores it.
 - **It is the persona's word,** not proof: anyone can call themselves anything, and the id is
@@ -212,11 +216,13 @@ PUSH      [0x31][id 32][from u32][n u16] n × [length u32][record]     one-way: 
 ```
 
 - **Each peer newly linked** is asked for this node's own log, to catch up or learn it moved
-  on, and for what is new of the profiles.
+  on, for its own log, so its profile is taken as a linked peer's, and for what is new of the
+  profiles kept here.
 - **A log is fetched** when an app asks for it (`fetch`), when a profile tree comes of a
   persona whose key is not held, and from where the log held ends when a rotation is pushed
   past it.
-- **A rotation is pushed** to the peers linked when it is signed.
+- **A rotation is pushed** to the peers linked when it is signed, and taken only of a log
+  held: a push of any other is dropped, so a peer cannot fill a node with personas it minted.
 
 ## Storage
 
@@ -250,7 +256,7 @@ Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
 | `fetch(id?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and answers the current key |
 | `keys(id)` | every node key the persona has had, by epoch |
 | `names()` | each persona's current node key with its nick |
-| `profiles(ids)` | the profiles held of these personas: nick and picture |
+| `profiles(ids)` | the profiles of these personas: nick and picture, fetched from linked peers when not held |
 
 - **Live and past questions use different calls.** `idOf` answers only for a current key: the
   question for a peer on a live link. Something signed earlier, under a key since rotated, is
@@ -262,8 +268,7 @@ Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
   `keyOf` gives.
 - **Changes are the bundle's own.** Records and profiles are signed at `onHost`, from its
   view (`status`, `find`, `profile`, `copies`) or the operator (`keep`, which fetches the logs
-  of the given personas, and what is new of every profile, to hold and serve). No app call
-  reaches them.
+  and profiles of the given personas, to hold and serve). No app call reaches them.
 
 ## On seedkernel and seedshell
 

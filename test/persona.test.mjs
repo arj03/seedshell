@@ -218,6 +218,25 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
 });
 
 
+test("a profile a peer offers of a stranger is kept only once an app asks for it", async () => {
+  const victim = await personaNode("victim", null, 0);
+  const peer = await personaNode("peer", null, 0);
+  const spammer = await personaNode("spammer", null, 0);
+  await link(peer, spammer);
+  await peer.context();
+  await spammer.context();
+  await setProfile(spammer, "spam");
+  await until(async () => (await names(peer))[spammer.me] === "spam", 8000, "the peer keeps spammer's profile");
+
+  await link(victim, peer);
+  await victim.context();
+  await peer.context();
+  assert.deepEqual(await names(victim), {}, "victim does not keep a third-party profile offered by peer");
+  const spamId = (await status(spammer)).self;
+  assert.deepEqual(await ask(victim, { op: "profiles", ids: [spamId] }),
+    { [spamId]: { nick: "spam", picture: null } }, "a profile asked for is fetched from a linked peer");
+});
+
 test("who keeps a persona: a peer that holds its history to the newest step, and its profile", async () => {
   const root = await rootOf(8);
   const a = await personaNode("a", root, 0);
@@ -226,9 +245,9 @@ test("who keeps a persona: a peer that holds its history to the newest step, and
   await a.context();
   await b.context();
   const copies = async (n) => JSON.parse(text(await n.ui("persona", new TextEncoder().encode(JSON.stringify({ op: "copies" })))));
-  // B has never asked for a's persona: nobody keeps it yet.
-  assert.deepEqual((await copies(a)).holders, []);
-  await ask(b, { op: "fetch", peer: a.me });
+  // Linked, b holds a's log, since each peer's own is asked for, and no profile yet.
+  const held = (await copies(a)).holders.map((h) => [h.peer, h.log, h.profile]);
+  assert.deepEqual(held, [[b.me, "current", false]]);
   await setProfile(a, "ann");
   await until(async () => (await names(b))[a.me] === "ann", 8000, "the pushed profile");
   const got = await copies(a);

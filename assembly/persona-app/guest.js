@@ -182,6 +182,28 @@ const profileKeyOf = async (id, ref, from) => {
   if (!keyOf(id, ref) && from) await askPeer(from, id);
   return keyOf(id, ref);
 };
+
+// Whose profile trees this node takes: its own persona's, a linked peer's or a contact's, one
+// an app or the keeper asked for, and one it holds already, taken for one of those. A peer can
+// offer any tree under PROFILES, so this stops it filling the node with personas it minted.
+const asked = new Set();  // persona ids, in hex, an app or the keeper asked for
+
+async function takesProfile(author) {
+  const mine = self?.id ?? idOf(myKey.subarray(0, ED));
+  const known = [...context.linked, ...context.contacts].map((k) => idOf(fromHex(k)));
+  return asked.has(toHex(author)) || [mine, ...known].some((id) => id && equal(id, author)) ||
+    (await store.authors(PROFILES)).some((id) => equal(id, author));
+}
+
+/** Take `ids` as asked for, and the first time one not held is, sync the linked peers. */
+async function askProfiles(ids) {
+  const fresh = ids.filter((h) => !asked.has(h));
+  for (const h of fresh) asked.add(h);
+  for (const h of fresh) {
+    if (!(await profileOf(fromHex(h)))) return await syncProfiles(context.linked.map(fromHex));
+  }
+}
+
 const store = Threadstore.open({
   protocol: PERSONA,
   // Who signs is what the logs here say; a persona not held is asked of the peer that sent it.
@@ -199,6 +221,7 @@ const store = Threadstore.open({
     },
     async after(id, a, b) { return a > b; },
   },
+  accepts: takesProfile,
   keeps: () => true,
   onPush: (peer, ctx) => equal(ctx, PROFILES) && syncProfiles([peer]),
 });
@@ -316,9 +339,10 @@ guest.peer = async (peer, frame) => {
     try {
       const r = new Reader(frame.subarray(1)), id = r.bytes(32).slice(), from = r.u32();
       const held = logs.get(toHex(id));
-      // A rotation past what is held here: the records between are asked of the sender.
+      // Only a log held here moves on, so a peer cannot push logs of personas it minted. A
+      // rotation past what is held: the records between are asked of the sender.
       if (held && from > held.records.length) await askPeer(peer, id);
-      else await takeLog(id, from, decodeRecords(r, r.u16()));
+      else if (held) await takeLog(id, from, decodeRecords(r, r.u16()));
     } catch {}
     return EMPTY;
   }
@@ -447,6 +471,7 @@ async function view(ask) {
   }
   if (ask.op === "keep") {
     const ids = [...new Set(Array.isArray(ask.ids) ? ask.ids.filter((h) => /^[0-9a-f]{64}$/.test(h)) : [])];
+    for (const h of ids) asked.add(h);
     await Promise.all(ids.flatMap((h) => context.linked.map((p) => askPeer(fromHex(p), fromHex(h)))));
     await syncProfiles(context.linked.map(fromHex));
     let held = 0;
@@ -462,10 +487,12 @@ async function view(ask) {
   throw new Error("persona: no such call");
 }
 
-/** Each peer newly linked, once while it stays linked, is asked for this node's persona's
- *  log, to catch up to its epoch or learn it moved on, and for the profiles it holds. */
+/** Each peer newly linked, once while it stays linked, is asked for its own log, for this
+ *  node's persona's, to catch up to its epoch or learn it moved on, and for the profiles. */
 guest.context = async (ctx, met) => {
   await load();
+  // Each peer's own log too, so the profile it offers is taken as a linked peer's.
+  await Promise.all(met.map((p) => askPeer(p, ZERO32)));
   if (self) {
     await Promise.all(met.map((p) => askPeer(p, self.id)));
     await standing();
@@ -523,9 +550,12 @@ async function onApp(app, body) {
   }
   if (ask.op === "names") return toJson(await names());
   if (ask.op === "profiles") {
+    const ids = [...new Set((Array.isArray(ask.ids) ? ask.ids.slice(0, 1024) : [])
+      .filter((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)))];
+    await askProfiles(ids);
     const out = {};
-    for (const h of Array.isArray(ask.ids) ? ask.ids.slice(0, 1024) : []) {
-      const p = typeof h === "string" && /^[0-9a-f]{64}$/.test(h) && (await profileOf(fromHex(h)));
+    for (const h of ids) {
+      const p = await profileOf(fromHex(h));
       if (p) { const { nick, picture } = profileJson(p); out[h] = { nick, picture }; }
     }
     return toJson(out);

@@ -107,13 +107,16 @@ guest then signs record 0 of a persona of that key, so it never makes one it mus
 Every entrypoint defers, so two nodes asking each other at once do not each hold their realm
 and wait out the deadline.
 
-A persona's **profile**, its nick and picture, is kept under `prof.<id>`, the newest by epoch
-and then time. Each peer newly linked is asked for the profiles it holds, a profile signed
-here is pushed to the linked peers, and one of this node's own persona at an earlier epoch is
-signed again by its current key once it is back. The guest claims the shell's `names` service
-too: the shell asks it at `onHost` `names`, and it answers each persona's current key with its
-nick, which the shell puts in every app's context. Circles and forum ask the `profiles` call
-for their views' names and pictures.
+A persona's **profile**, its nick and picture, is a threadstore tree under `profiles`, its body
+a blob; the newest counts, by epoch and then time. A node takes the profile trees of its own
+persona, a linked peer's or a contact's, those an app or a keeper asked for, and those it holds
+already (`accepts`); any other a peer offers is refused, so a peer cannot fill a node with
+personas it minted. A profile signed here is pushed to the linked peers, one asked for and not
+held is synced from them, and one of this node's own persona at an earlier epoch is signed
+again by its current key once it is back.
+The guest claims the shell's `names` service too: the shell asks it at `onHost` `names`, and
+it answers each persona's current key with its nick, which the shell puts in every app's
+context. Circles and forum ask the `profiles` call for their views' names and pictures.
 
 **Circles** (`circles-app/guest.js`) keeps the circles it is in under `c.<circle>`, its own knock
 while it waits under `j.<circle>`, and knocks peers sent it under `k.<circle>.<knock id>`. It
