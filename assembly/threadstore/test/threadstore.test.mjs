@@ -555,6 +555,17 @@ test("one key, the same length: another top is not taken, and is a fork when it 
   assert.deepEqual(await texts(w.reader, w.M, w.T), ["one", "two", "three"]);
 });
 
+test("one key, the same length, a longer lane: refused, the tree named alone", async () => {
+  const w = await started();
+  w.to(w.a);
+  await publish(w.a, [{ thread: w.T, body: enc("three") }]);
+  await sync(w.reader, w.a, [w.T]);
+  w.to(w.b);
+  await publish(w.b, [enc("other three"), enc("four")].map((body) => ({ thread: w.T, body })));
+  assert.match((await w.read())[0], /do not build the signed lane/);
+  assert.deepEqual(await texts(w.reader, w.M, w.T), ["one", "two", "three"]);
+});
+
 test("one key, shorter: ignored", async () => {
   const w = await started();
   w.to(w.a);
@@ -740,6 +751,39 @@ test("nothing a peer makes up is kept", async () => {
     assert.equal((await reader.store.posts(A, CTX)).length, 0, what);
   }
   assert.equal((await given(0)).r.faults.length, 0, "the answer as it was is taken");
+});
+
+test("an answer that only names the tree is held to the root the reader has", async () => {
+  const net = network();
+  const author = node(net, { name: "author" });
+  const T = (await publish(author, [{ thread: null, body: enc("hello") }])).posts[0].thread;
+  const A = await idOf(author);
+  /** A reader holding the log, given the lane with the byte at `at` (from the end if
+   *  negative) of the answer changed. */
+  const given = async (at) => {
+    const reader = node(net, { name: "named " + at });
+    clean(await reader.store.sync([author.key], CTX, "logs"));
+    net.rewrite = (answer) => {
+      const out = Uint8Array.from(answer);
+      out[at < 0 ? out.length + at : at] ^= 1;
+      return out;
+    };
+    const r = await reader.store.sync([author.key], CTX, [T]);
+    net.rewrite = null;
+    return { r, reader };
+  };
+  // The reply: more u8, trees u16, the root not sent, u8, then the tree: author 32, ref 4.
+  const changed = [["the author", 4], ["the ref", 4 + 34], ["a post", -2],
+    ["the hashes after", -1]];
+  for (const [what, at] of changed) {
+    const { reader } = await given(at);
+    assert.equal((await reader.store.posts(A, CTX)).length, 0, what);
+  }
+  const reader = node(net, { name: "named" });
+  clean(await reader.store.sync([author.key], CTX, "logs"));
+  const m = await measured(net, reader, () => sync(reader, author, [T]));
+  assert.deepEqual([m.sigs, (await reader.store.posts(A, CTX)).length], [0, 1]);
+  assert.ok(m.got < 1000, `${m.got} bytes: the lane, and not the root again`);
 });
 
 test("posts that do not build the signed lane are refused: a peer cannot reorder or leave out", async () => {

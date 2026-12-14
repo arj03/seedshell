@@ -451,7 +451,8 @@ const Threadstore = (() => {
         if (!lanes.length && !o.log) continue;
         const held = o.from === null ? null : await logOf(t);
         if (held && o.end < held.start) continue;     // nothing the asker could check
-        // An asker whose log ends at the root's count holds that root: the tree is only named.
+        // An asker whose log ends at the root's count holds a signed log to it, so the tree is
+        // only named, and the lanes must prove under the root the asker holds.
         const head = o.end === N ? concat([u8(0), treeId(t.author, t.ref)])
           : concat([u8(1), t.root.bytes]);
         let used = head.length + 3, log = null;
@@ -541,9 +542,9 @@ const Threadstore = (() => {
     }
 
     /** Take one tree's part of an answer from `r`: its root, or only its name where the asker
-     *  holds that root; the log held moved on from where it ends; then each lane on its own,
-     *  proven under the root held. A part under an older root than the one held brings
-     *  nothing. */
+     *  holds a signed log to its count; the log held moved on from where it ends; then each
+     *  lane on its own, proven under the root held. A part under an older root than the one
+     *  held brings nothing. */
     async function take(r, ctx) {
       const sent = r.u8() ? readRoot(r.bytes(SIGNED).slice()) : null;
       const author = (sent?.author ?? r.bytes(32)).slice(), ref = sent?.ref ?? r.u32();

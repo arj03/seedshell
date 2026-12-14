@@ -166,11 +166,12 @@ stands for each of that author's trees not named on its own.
   its log goes, and with `logs` wants every tree's log. Each tree with something to send is
   answered on its own: the root, the log from where the asker's ends, and each lane wanted
   from where the asker's ends, with its update's path. Where the asker's log ends at the
-  root's count it holds that root, so the tree is only named: a sync of "all" gets the root
-  with the log and not again with the lanes. A log or lane the asker holds none of
-  comes whole, or as its last `tail` items. The asker also names itself with ref
-  `0xffffffff`, so its own logs come too, whole where it holds none. A first read of a thread
-  is one round trip, and a lane held and not asked about stays where it is.
+  root's count it holds a signed log to there, so the tree is only named, and the lanes must
+  prove under the root the asker holds: a sync of "all" gets the root with the log and not
+  again with the lanes. A log or lane the asker holds none of comes whole, or as its last
+  `tail` items. The asker also names itself with ref `0xffffffff`, so its own logs come too,
+  whole where it holds none. A first read of a thread is one round trip, and a lane held and
+  not asked about stays where it is.
 - **A peer leaves a tree out** when its root is behind the asker's, when its copy of the log
   begins after the asker's ends, or when it has nothing asked for. It sends a lane only when
   it holds it to its update.
