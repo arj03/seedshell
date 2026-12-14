@@ -32,7 +32,8 @@
 //   READ    [context][tail u32][logs u8]
 //           [n u16] n × [tree][end u32]                          trees held, to where their logs go
 //           [k u16] k × [thread 32][j u16] j × [tree][end u32]   threads wanted, their lanes held
-//           → [more u8][t u16] t × one tree's part: ([root][has log u8][piece of updates]
+//           → [more u8][t u16] t × one tree's part: ([1][root], or [0][tree] where the
+//               asker's log ends at its count; [has log u8][piece of updates]
 //               [l u16] l × [thread 32][index u32][path][count u32][piece of posts])
 //   LIST    [every u8][context] → [n u32] n × [context][tree][thread 32, or zero: the log][start u32][end u32][count u32]
 //   OLDER   [context][tree][thread 32, or zero: the log][start u32][n u32] → [piece]
@@ -450,7 +451,10 @@ const Threadstore = (() => {
         if (!lanes.length && !o.log) continue;
         const held = o.from === null ? null : await logOf(t);
         if (held && o.end < held.start) continue;     // nothing the asker could check
-        let used = SIGNED + 3, log = null;
+        // An asker whose log ends at the root's count holds that root: the tree is only named.
+        const head = o.end === N ? concat([u8(0), treeId(t.author, t.ref)])
+          : concat([u8(1), t.root.bytes]);
+        let used = head.length + 3, log = null;
         if (held) {
           const from = Math.max(o.from, held.start);
           log = await pieceOf(held, t.peaks, from, N, maxAnswer - size - used);
@@ -468,7 +472,8 @@ const Threadstore = (() => {
           if ((more = piece.cut)) break;
         }
         if (!sent.length && !log) continue;
-        parts.push(concat([t.root.bytes, u8(log ? 1 : 0), log?.bytes ?? EMPTY, u16(sent.length), ...sent]));
+        parts.push(concat([head, u8(log ? 1 : 0), log?.bytes ?? EMPTY,
+          u16(sent.length), ...sent]));
         size += used;
       }
       return concat([u8(more ? 1 : 0), u16(parts.length), ...parts]);
@@ -535,18 +540,22 @@ const Threadstore = (() => {
       return out;
     }
 
-    /** Take one tree's part of an answer from `r`: its root; the log held moved on from where it
-     *  ends; then each lane on its own, proven under the root held. A part under an older root
-     *  than the one held brings nothing. */
+    /** Take one tree's part of an answer from `r`: its root, or only its name where the asker
+     *  holds that root; the log held moved on from where it ends; then each lane on its own,
+     *  proven under the root held. A part under an older root than the one held brings
+     *  nothing. */
     async function take(r, ctx) {
-      const root = readRoot(r.bytes(SIGNED).slice()), updates = r.u8() ? readPiece(r, readUpdate) : null, lanes = [];
+      const sent = r.u8() ? readRoot(r.bytes(SIGNED).slice()) : null;
+      const author = (sent?.author ?? r.bytes(32)).slice(), ref = sent?.ref ?? r.u32();
+      const updates = r.u8() ? readPiece(r, readUpdate) : null, lanes = [];
       for (let n = r.u16(); n > 0; n--) lanes.push({ thread: toHex(r.bytes(32)), index: r.u32(), path: readHashes(r), count: r.u32(), piece: readPiece(r, readRow) });
-      const { context, peer } = ctx, author = root.author.slice();
+      const { context, peer } = ctx;
       if (!(await accepts(author, context))) return;
       try {
-        await locked(prefix(author, root.ref, context), async () => {
-          const t = await load(author, root.ref, context), N = t.root ? t.root.count : -1, E = t.root ? t.end : -1;
-          if (root.count < N) return;
+        await locked(prefix(author, ref, context), async () => {
+          const t = await load(author, ref, context), N = t.root ? t.root.count : -1, E = t.root ? t.end : -1;
+          const root = sent ?? t.root;
+          if (!root || root.count < N) return;
           const c = await fs.get(`${await tagOf(t)}.c`), closed = c && { count: readU32(c, 0), top: c.subarray(4) };
           // A closed tree moves on only to where it was closed: before it, a stolen key could
           // sign a history of its own.

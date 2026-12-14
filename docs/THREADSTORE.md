@@ -150,7 +150,8 @@ request [type u8][body]; a context is [length u8][bytes]; a tree is [author 32][
 READ    [context][tail u32][logs u8]
         [n u16] n × [tree][end u32]                         trees held, to where their logs go
         [k u16] k × [thread 32][j u16] j × [tree][end u32]  threads wanted, their lanes held
-        → [more u8][t u16] t × ([root][has log u8][piece of updates]
+        → [more u8][t u16] t × ([1][root], or [0][tree] where the asker's log ends at its
+            count; [has log u8][piece of updates]
             [l u16] l × [thread 32][index u32][path][count u32][piece of posts])
 LIST    [every u8][context] → [n u32] n × [context][tree][thread 32, or zero: the log][start u32][end u32][count u32]
 OLDER   [context][tree][thread 32, or zero: the log][start u32][n u32] → [piece]
@@ -164,7 +165,9 @@ stands for each of that author's trees not named on its own.
 - **READ** reads what is new. The asker names every tree it holds in the context and how far
   its log goes, and with `logs` wants every tree's log. Each tree with something to send is
   answered on its own: the root, the log from where the asker's ends, and each lane wanted
-  from where the asker's ends, with its update's path. A log or lane the asker holds none of
+  from where the asker's ends, with its update's path. Where the asker's log ends at the
+  root's count it holds that root, so the tree is only named: a sync of "all" gets the root
+  with the log and not again with the lanes. A log or lane the asker holds none of
   comes whole, or as its last `tail` items. The asker also names itself with ref
   `0xffffffff`, so its own logs come too, whole where it holds none. A first read of a thread
   is one round trip, and a lane held and not asked about stays where it is.
@@ -271,11 +274,10 @@ checking, saving and every rule above are the driver's. What it builds from them
 - **Paths are always sent.** Each lane comes with its update's path, 32 B for each doubling
   of the log, 256 B at 256 updates, even when its log came in the same answer. It is most of
   what a whole author costs over its posts.
-- **The root comes twice to a sync of "all"** with one new post, a keeper's or not: with the
-  log, and again with the lane in the second read, 3.5 KB of about 7 KB.
-- **A fork at the same count goes unseen** unless the root is sent: a peer at the asker's
-  count sends nothing of that tree. The roots that prove a fork are not kept, and the author
-  is not shunned.
+- **A fork at the same count goes unseen.** A peer at the asker's count names the tree
+  without its root, and the lanes it sends do not prove under the asker's, as any made up
+  would not. Two devices that write under one key while apart make such a fork, and each
+  reader keeps whichever history it took first.
 - **A copy waits for a peer that reaches back.** A peer whose log begins after the asker's ends
   sends nothing of the tree, and "all" does not backfill a log held from past 0: the
   application does it with OLDER.

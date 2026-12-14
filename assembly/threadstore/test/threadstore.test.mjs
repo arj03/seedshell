@@ -231,7 +231,7 @@ test("goal post: a holder of 40 authors reads no tree that has nothing new", asy
   goal("nothing new, 40 authors in a thread", m, 1, 200, 0, 5);
   await publish(writers[0], [{ thread: T, body: said(40) }]);
   m = await measured(net, hub, () => sync(hub, writers[0], "all"));
-  goal("the hub of 40 takes one new post", m, 2, 8000, 1, 50);
+  goal("the hub of 40 takes one new post", m, 2, 4500, 1, 50);
 });
 
 test("a store refuses a state of another format", async () => {
@@ -408,7 +408,7 @@ test("goal post: a keeper's requests are the same however many lanes it keeps", 
     await publish(author, [{ thread: threads[1], body: enc("one more") }]);
     const one = await asks(net, keeper, author);
     assert.deepEqual([one.trips, one.sigs], [2, 1], "the log, then the lane it shows to have changed");
-    assert.ok(one.got < 8000, `${one.got} bytes for one new post: the root comes with the log, and again with the lane`);
+    assert.ok(one.got < 4500, `${one.got} bytes for one new post: the root comes with the log alone`);
     cost.push([still.sent, one.sent]);
     report.push(`${`keeper of ${n} lanes: sends`.padEnd(36)}${String(still.sent).padStart(15)} B for nothing new, ${one.sent} B for one post`);
   }
@@ -730,10 +730,11 @@ test("nothing a peer makes up is kept", async () => {
     net.rewrite = null;
     return { r, reader };
   };
-  // The reply: more u8, trees u16, then a root: author 32, ref 4, count 4, top 32, closes 40,
-  // then the signature; at its end the lane's last post, then the count of hashes after it.
-  for (const [what, at] of [["the author", 3], ["the count", 3 + 38], ["the top", 3 + 50], ["what it closes", 3 + 80],
-    ["the signature", 3 + 200], ["a post", -2], ["the hashes after", -1]]) {
+  // The reply: more u8, trees u16, then whether the root is sent, u8, and the root: author 32,
+  // ref 4, count 4, top 32, closes 40, then the signature; at its end the lane's last post,
+  // then the count of hashes after it.
+  for (const [what, at] of [["the author", 4], ["the count", 4 + 38], ["the top", 4 + 50], ["what it closes", 4 + 80],
+    ["the signature", 4 + 200], ["a post", -2], ["the hashes after", -1]]) {
     const { r, reader } = await given(at);
     assert.ok(r.faults.length, what + " is refused");
     assert.equal((await reader.store.posts(A, CTX)).length, 0, what);
