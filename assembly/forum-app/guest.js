@@ -63,22 +63,26 @@ const views = {
     const me = await store.names.self();
     return { me: toHex(me.id), spaces: await spaces() };
   },
-  async open({ space }) {
+  /** Catch up, and list the newest threads held: `count`, the threads the view shows, or a
+   *  page. Bodies missing are asked for again only as the list shows them. */
+  async open({ space, count = 0 }) {
     const ctx = await spaceArg(space);
-    await catchUp(ctx);
-    return await listed(space, ctx);
+    await catchUp(ctx, { bodies: [] });
+    return await listed(space, ctx, count);
   },
-  /** Take the next page of older threads: each member's newest not held yet. */
-  async older({ space }) {
-    const ctx = await spaceArg(space);
-    await olderThreads(ctx);
-    return await listed(space, ctx);
+  /** List a page more than the view shows, `count`: of the threads held, and once those run
+   *  out, of each member's newest not held yet, taken. */
+  async older({ space, count = 0 }) {
+    const ctx = await spaceArg(space), held = new Set();
+    for (const t of await store.threads(ctx)) if (t.held) held.add(toHex(t.thread));
+    if (held.size < count + PAGE) await olderThreads(ctx);
+    return await listed(space, ctx, count + PAGE);
   },
   /** Take the whole space from now on, not only its newest threads. */
-  async all({ space }) {
+  async all({ space, count = 0 }) {
     const ctx = await spaceArg(space);
     readAll.add(space);
-    return await views.open({ space });
+    return await views.open({ space, count });
   },
   async thread({ space, thread }) {
     const ctx = fromHex(space);
@@ -209,11 +213,18 @@ const views = {
   },
 };
 
-/** The space's threads as the view lists them, how many posts are unread, and whether there
- *  are older threads to take. */
-async function listed(space, ctx) {
-  const threads = await threadsOf(ctx);
-  return { space, threads, unread: await unread(ctx), older: await hasOlder(ctx),
+/** The space's newest `count` threads held, or a page, as the view lists them; how many posts
+ *  are unread; and whether there are older threads, held or to take. A body the list shows
+ *  that is missing is asked for again, and the list made anew when one comes. */
+async function listed(space, ctx, count) {
+  const all = await store.threads(ctx), n = Math.max(PAGE, count);
+  let page = await threadsOf(ctx, n, all);
+  const peers = page.missing.length ? await linkedKeys(ctx) : [];
+  if (peers.length && (await blobs.fetch(peers, ctx, page.missing, { pinned: true })).size) {
+    page = await threadsOf(ctx, n, all);
+  }
+  const { threads, more } = page;
+  return { space, threads, unread: unread(all), older: more || (await hasOlder(ctx, all)),
     keys: await keysFor(threads.map((t) => t.author)) };
 }
 

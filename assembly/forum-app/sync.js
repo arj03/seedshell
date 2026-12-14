@@ -140,11 +140,11 @@ async function olderThreads(ctx, peers = null) {
   }
 }
 
-/** Whether the space has threads not taken here: the logs held show them, or a log is held
- *  from past its start. */
-async function hasOlder(ctx) {
-  const held = await heldThreads(ctx);
-  if ((await store.threads(ctx)).some((t) => !held.has(toHex(t.thread)))) return true;
+/** Whether the space has threads not taken here: the logs held show them, `all` being
+ *  `store.threads`, or a log is held from past its start. */
+async function hasOlder(ctx, all) {
+  const held = new Set(all.filter((t) => t.held).map((t) => toHex(t.thread)));
+  if (all.some((t) => !held.has(toHex(t.thread)))) return true;
   return (await store.logs(ctx)).some((l) => l.start > 0);
 }
 
@@ -152,8 +152,10 @@ async function hasOlder(ctx) {
  *  named in `wanted` (hex) too: first the end of each member's log, which names its newest
  *  threads, then the lanes of those to take. A space read whole, or kept by a keeper, takes
  *  every log and every lane they show instead. Bodies missing are asked for again, of the
- *  threads wanted where some are named. Answers whether anything came. */
-async function catchUp(ctx, { peers = null, wanted = [] } = {}) {
+ *  threads `bodies` names (hex), by default those wanted where some are named, else of all.
+ *  Answers whether anything came. */
+async function catchUp(ctx, options = {}) {
+  const { peers = null, wanted = [], bodies = wanted.length ? wanted : null } = options;
   const sources = peers ?? (await linkedKeys(ctx));
   const keeps = await keepsAll(ctx), whole = keeps || readAll.has(toHex(ctx));
   let came = whole ? await read(ctx, sources, "all") : !!(await store.sync(sources, ctx, "logs", { tail: LOG_TAIL })).changed.length;
@@ -173,8 +175,8 @@ async function catchUp(ctx, { peers = null, wanted = [] } = {}) {
     came = (threads.length > 0 && (await read(ctx, sources, threads.map(fromHex)))) || came;
   }
   // Any body still missing, whose fetch failed before, or of posts read back: asked again, in
-  // the threads wanted alone when some are named and nothing was read back.
-  const retry = wanted.length && !back ? new Set(wanted) : null;
+  // the threads `bodies` names alone, unless something was read back.
+  const retry = back ? null : bodies && new Set(bodies);
   if ((await fetchBodies(ctx, sources, retry)) > 0) came = true;
   return came;
 }

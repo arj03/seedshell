@@ -147,14 +147,73 @@ const snippetOf = (p) => {
   return nl < 0 ? "" : text.slice(nl + 1).replace(/\s+/g, " ").trim().slice(0, 160);
 };
 
-/** The space's threads, newest first: each with its start post's title and the start of its
- *  text, whether it has an image, its newest time, how many posts it shows and how many
- *  members wrote them. A thread whose start is not held is left out. */
-async function threadsOf(ctx) {
-  const out = [];
-  for (const [k, all] of await byThread(ctx)) {
-    const time = Math.max(...all.map((p) => p.time)), thread = fromHex(k);
-    const posts = inThread(all), start = posts.find((p) => equal(p.id, thread));
+/** How many threads a page of the list shows. */
+const PAGE = 30;
+
+/** The space's newest `count` threads held, newest first, from `all`, `store.threads(ctx)`:
+ *  each with its start post's title and the start of its text, whether it has an image, its
+ *  newest time, how many posts it shows and how many members wrote them. Answers them, whether
+ *  more are held (`more`), and the hashes of the bodies they show that are not held
+ *  (`missing`). A thread whose start is not held is left out, so a page may show fewer.
+ *  Each tree's log names its threads newest first, so the trees' lanes are read in that order,
+ *  a share of the page at a time, and merged by the time of their last post until the page is
+ *  full: what a page costs does not grow with the space. */
+async function threadsOf(ctx, count, all) {
+  const trees = new Map();              // author.ref -> { author, ref, holds, queue, ready }
+  for (const t of all) {
+    if (!t.held) continue;
+    const k = `${toHex(t.author)}.${t.ref}`;
+    if (!trees.has(k)) {
+      trees.set(k, { author: t.author, ref: t.ref, holds: new Set(), queue: [], ready: [] });
+    }
+    trees.get(k).holds.add(toHex(t.thread));
+    trees.get(k).queue.push(toHex(t.thread));
+  }
+  const read = new Map();               // `${tree}|${thread}` -> the posts of that lane
+  const readLanes = async (k, tree, threads) => {
+    const got = await store.posts(tree.author, ctx, threads.map(fromHex));
+    const byT = grouped(got.filter((p) => p.ref === tree.ref));
+    for (const th of threads) read.set(`${k}|${th}`, byT.get(th) ?? []);
+  };
+  // A tree's newest lane not merged yet, { thread, time }, read a share of the page at a time.
+  const share = Math.ceil((count + 1) / Math.max(1, trees.size));
+  const next = async (k, tree) => {
+    if (!tree.ready.length && tree.queue.length) {
+      const threads = tree.queue.splice(0, share);
+      await readLanes(k, tree, threads);
+      for (const th of threads) {
+        const time = Math.max(...read.get(`${k}|${th}`).map((p) => p.time));
+        tree.ready.push({ thread: th, time });
+      }
+    }
+    return tree.ready[0];
+  };
+  const picked = new Set();
+  while (picked.size <= count) {
+    let from = null;
+    for (const [k, tree] of trees) {
+      const head = await next(k, tree);
+      if (head && (!from || head.time > from.ready[0].time)) from = tree;
+    }
+    if (!from) break;
+    picked.add(from.ready.shift().thread);
+  }
+  const page = [...picked].slice(0, count);
+  for (const [k, tree] of trees) {
+    const lacking = page.filter((th) => tree.holds.has(th) && !read.has(`${k}|${th}`));
+    if (lacking.length) await readLanes(k, tree, lacking);
+  }
+  const out = [], missing = [];
+  for (const k of page) {
+    const held = [...trees.keys()].flatMap((t) => read.get(`${t}|${k}`) ?? []);
+    const time = Math.max(...held.map((p) => p.time)), thread = fromHex(k);
+    // Only the start's body is shown, as its newest edit has it: only those bodies are read.
+    const edit = (p) => p.kind === EDIT && equal(p.parent.id, thread);
+    const shows = await bodiesHeld(ctx, held.filter((p) => equal(p.id, thread) || edit(p)));
+    const dead = new Set(deletedIn(held).map((p) => toHex(p.link)));
+    const lost = (p) => p.blen && !p.body && !dead.has(toHex(p.link));
+    missing.push(...shows.filter(lost).map((p) => p.bodyHash));
+    const posts = inThread(held), start = posts.find((p) => equal(p.id, thread));
     if (!start) continue;
     out.push({
       thread: k, title: titleOf(start), snippet: snippetOf(start), image: !start.deleted && !!readBody(start.body).image,
@@ -162,10 +221,9 @@ async function threadsOf(ctx) {
       author: toHex(start.author), time, posts: posts.length, authors: new Set(posts.map((p) => toHex(p.author))).size,
     });
   }
-  return out.sort((a, b) => b.time - a.time);
+  return { threads: out.sort((a, b) => b.time - a.time), more: picked.size > count, missing };
 }
 
-/** How many posts the logs held show in lanes not held here: those not read. */
-async function unread(ctx) {
-  return (await store.threads(ctx)).reduce((n, t) => (t.held ? n : n + t.count), 0);
-}
+/** How many posts the logs held show in lanes not held here, `all` being `store.threads`:
+ *  those not read. */
+const unread = (all) => all.reduce((n, t) => (t.held ? n : n + t.count), 0);

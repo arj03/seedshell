@@ -1,9 +1,9 @@
 // Forum's view: the threads of a space, one thread's posts as a tree of replies, and what
 // this node writes in it: threads and replies, each with an image if it likes, and edits and
-// deletions of its own posts. A space shows each member's newest threads, then a page older
-// at each "Older threads", until "Show all" takes the whole space. Authors are named by their
-// persona's profile, nick and
-// picture, which the guest asks of the persona service.
+// deletions of its own posts. A space lists its newest threads held, a page more at each
+// "Older threads", taken from members once those held run out, until "Show all" takes the
+// whole space. Authors are named by their persona's profile, nick and picture, which the
+// guest asks of the persona service.
 // It speaks JSON to its guest (forum/guest.js), which keeps the posts and syncs them; a
 // render `[2][{ changed: space }]` says a member's push changed a space, which is redrawn.
 // The emoji picker is jam's, and images are cut down as chat's are (view-lib/view.js).
@@ -84,17 +84,22 @@ function pane(name) {
   for (const p of ["threads-pane", "start-pane", "thread-pane", "copies-pane"]) $(p).hidden = p !== name;
 }
 
+/** How many threads the list shows, and of which space: listed again as many, at least. */
+let listing = { space: null, count: 0 };
+const shown = () => (listing.space === space ? listing.count : 0);
+
 async function showThreads() {
   if (!space) return;
   open = null;
-  const opened = await ask({ op: "open", space });
+  const opened = await ask({ op: "open", space, count: shown() });
   await loadProfiles(opened.threads.map((t) => t.author));
   pane("threads-pane");
   showOpened(opened);
 }
 
 /** Draw a space's threads, a card each, and how much of the space is not read yet. */
-function showOpened({ threads, unread, older }) {
+function showOpened({ space: listed, threads, unread, older }) {
+  listing = { space: listed, count: threads.length };
   $("older").hidden = !older;
   $("older-text").textContent = !older ? ""
     : unread ? `Showing the newest threads; ${unread} post${unread === 1 ? " in an older one is" : "s in older ones are"} not read.`
@@ -428,7 +433,7 @@ $("copies-back").addEventListener("click", () => run(showThreads));
 $("back").addEventListener("click", () => run(showThreads));
 /** Take more of the space, `op` "older" or "all", and draw its threads again. */
 const more = (op) => run(async () => {
-  const opened = await ask({ op, space });
+  const opened = await ask({ op, space, count: shown() });
   await loadProfiles(opened.threads.map((t) => t.author));
   showOpened(opened);
 });
