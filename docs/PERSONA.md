@@ -20,6 +20,25 @@ and which persona a key belongs to.
 - The **epoch** is the number of rotations: epoch e's key is the one record e names.
 - The **recovery phrase** gives the seed of every epoch's key, one way only. A node holds only
   its own epoch's seed, and the phrase is kept on no node.
+- **Recovery needs a surviving witness.** The phrase gives the persona's id and its keys, but
+  not its log, which says which epoch is current, or anything the persona signed. A new device
+  gets those from a linked peer or keeper that holds them; with no witness, only a persona
+  never used elsewhere can start from its phrase, and a persona that has moved cannot be picked
+  up again.
+- **Freshness is witnessed, never proven.** A log proves the records in it, never that no
+  later record exists elsewhere: an older valid log is only a prefix. What a node can show is
+  the newest valid log it has seen. A new device takes the longest valid log the linked peers
+  and keepers give it, and a rotation is pushed to the peers linked. A receipt (`hold`) says
+  what a peer held when it answered, never that nothing newer exists. Staleness is bounded by
+  who is asked and what they kept, not by proof.
+- **A retired key cannot add.** Once a node knows a persona's current epoch is n, it refuses
+  any new object signed at an earlier epoch: no new tree, post, profile, knock or other record,
+  whoever delivers it. Earlier epochs remain history, verified with `keyOf(id, epoch)`. A later
+  epoch seals the old epoch's head where it inherits it (threadstore's `closes`), and old-epoch
+  data is taken as history only up to that seal; a node taking its own persona back may first
+  fetch its own old-epoch trees to close them. Apps ask the persona service's
+  `admit(id, epoch)` before taking a new object. Holders and keepers are witnesses in both
+  senses: they hold the log and history, and they refuse to extend a retired key.
 
 This is pre-rotation, as in KERI. Only whoever shows the key the last record committed to can
 rotate, and that key has never been shown, so a thief holding the current key cannot. The
@@ -84,12 +103,15 @@ randomized, so a node that lost its log and signs its record again before it fet
 makes the same record with another signature, and that is no fork. The copy held stands.
 
 **Rotating:**
-1. On the new device, the phrase gives the persona id. The log, fetched from any linked peer,
-   gives the current epoch n − 1.
+1. On the new device, the phrase gives the persona id, and the log, fetched from a surviving
+   peer or keeper that the device is linked to, gives the current epoch n − 1. With no such
+   witness the device waits and cannot rotate.
 2. The new node boots with `seed_n`.
 3. Its persona bundle signs record n, naming its own key and `H(K(n+1))`, and pushes it to the
    peers linked.
 4. It fetches back what the persona wrote, each before it writes in it again.
+5. Peers that learn of the rotation retire the old epoch: they refuse anything new signed at
+   it, and keep what it signed before as history.
 
 A planned move to a new device is the same steps, and so is a routine rotation that only
 limits how long one key is in use.
@@ -106,8 +128,8 @@ default because it needs nothing else. The alternatives:
 
 | Case | What happens |
 | --- | --- |
-| A device is lost | The user boots a new device from the phrase at the next epoch and rotates. Everything naming the persona follows. |
-| A node key is stolen | The thief can act as the persona until it rotates. After that the key is no longer current. The thief cannot rotate: the next key has never been shown, and the device holds nothing that gives it. |
+| A device is lost | The user links a new device to a surviving peer or keeper holding the log, boots it from the phrase at the next epoch and rotates. Everything naming the persona follows. |
+| A node key is stolen | The thief can act as the persona until it rotates and peers learn of it. Once they know the new epoch, they refuse any new object signed at the old one. The thief cannot rotate: the next key has never been shown, and the device holds nothing that gives it. |
 | The phrase is stolen | The persona is stolen: the thief can derive every future key. If thief and owner rotate to different keys, the two records at one index prove it and freeze the persona. If the thief only copies the owner's next key, nothing shows it. The owner starts a new persona. |
 | The phrase is lost | The persona can no longer rotate. It goes on working on the current device, and is frozen once that device is lost. The user should start a new persona while the device still works. |
 | A node key is named by two personas | Only that key's holder could have signed both, so the two prove the key misused or stolen. `idOf` answers neither persona for it. |
@@ -133,10 +155,20 @@ impossible.
 ## What a stolen key signed
 
 A rotation does not say which of the old key's signatures were honest: a thief holding the
-old key can go on signing at the old epoch, and the log cannot tell those from the persona's
-own. Each structure the persona signs draws that line for itself. What persona gives it is
-the epoch: a signed object names the epoch whose key signed it, and `keyOf` answers that
-epoch's key.
+old key can sign at the old epoch, and the log cannot tell those signatures from the
+persona's own. The line is drawn at admission, by every node that has learned the rotation:
+
+- **No retired epoch makes new state.** A signed object names the epoch whose key signed it;
+  `keyOf(id, epoch)` gives that key for verifying history. Once the author's current epoch is
+  known to be later, a new tree, post, profile, knock or other record at the old epoch is
+  refused, whichever peer or keeper delivers it.
+- **A seal bounds what is inherited.** What a new epoch takes from an old one is the head it
+  closes (`closes` in threadstore: the old key, count and top). The old tree is frozen there:
+  a reader takes no other root of it, and the old key adds nothing past it.
+- **A node that has not learned of the rotation cannot refuse; once it learns, it does.**
+  Rotations are pushed to linked peers, and a peer answered as stale may still hold old-epoch
+  content from before it learned. There is no proof of when the old key signed: history is
+  what was admitted before the rotation, or is under a seal, and nothing else.
 
 The line is not in the rotation record. A record naming a position in everything the persona
 signed would grow with every app, and would tell anyone who fetches the log which apps it
@@ -160,7 +192,7 @@ blob (BLOBSTORE.md): `[n u8][nick, UTF-8][picture, a JPEG or nothing]`.
 - **Every node keeps every profile tree it is offered,** whole, and syncs them as threadstore
   does: a link costs a request naming each tree held, and brings only what is new. So a node
   whose storage was cleared, or a new device restored from the phrase, gets its own profile
-  back from whoever it meets.
+  back from a peer it meets that kept it.
 - **A persona of a node's own key has one too,** signed, kept and served as any other's. It
   lasts as long as the key: no phrase restores it.
 - **It is the persona's word,** not proof: anyone can call themselves anything, and the id is
@@ -202,7 +234,8 @@ A `hold.` receipt is written each time the view asks who keeps this node's perso
 linked peer is asked for the log's last record (`ASK`) and what it holds of the profiles
 (threadstore's `LIST`). A
 receipt shows a peer offline as of when it last answered, and goes after 30 days, so a peer
-gone for good stops counting.
+gone for good stops counting. It is evidence of at least the record it named, not that no
+newer one exists elsewhere.
 
 ## The service
 
@@ -211,6 +244,7 @@ Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
 | Call | Answer |
 | --- | --- |
 | `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch |
+| `admit(id, epoch)` | true if that epoch is its current one, false if not, null if its log is not held here |
 | `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
 | `version()` | a count that moves whenever this node learns a record |
 | `fetch(id?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and answers the current key |
@@ -220,7 +254,9 @@ Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
 
 - **Live and past questions use different calls.** `idOf` answers only for a current key: the
   question for a peer on a live link. Something signed earlier, under a key since rotated, is
-  checked by epoch with `keyOf`, or against `keys`.
+  checked by epoch with `keyOf`, or against `keys`. `admit(id, epoch)` is the admission check
+  for new objects: true when that epoch is current, false when it is not (a retired key, or a
+  future one), and null when the log is not held here.
 - **An app checks its own signatures.** What an app signs is signed by the node key under the
   app's own scope, so the app checks it with its own `identity/verify-hybrid` against the key
   `keyOf` gives.
@@ -248,13 +284,21 @@ no change for personas: every record is signed by a node with its own key.
 
 ## Open questions
 
-- **Reaching someone after a recovery.** The phrase gives the persona id, and any linked peer
-  can serve the log. What the new device lacks is a first link: whoever it knew was on the
-  lost device.
+- **Reaching a surviving witness after a recovery.** The phrase gives the persona id and lets
+  a new device check a log, but it gives neither the log, the current epoch, nor a link to
+  whoever holds them. The new device needs a first link, by a room or a saved contact link, to
+  a peer or keeper that knows the persona; without one it waits, and cannot recover a persona
+  that has moved or any of its data from the phrase alone.
 - **Learning of a rotation quickly.** A rotation is pushed to the peers linked when it is
   signed. Any other node learns of it only when it sees a signed object naming a newer epoch,
   or fetches the log. Pushing the record to each peer linked later, while the rotation is
-  recent, would close that.
+  recent, would close that. Until a node learns, it cannot refuse old-epoch additions; once it
+  learns, the retired-key rule applies.
+- **Unsealed old history after a rotation.** A node that knows an author's later epoch refuses
+  an old-epoch tree unless the author is recovering its own history or a later key closed it.
+  A context the author never writes in after rotating keeps its old tree unsealed, so a node
+  new to it cannot take that author's old posts there. Sealing known contexts at rotation, or
+  importing old trees read-only, is open.
 - **Bundle authors as personas.** Admission keys on a bundle author's id, so a rotated author
   has to be admitted again. An embedder could feed persona logs into its admission policy,
   which keeps lineage out of the kernel's install path.

@@ -178,6 +178,10 @@ async function ownPersona() {
 // [n u8][nick, UTF-8][picture, a JPEG or nothing]. The newest counts: of the latest key's
 // tree, then the latest, so a rotation outranks whatever the old key signs.
 
+const profileKeyOf = async (id, ref, from) => {
+  if (!keyOf(id, ref) && from) await askPeer(from, id);
+  return keyOf(id, ref);
+};
 const store = Threadstore.open({
   protocol: PERSONA,
   // Who signs is what the logs here say; a persona not held is asked of the peer that sent it.
@@ -187,9 +191,11 @@ const store = Threadstore.open({
       if (!k || !equal(k.key, myKey)) throw new Error("this node does not hold its persona's key");
       return { id, ref: k.epoch, key: myKey };
     },
-    async keyOf(id, ref, from) {
-      if (!keyOf(id, ref) && from) await askPeer(from, id);
-      return keyOf(id, ref);
+    keyOf: profileKeyOf,
+    async admit(id, ref, from) {
+      const cur = await profileKeyOf(id, null, from);
+      if (!cur) return null;
+      return logs.get(toHex(id))?.frozen === null && cur.epoch === ref;
     },
     async after(id, a, b) { return a > b; },
   },
@@ -499,6 +505,11 @@ async function onApp(app, body) {
   const ask = fromJson(body);
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
   if (ask.op === "keyOf") return toJson(keyJson(keyOf(id, ask.epoch ?? null)));
+  if (ask.op === "admit") {
+    const log = id && logs.get(toHex(id));
+    if (!log || !log.records.length) return toJson(null);
+    return toJson(log.frozen === null && ask.epoch === lastOf(log));
+  }
   if (ask.op === "idOf") { const found = idOf(peer); return toJson(found ? toHex(found) : null); }
   if (ask.op === "version") return toJson(version);
   if (ask.op === "fetch") {

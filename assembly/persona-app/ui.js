@@ -20,17 +20,18 @@ const STATES = {
   own: ["This browser's own persona",
     "It has no recovery phrase: it lasts as long as this browser keeps its key, and nothing " +
     "restores it anywhere else. Create one from 12 words you write down for a persona you can " +
-    "restore on any device."],
+    "restore on another device, with a linked peer or keeper that holds its history."],
   current: [null,
     "It comes from your recovery phrase: this persona, with its nick and picture, can be " +
-    "restored on this browser or any other."],
+    "restored on this browser or another when a linked peer or keeper holds its history and " +
+    "profile."],
   waiting: [null, "Waiting for the persona's history from a peer before this browser can take it over: join a room with someone who has met you."],
   rotated: [null, "The persona has moved on to a newer key, on another device: this browser's key no longer counts for it."],
   conflict: [null, "Another device holds the persona at this same step: the phrase was used twice. Restore it here and move it to the next one."],
   frozen: [null, "The persona's history forked, which proves the phrase was stolen: it is frozen, and counts for nothing now."],
   refused: [null, "The persona app refused to sign this browser's record."],
 };
-const PROFILE_NOTE = "What peers and every app call you. Your persona's key signs it and your peers keep it, so it comes back after a reload or on a new device. It is your own word, not proof of who you are.";
+const PROFILE_NOTE = "What peers and every app call you. Your persona's key signs it and your peers keep it, so it comes back after a reload or, on a new device, from a peer that kept it. It is your own word, not proof of who you are.";
 
 let status = null;
 /** The phrase being shown or typed, once derived: `{ words, root, created }`. */

@@ -3,7 +3,7 @@
   "api": 3,
   "name": "Persona",
   "version": "v2",
-  "description": "names that outlive keys: made and restored from a recovery phrase, with a nick and a picture, kept, checked and served to the other apps",
+  "description": "names that outlive keys: made from a recovery phrase and restored with it by a linked peer or keeper that holds the history, with a nick and a picture, kept, checked and served to the other apps",
   "protocols": ["persona"],
   "services": ["persona", "names"],
   "requires": ["_net", "identity", "fs"],

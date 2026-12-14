@@ -168,17 +168,29 @@ async function makeKnock(circle) {
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_KNOCK, body])]);
 }
 
+/** Whether a knock's epoch is still its joiner's current one. A knock already accepted is
+ *  checked as history; a new one is refused once its joiner has rotated. */
+async function knockCurrent(k, from = null) {
+  for (const p of [...(from ? [from] : []), ...linked(), null]) {
+    const ok = await store.names.admit(k.joiner, k.epoch, p).catch(() => null);
+    if (ok !== null) return ok === true;
+  }
+  return false;
+}
+
 /** Whether a knock is its joiner's: signed by the key the joiner had at its epoch. A key not
- *  known here is asked of `from`, then of the linked peers. */
-async function knockValid(k, from = null) {
+ *  known here is asked of `from`, then of the linked peers. With `live`, a knock at a retired
+ *  epoch is refused. */
+async function knockValid(k, from = null, live = false) {
   const h = toHex(k.id);
-  if (verified.has(h)) return true;
+  if (verified.has(h)) return !live || (await knockCurrent(k, from));
   let key = await store.names.keyOf(k.joiner, k.epoch).catch(() => null);
   for (const p of key ? [] : [...(from ? [from] : []), ...linked()]) {
     key = await store.names.keyOf(k.joiner, k.epoch, p).catch(() => null);
     if (key) break;
   }
   if (!key || key.epoch !== k.epoch) return false;
+  if (live && !(await knockCurrent(k, from))) return false;
   const ok = await host.call("identity/verify-hybrid", [key.key.subarray(0, ED), key.key.subarray(ED), k.sig.subarray(0, 64), k.sig.subarray(64), DOMAIN_KNOCK, k.body]);
   if (ok[0] !== 1) return false;
   verified.add(h);
@@ -399,7 +411,7 @@ async function takeKnock(peer, bytes) {
   const state = await circleState(k.circle);
   if (!state.members.has(toHex(me.id)) || state.members.has(toHex(k.joiner))) return false;
   const sender = await store.names.idOf(peer).catch(() => null);
-  if (!sender || !equal(sender, k.joiner) || !(await knockValid(k, peer))) return false;
+  if (!sender || !equal(sender, k.joiner) || !(await knockValid(k, peer, true))) return false;
   await fs.put(`k.${toHex(k.circle)}.${toHex(k.id)}`, concat([peer, bytes]));
   return true;
 }
@@ -480,7 +492,7 @@ async function accept(circle, knockId) {
   const kept = await fs.get(`k.${toHex(circle)}.${knockId}`);
   if (!kept) throw new Error("circles: no such request");
   const from = kept.slice(0, 32), k = await parseKnock(kept.slice(32));
-  if (!k || !(await knockValid(k, from))) throw new Error("circles: that request does not check");
+  if (!k || !(await knockValid(k, from, true))) throw new Error("circles: that request does not check");
   if (state.banned.has(toHex(k.joiner))) throw new Error("circles: that id is banned; an admin or the owner lifts the ban first");
   await fs.delete(`k.${toHex(circle)}.${knockId}`);
   if (!state.members.has(toHex(k.joiner))) await write(circle, [{ kind: ACCEPT, body: k.bytes }], [from]);
@@ -555,9 +567,9 @@ async function snapshot() {
     const requests = [];
     if (rank >= 0) {
       for (const key of await fs.list(`k.${h}.`)) {
-        const kept = await fs.get(key), k = kept && (await parseKnock(kept.slice(32)));
-        if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id))) { await fs.delete(key); continue; }
-        requests.push({ knock: toHex(k.id), id: toHex(k.joiner), key: toHex(kept.slice(0, 32)), banned: state.banned.has(toHex(k.joiner)) });
+        const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
+        if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id)) || !(await knockValid(k, from, true))) { await fs.delete(key); continue; }
+        requests.push({ knock: toHex(k.id), id: toHex(k.joiner), key: toHex(from), banned: state.banned.has(toHex(k.joiner)) });
       }
     }
     out.circles.push({

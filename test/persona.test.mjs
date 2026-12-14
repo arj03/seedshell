@@ -43,6 +43,7 @@ const keyOf = async (n, id, epoch = null) => {
   return k ? { epoch: k.epoch, ed: k.key.slice(0, 64) } : null;
 };
 const idOf = (n, key) => ask(n, { op: "idOf", peer: hex(key) });
+const admit = (n, id, epoch) => ask(n, { op: "admit", id: hex(id), epoch });
 
 const phraseOf = (fill) => P.newPhrase(new Uint8Array(16).fill(fill));
 const rootOf = async (fill) => await P.root(await phraseOf(fill), ROUNDS);
@@ -74,6 +75,9 @@ test("a new device rotates the persona to the key it committed to", async () => 
   await other.context();
   assert.equal(old.booted.state, "current");
   const id = old.boot.id;
+  assert.equal(await admit(old, id, 0), true);
+  assert.equal(await admit(old, id, 1), false);
+  assert.equal(await admit(old, new Uint8Array(32).fill(9), 0), null, "an unknown log admits nothing");
   // Another node learns the persona from a link: by asking who the peer is.
   await ask(other, { op: "fetch", peer: old.me });
   assert.equal(await idOf(other, old.key), hex(id));
@@ -90,6 +94,8 @@ test("a new device rotates the persona to the key it committed to", async () => 
   assert.deepEqual([s.state, s.epoch], ["current", 1]);
   await until(async () => (await keyOf(other, id))?.epoch === 1, 8000, "the pushed rotation");
   assert.deepEqual(await keyOf(other, id), { epoch: 1, ed: fresh.me });
+  assert.equal(await admit(other, id, 1), true, "the new epoch admits new state");
+  assert.equal(await admit(other, id, 0), false, "the retired epoch does not");
   assert.deepEqual(await keyOf(other, id, 0), { epoch: 0, ed: old.me }, "the old key still answers for its epoch");
   assert.equal(await idOf(other, fresh.key), hex(id));
   assert.equal(await idOf(other, old.key), null, "a retired key is nobody");

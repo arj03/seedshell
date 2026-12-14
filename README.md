@@ -16,7 +16,7 @@ does not change. The apps here:
 | **Jam** | A room's chat with emoji reactions, and a playlist the room keeps and plays together: FLAC and Ogg Vorbis files streamed from peer to peer as they are. |
 | **Hello** | The least an app can be, an `app.json` and a page, and the one to copy. |
 | **Radio** | A jam room member with no page, run from a console with a directory of music behind it. |
-| **Persona** | A name that outlives keys: made and restored from a recovery phrase, with a nick and a small picture, which is what the shell and every app call it. It serves the `names` the other apps read. |
+| **Persona** | A name that outlives keys: made from a recovery phrase and restored with it by a linked peer or keeper that holds its history, with a nick and a small picture, which is what the shell and every app call it. It serves the `names` the other apps read. |
 | **Circles** | Shared members, joined only by asking, with Matrix's knock, kick, ban and ranks. Other apps on the node ask it who is in. |
 | **Forum** | Threads in a room or a circle, with edits and deletions of your own posts, synced by thread and served only to the space's members. |
 | **Keeper** | A circles member with no page, run from a console, that keeps every member's posts, circles and persona on disk, for whoever loses theirs. |
@@ -102,9 +102,10 @@ is the start of its key.
 
 **A key from a seed.** An app may ask to restart the browser as the node a seed of its own
 gives, as a persona app does to make it one epoch of a persona, a name that outlives keys,
-restored from a recovery phrase on a new device. The shell asks you first, keeps the seed on
-the device, and *My key* on the **Network** tab says where the key came from, with a way back
-to the browser's own, which forgets the seed and what was kept for it.
+restored from a recovery phrase on a new device with a peer or keeper that holds its history.
+The shell asks you first, keeps the seed on the device, and *My key* on the **Network** tab
+says where the key came from, with a way back to the browser's own, which forgets the seed
+and what was kept for it.
 
 **What is kept.** *Kept in this browser* on the **Network** tab says whether the browser
 promised to keep the page's storage (with a button to ask it), how much it holds, and how
@@ -161,29 +162,41 @@ machine. Another device needs the page over HTTPS and a relay it can reach (`wss
 
 **Persona.** Every browser is a persona. Without a phrase it is one of the browser's own key,
 which works like any other, nick and all, and lasts as long as the browser keeps its key, but
-nothing restores it anywhere else. For one you can restore, open the Persona app: **Create
-persona** shows a 12-word recovery phrase; write it down, then **I wrote them down: use this
-persona**. A persona has a key of its own, which the browser can only take by restarting: the
-view derives the key's seed from the phrase and asks the shell to restart as the node that
-seed gives; the shell asks you, keeps the seed (never the phrase) on the device, and reloads.
-The Persona app then signs the persona's first record. Apps reading names through Persona
-know you by the persona id.
+nothing restores it anywhere else. For one that can be restored from a recovery phrase, open
+the Persona app: **Create persona** shows a 12-word recovery phrase; write it down, then **I
+wrote them down: use this persona**. A persona has a key of its own, which the browser can
+only take by restarting: the view derives the key's seed from the phrase and asks the shell
+to restart as the node that seed gives; the shell asks you, keeps the seed (never the
+phrase) on the device, and reloads. The Persona app then signs the persona's first record.
+Apps reading names through Persona know you by the persona id.
+
+**The phrase is not a backup on its own.** It gives the persona's id and its keys, so a node
+can check a log against it, but it does not hold the log or say which epoch is current.
+Restoring a persona on a new device needs a surviving witness: a linked peer or keeper that
+holds the persona's log, and for its profile and other app data, peers that hold those. With
+no witness, only a persona never used elsewhere can be started from its phrase.
+
+Peers and keepers are witnesses in both senses: they hold the log and history so a new device
+can find the newest valid chain, and once they know a persona has moved to a later key they
+refuse anything new signed by an older one. No one can prove a log is the latest; asking
+witnesses is what bounds how stale it can be.
 
 **Your nick.** Under **Your nick and picture**, type a nick, click the circle to pick a
 picture (cut to a small square), and **Save**. The persona's key signs it and every peer you
 meet keeps it, so the shell and every app, chat and jam among them, call you by it, and it
-comes back with the persona on a new device, for a persona from a phrase. Creating a persona
-from a phrase makes a new persona, which gets a nick of its own.
+comes back on a new device from a peer that kept it, for a persona from a phrase. Creating a
+persona from a phrase makes a new persona, which gets a nick of its own.
 
-**When a browser loses its state**, or on a new device: **Restore from phrase**, type the
-words and **Continue**, which asks the linked peers where the persona is. Then either **Use it
-here again** (the same key: this browser forgot it) or **Move it to this device**: the
-persona's next key, which it committed to when it was made, after which the old one counts
-for nothing. Join a room with someone who knows you first, so the new node can fetch the log
-and sign its record. The forum gets your own posts back from the members who hold them,
-thread by thread, and fetches your part of a thread before you write in it again. Write in a
-thread only while someone who has your posts there is linked: if nobody linked has them,
-what you write now takes their place.
+**When a browser loses its state**, or on a new device: link it first, in a room, to a
+surviving witness, a peer or keeper that holds the persona's log; the phrase alone cannot
+supply the log or tell which epoch is current. Then **Restore from phrase**, type the words
+and **Continue**, which asks the linked peers where the persona is. Then either **Use it here
+again** (the same key: this browser forgot it) or **Move it to this device**: the persona's
+next key, which it committed to when it was made, after which the old one counts for nothing.
+The new node fetches the log from the witness and signs its record. The forum gets your own
+posts back from the members who hold them, thread by thread, and fetches your part of a
+thread before you write in it again. Write in a thread only while someone who has your posts
+there is linked: if nobody linked has them, what you write now takes their place.
 
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under
@@ -215,7 +228,7 @@ Network tab says how much each app keeps here, and each app says who else keeps 
   all, for whenever they need them back: a keeper for one person.
 - **Persona, Who keeps your persona** asks the peers linked whether they hold your persona's
   history to its newest step, and your profile: those are the peers a new device restored
-  from your phrase can get it back from.
+  from your phrase can get them back from, once it is linked to them.
 - **Images** are kept whole by their poster, by keepers and by whoever keeps the poster's
   posts. Anyone else keeps the ones they looked at in a cache of at most 20 MB, the oldest
   going first, which counts as no copy.
@@ -328,7 +341,8 @@ may read, and they answer only with its own. How it works is in
 - **Persona says the log is not here yet.** A new device needs the persona's log from a
   peer that holds it: join a room with someone who has met the persona.
 - **Persona says this key no longer counts.** The persona has moved on to another device's
-  key. Restore from the phrase and move it here again, or forget it on this device.
+  key. Link to a peer that holds the log, restore from the phrase and move it here again, or
+  forget it on this device.
 - **Using a persona does not restart the browser.** The shell asks before it restarts:
   look for its dialog. When it does not restart, the Persona view says why.
 - **A cleared browser does not get its circle back from the keeper.** Its Circles app asks

@@ -1,8 +1,9 @@
 // Who signs, for the apps here that keep threadstore lanes (circles, forum): the persona app
 // on this node, asked through its service in JSON, keys and ids in hex (docs/PERSONA.md, The
-// service other apps use). Threadstore asks it `self`, `keyOf` and `after`
-// (docs/THREADSTORE.md, Keys and trees), naming a key by the persona's epoch; the apps ask
-// the rest too. app.json lists it after base.js.
+// service other apps use). Threadstore asks it `self`, `keyOf`, `admit` and `after`
+// (docs/THREADSTORE.md, Keys and trees), naming a key by the persona's epoch; `admit` says
+// whether an epoch is the author's current one, for refusing a retired key's new state.
+// The apps ask the rest too. app.json lists it after base.js.
 
 function personaNames(service = "persona") {
   async function ask(request) {
@@ -28,6 +29,17 @@ function personaNames(service = "persona") {
       if (k || !from) return k;
       await ask({ op: "fetch", id: toHex(id), peer: toHex(from) });
       return keyIn(await ask(asked));
+    },
+    /** Whether `epoch` is `id`'s current one: true, false, or null when its log is not held
+     *  here and `from` could not supply it. A log not held is asked of `from`. */
+    async admit(id, epoch, from = null) {
+      const asked = { op: "admit", id: toHex(id), epoch };
+      let ok = await ask(asked);
+      if (ok === null && from) {
+        await ask({ op: "fetch", id: toHex(id), peer: toHex(from) });
+        ok = await ask(asked);
+      }
+      return ok;
     },
     /** A persona's keys come one after another, so a later epoch's is a later key. */
     async after(id, a, b) { return a > b; },

@@ -51,6 +51,8 @@ with `ref`, 4 bytes that mean nothing here, and threadstore asks the application
 - `self()`: this node's author, and the `ref` and public key it signs with;
 - `keyOf(author, ref, peer)`: that public key, or none, with the peer that sent the root, in
   case it has to be asked;
+- `admit(author, ref, peer)`: whether `ref` is the author's current epoch, to refuse a retired
+  key's new roots, with the peer that sent the root if the author's log has to be asked of it;
 - `after(author, a, b)`: whether key `a` came after key `b`. It is asked about roots only.
 
 **A new key starts a new tree** beside the old ones; nothing a key signed is replaced by what
@@ -62,6 +64,13 @@ not one past it, nor one before it that the reader does not hold already, which 
 sign from where the reader's copy ends. So **a stolen old key can add nothing** once its
 owner's new tree is known, and what it signed before stays good. A root may close only a
 key that `after` puts before its own, so an old key cannot close a new one.
+
+**A retired key makes no new state.** The driver asks `names.admit(author, root.ref, peer)`
+before taking a new root: once a reader knows an author's later epoch, it refuses a new root at
+an earlier ref, even before a close names it and in a context the later key never writes in. A
+reader that is the author itself may take its own old-epoch trees back to recover them;
+otherwise old-epoch data is taken as history only at the count and top a later key's close
+names, the seal of what the new key inherits.
 
 ## What a peer can be trusted for
 

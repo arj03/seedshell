@@ -128,7 +128,7 @@ In is computed from the owner outward until nothing changes. The admins are memb
 | A banned member asks again | Members see the knock marked banned, and accepting it changes nothing until the ban is lifted. |
 | A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
 | An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank. |
-| The owner's key is stolen | The thief can post until the owner rotates. A node that has the owner's new tree, which closes the old one, takes nothing more the old key signs; one that does not yet still takes it. |
+| The owner's key is stolen | The thief can post until the owner rotates and nodes learn of it. Once a node knows the owner's later epoch, it refuses anything new the old key signs; a close seals what was signed before. A node that has not yet learned still takes it. |
 | A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |
 | A writer signs two lanes of one length | A fork. A node keeps the one it saw first and refuses the other. |
 
@@ -137,14 +137,17 @@ In is computed from the owner outward until nothing changes. The admins are memb
 **A rotated writer need do nothing.** What its old key signed still checks, under that
 epoch's key. Its next post in a circle starts a tree there under the new key, which closes the
 old key's tree for whoever reads it. The circle reads a writer's posts from all its trees.
+Once a node knows a writer is at a later epoch, it refuses a new tree, post or knock signed at
+an earlier one; what was already accepted stays good as history, bounded by the close.
 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
 syncs a circle before it writes in it.
 
 **Members do nothing when a member rotates.** A knock names an id and the epoch it was signed
-at, and is checked against the key `keyOf` gives for that epoch, so it stays good across
-rotations. `isMember` answers for the new key as soon as the names know of the rotation. The
-old key becomes a retired key of that member.
+at, and is checked against the key `keyOf` gives for that epoch, so one already accepted stays
+good across rotations. A new knock signed at a retired epoch is refused. `isMember` answers
+for the new key as soon as the names know of the rotation. The old key becomes a retired key
+of that member.
 
 ## Sync
 
@@ -184,8 +187,9 @@ nothing, because every other node enforces membership on its own. It may knock a
 it likes; a member that holds it in drops the knock.
 
 **A member that lost everything learns its circles again by asking.** It still has its key: a
-browser keeps it, and a new device boots from the persona's phrase. On linking to a peer it
-asks which lanes it may read, as above. The peer answers on the key the transport
+browser keeps it, and a new device boots from the persona's phrase. It needs a surviving
+witness, a linked peer or keeper that holds the circle's lanes: on linking to one it asks
+which lanes it may read, as above. The peer answers on the key the transport
 authenticated, so it lists the circles the asker is in and nothing else, and the asker says
 nothing of which it is after. The record of the asker's consent comes back with the lanes:
 its own knock, in the lane of whoever accepted it.

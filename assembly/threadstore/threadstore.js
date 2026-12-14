@@ -15,10 +15,11 @@
 //
 //   const store = Threadstore.open({
 //     protocol,
-//     names: { self(), keyOf(author, ref, peer), after(author, a, b) },
+//     names: { self(), keyOf(author, ref, peer), admit(author, ref, peer), after(author, a, b) },
 //                                        who signs. A root names its key by `ref`, 4 bytes
 //                                        that mean nothing here: self() answers { id, ref,
-//                                        key }, keyOf { key } or null, and after whether key
+//                                        key }, keyOf { key } or null, admit whether ref is
+//                                        the author's current epoch, and after whether key
 //                                        a came after key b
 //     mayRead(peer, author, context),    whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
@@ -651,6 +652,13 @@ const Threadstore = (() => {
               DOMAIN_ROOT, named(context), root.bytes.subarray(0, ROOT)]))[0] !== 1) fail("a bad root signature");
             if (t.root ? !equal(root.bytes.subarray(72, ROOT), t.root.bytes.subarray(72, ROOT))
               : root.closes.count && !(await names.after(author, root.ref, root.closes.ref))) fail("a root that closes what it may not");
+            // A new root at a retired epoch is refused; only the author's own recovery, or the
+            // root a later key closed the old tree at, may take old-epoch history.
+            const admitted = await names.admit(author, root.ref, peer);
+            const me = await names.self().catch(() => null);
+            const own = me && equal(me.id, author);
+            const sealed = closed && root.count === closed.count && equal(root.top, closed.top);
+            if (admitted !== true && !own && !sealed) fail("a root from a retired key");
           }
           // The log moves on only from where it ends, and a node that keeps starts it at 0.
           const moves = E < root.count;

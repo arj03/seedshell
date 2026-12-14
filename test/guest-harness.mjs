@@ -61,19 +61,21 @@ export function network() {
 const ownKeys = (net) => (self) => {
   const keyOfNode = (n) => n.host.call("identity/hybrid-key", new Uint8Array(0));
   const idOfKey = (key) => sha(Buffer.concat([Buffer.from("persona of a key\0"), key]));
+  const keyOf = async (id, ref = null) => {
+    if (ref !== null && ref !== 0) return null;
+    for (const n of net.ever) {
+      const key = await keyOfNode(n);
+      if (hex(idOfKey(key)) === hex(id)) return { key };
+    }
+    return null;
+  };
   return {
     async self() {
       const key = await keyOfNode(self);
       return { id: idOfKey(key), ref: 0, key };
     },
-    async keyOf(id, ref) {
-      if (ref !== 0) return null;
-      for (const n of net.ever) {
-        const key = await keyOfNode(n);
-        if (hex(idOfKey(key)) === hex(id)) return { key };
-      }
-      return null;
-    },
+    keyOf,
+    async admit(id, ref) { return ref === 0 && !!(await keyOf(id)); },
     async after() { return false; },
   };
 };

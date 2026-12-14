@@ -20,7 +20,7 @@
     <p id="standing" class="muted"></p>
     <div class="inline" id="active" hidden>
       <button id="copy" class="small">Copy persona id</button>
-      <button id="forget" class="small" title="Go back to this browser's own key; the phrase still restores the persona">Stop using it in this browser</button>
+      <button id="forget" class="small" title="Go back to this browser's own key; the phrase can restore the persona with a peer or keeper that holds its history">Stop using it in this browser</button>
     </div>
     <div class="inline" id="start" hidden>
       <button id="create">Create persona</button>
@@ -50,13 +50,15 @@
     <button id="copies-again" class="small">Ask again</button>
     <p class="muted">Peers that hold your persona's history to its newest step can hand it to a
       new device you restore it on, and the ones that hold your profile give your nick and
-      picture back. Whoever is linked is asked; the others show as of when they last answered.</p>
+      picture back: restoring needs one of them linked. Whoever is linked is asked; the others
+      show as of when they last answered.</p>
   </section>
 
   <section id="create-pane" hidden>
     <h2>Create a persona</h2>
-    <p>Write these 12 words down, in order. They are the only way to get this persona back, in
-      this browser or another, and anyone who has them can be you.</p>
+    <p>Write these 12 words down, in order. They give this persona's keys, but not its history:
+      to restore it on another device you also need a linked peer or keeper that holds its
+      history. Anyone who has the words can be you.</p>
     <p class="phrase" id="phrase"></p>
     <div class="inline">
       <button id="use" class="primary">I wrote them down: use this persona</button>
@@ -70,6 +72,9 @@
   <section id="restore-pane" hidden>
     <h2>Restore a persona</h2>
     <p>Type the 12 words you wrote down when you made it.</p>
+    <p class="muted">The words give the persona's keys, not its history or which key is
+      current: restoring needs a surviving witness, a linked peer or keeper that holds its
+      history. Join a room with someone who knows the persona first.</p>
     <textarea id="words" rows="2" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="your 12 words"></textarea>
     <div class="inline">
       <button id="find" class="primary">Continue</button>

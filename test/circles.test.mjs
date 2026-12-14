@@ -151,3 +151,22 @@ test("a member's new device: the service's version moves, and it hands out the n
   assert.notEqual(await service(owner, { op: "version" }), before, "an app holding the keys is told to take them again");
   assert.ok((await service(owner, { op: "keys", circle: id })).retired.includes(ann.me), "the old key is retired");
 });
+
+test("a retired key's knock is refused, and the new epoch's is accepted", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(13)), 1000);
+  const [owner, ann] = [await circleNode("owner"), await circleNode("ann", { root })];
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await ui(ann, { op: "knock", circle: id });
+  const asked = async () => (await circleOf(owner, id))?.requests.find((r) => r.key === ann.me);
+  await until(asked, 8000, "the owner hears ann ask");
+  const oldKnock = (await asked()).knock;
+
+  // Ann rotates: her old key's waiting knock no longer counts, and her new key's does.
+  const fresh = await circleNode("ann-new", { root, epoch: 1 });
+  await mesh(owner, fresh);
+  await until(async () => ((await circleOf(owner, id))?.requests ?? []).every((r) => r.knock !== oldKnock), 8000, "the owner drops the old key's knock");
+  await assert.rejects(ui(owner, { op: "accept", circle: id, knock: oldKnock }), /no such request|does not check/);
+  await letIn(fresh, id, owner);
+  await until(async () => await inCircle(owner, id, fresh), 8000, "fresh ann is let in");
+});

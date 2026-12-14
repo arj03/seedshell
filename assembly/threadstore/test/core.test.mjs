@@ -247,6 +247,9 @@ function keyed() {
       const k = ref ?? order.findLast((r) => keys.has(r));
       return hex(id) === hex(P) && keys.has(k) ? named(k) : null;
     },
+    async admit(id, ref) {
+      return hex(id) === hex(P) && keys.has(ref) && ref === order.findLast((r) => keys.has(r));
+    },
     async after(id, a, b) { return order.indexOf(a) > order.indexOf(b); },
   });
   const become = async (n, ref) => {
@@ -287,11 +290,15 @@ test("a new key's tree closes the old key's where it ended, and the old key sign
   const r = await reader.store.sync([old.key], CTX, [T]);
   assert.match(r.faults[0]?.why ?? "", /closed/);
   assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2"]);
-  // A reader new to both takes the old key's, until it sees the close: then it takes no more.
+  // A reader new to both knows the later key is current, so it refuses the old key's tree
+  // until the later key's close names the old tree at the count it ended at.
   const late = node(net, { name: "late", names });
-  await sync(late, old, [T]);
-  assert.equal((await texts(late, P, T)).length, 2);
+  const early = await late.store.sync([old.key], CTX, [T]);
+  assert.match(early.faults[0]?.why ?? "", /retired key/);
+  assert.deepEqual(await texts(late, P, T), []);
+  await late.store.sync([next.key], CTX, [T]);
   await sync(late, next, [T]);
+  assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
   await say(old, T, "and more");
   assert.match((await late.store.sync([old.key], CTX, [T])).faults[0]?.why ?? "", /closed/);
 });
@@ -324,7 +331,7 @@ test("before the close, a stolen old key adds nothing either, and the old key's 
   assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2", "T 3"]);
 });
 
-test("which of two keys is later is what the application says, and a tree closes only an earlier key's", async () => {
+test("which of two keys is later is what the application says: a close names only an earlier key's, and a retired key adds nothing", async () => {
   const { P, names, become } = keyed();
   const net = network();
   // The later key writes first. Then the first key writes, holding the later's tree: it closes
@@ -343,6 +350,6 @@ test("which of two keys is later is what the application says, and a tree closes
   };
   assert.match((await write(forger))[0] ?? "", /closes what it may not/);
   assert.deepEqual(await texts(reader, P, T), ["T 1"]);
-  assert.deepEqual(await write(honest), []);
-  assert.deepEqual(await texts(reader, P, T), ["T 1", "from first"], "the first key's tree that closes nothing is taken");
+  assert.deepEqual(await write(honest), ["threadstore: a root from a retired key"]);
+  assert.deepEqual(await texts(reader, P, T), ["T 1"], "the old key's tree is refused once a later one is known");
 });

@@ -80,7 +80,7 @@ The designs left the exact bytes open; these are they. Threadstore's are in THRE
 | Phrase | 12 BIP-39 English words (128 bits and a checksum). Root: PBKDF2-HMAC-SHA256, 600,000 rounds, salt `"persona-phrase-v1\0"`. `seed_n = SHA-256("persona-seed-v1\0" ‖ root ‖ n u32)`, and the node key is seedkernel's `deriveNodeKey(seed_n)`. |
 | Persona requests | `ASK [1][id, zero for the peer's own][from u32]` → `[0]` or `[1][id][from][n u16][records]`; one-way `PUSH [2][id][from][n u16][records]`. `PROFILES [3][n u16][n × id]`, none for every one held → `[n u16] n × [length u32][profile]`; one-way `PROFILE [4][profile]`. A persona of a node's own key is record 0 with `next` zero, which no key hashes to, so it never rotates. |
 | Persona profile | `[1][persona id 32][epoch u32][time u32, seconds][n u8][nick, UTF-8, ≤ 32 characters][m u16][picture, a JPEG ≤ 16 KB, or none]`, then the Ed25519 signature of the persona's key at that epoch over `"persona-profile-v1\0" ‖ all before it`. The newest by epoch, then time, counts. |
-| Service calls | JSON, with ids and keys in hex. Persona: `keyOf`, `idOf`, `fetch`, `keys`, `version`, `names`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `keys`, `isMember`, `version` (circles-app/guest.js). |
+| Service calls | JSON, with ids and keys in hex. Persona: `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version`, `names`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `keys`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32][epoch u32][next 32]`, kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids]`. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
 | Knock | `[1][circle 32][joiner id 32][epoch u32][nonce 16]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v1\0" ‖ those 85 bytes`. Its id is SHA-256 of the 85 bytes. |
@@ -165,7 +165,8 @@ one body of them, picked at random, as a blob (`proves`), so a holder that says 
 has dropped them is caught. A receipt goes after 30 days, or once its member leaves the
 circle. Persona's `copies` does the same for this node's persona: `ASK` for its last record
 and `PROFILES` for its profile, receipts under `hold.<peer>`, for 30 days. Both ask every
-linked peer at once.
+linked peer at once. A receipt is what a witness has seen, not proof it is the newest: no node
+can show that no later rotation exists, only the latest valid log it holds.
 
 **The shell knows nothing of personas.** A persona's key at an epoch is the node key, which
 only the embedder sets, when it stands the node up, and only the page's crypto derives a key
@@ -183,7 +184,9 @@ typed.
 
 A keeper (`npm run keeper`, `node/keeper.mjs`) is a storage box for circles: an
 always-on node with no page that joins circles like any member and keeps every member's data
-whole. It runs the three bundles as they are, in the headless shell
+whole. It is a witness in both senses: it keeps the logs and history to serve, and once it
+knows a persona is at a later epoch it refuses anything new signed at an earlier one. It runs
+the three bundles as they are, in the headless shell
 (`node/shell.mjs`, `hostNode`): several apps with no head, each told the context as it
 changes, and driven by the script through their `ui` op. Its store is seedkernel's `NodeFs`
 on a directory (`--dir`, `keeper-data`). Its key is in a file (`--key`, `keeper.key`),
@@ -210,9 +213,12 @@ from those it meets. Its reads name every tree it holds, 41 bytes each, and then
 its logs show to be behind, so they do not grow with the lanes it keeps (THREADSTORE.md,
 Sync).
 
-**A member's way back** is its own doing, with nothing pushed to it. A node that lost what it
-held (its storage cleared, a new device under the same persona) still has its key, and so its
-identity. When its circles app meets a peer, it asks which circle lanes it may read; a keeper
+**A member's way back** is its own doing, with nothing pushed to it, and needs a surviving
+witness: a linked peer or keeper that holds the lanes. A node that lost what it held (its
+storage cleared, a new device under the same persona) still has its key, and so its identity.
+Witnesses also bound freshness: they keep the newest log they have seen and refuse new content
+from a retired key, though none can prove no later epoch exists elsewhere.
+When its circles app meets a peer, it asks which circle lanes it may read; a keeper
 in the circle answers with every one it holds, since the asker's key is a member's. Its
 circles app syncs them, finds its own knock accepted, and takes the circle. The forum then
 offers the circle's space, and opening it syncs from the keeper every thread this member
