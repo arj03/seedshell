@@ -96,7 +96,7 @@ test("goal posts: reading and keeping up with a thread", async () => {
   const { net, alice, hub, ids: [A], T, U } = await world();
   const reader = node(net, { name: "reader" });
   let m = await measured(net, reader, () => sync(reader, hub, [T]));
-  goal("first read: 3 authors, 8 posts", m, 1, 13000, 3, 100);
+  goal("first read: 3 authors, 8 posts", m, 1, 13000, 3, 85);
   const counts = await Promise.all((await reader.store.authors(CTX)).map(async (a) => (await reader.store.posts(a, CTX, [T])).length));
   assert.deepEqual([counts.length, counts.reduce((a, b) => a + b)], [3, 8]);
   report.push(`${"  stored for it".padEnd(36)}${String(storedBytes(reader)).padStart(15)} B`);
@@ -122,7 +122,7 @@ test("goal post: a whole author", async () => {
   assert.equal((await alice.store.posts(A, CTX)).length, 704);
   const keeper = node(net, { name: "keeper", keeps: () => true });
   const m = await measured(net, keeper, () => sync(keeper, alice, "all"));
-  goal("whole author, 704 posts", m, 2, 180000, 1, 4600);
+  goal("whole author, 704 posts", m, 2, 180000, 1, 2900);
   assert.equal((await keeper.store.posts(A, CTX)).length, 704);
   report.push(`${"  stored for it".padEnd(36)}${String(storedBytes(keeper)).padStart(15)} B`);
 });
@@ -144,9 +144,10 @@ test("with a cap on an answer, a long lane comes in several answers", async () =
 
 // ---- long lanes: numbered posts under an append-only tree ----------------------------------
 
-/** A lane's top by RFC 6962's definition, from every post: what the driver's must equal. */
+/** A lane's top by RFC 6962's definition, from every post, each post's leaf its id: what the
+ *  driver's must equal. */
 function referee(rows) {
-  if (rows.length === 1) return sha(Buffer.concat([Buffer.from([0]), rows[0]]));
+  if (rows.length === 1) return rows[0].subarray(40, 72);
   let k = 1;
   while (k * 2 < rows.length) k *= 2;
   return sha(Buffer.concat([Buffer.from([1]), referee(rows.slice(0, k)), referee(rows.slice(k))]));
@@ -157,13 +158,13 @@ const treeData = (author, ref = 0) => `forum.d.${hex(sha(Buffer.concat([author, 
 /** The key of the first chunk `n` keeps of `author`'s lane of `thread`. */
 const laneFile = (n, author, thread) => `${treeData(author)}.${hex(thread)}.00000000`;
 /** The items of the first chunk `n` keeps of the log at `key`, each `size` bytes and followed
- *  by a node for each full subtree of 16 items or more it ends. */
-function chunkItems(n, key, size) {
+ *  by a node for each full subtree of `span` items or more it ends. */
+function chunkItems(n, key, size, span) {
   const [name] = n.fs.list(key + ".").sort(), v = Buffer.from(n.fs.get(name)), out = [];
   for (let o = 0, j = parseInt(name.slice(-8), 16); o + size <= v.length; j++) {
     out.push(v.subarray(o, o + size));
     let ends = 0;
-    for (let s = 16; (j + 1) % s === 0; s *= 2) ends++;
+    for (let s = span; (j + 1) % s === 0; s *= 2) ends++;
     o += size + 32 * ends;
   }
   return out;
@@ -171,12 +172,12 @@ function chunkItems(n, key, size) {
 /** `author`'s stored posts of `thread`, as `n` has them, in a lane that starts at 0: each kept
  *  without its thread. */
 const rowsOf = (n, author, thread) =>
-  chunkItems(n, `${treeData(author)}.${hex(thread)}`, 141)
+  chunkItems(n, `${treeData(author)}.${hex(thread)}`, 141, 16)
     .map((r) => Buffer.concat([thread, r]));
 /** The update of `thread` last in `n`'s log of `author`'s tree: [count, top]. */
 async function lastUpdate(n, author, thread) {
   let found = null;
-  for (const u of chunkItems(n, `${treeData(author)}.log`, 68)) {
+  for (const u of chunkItems(n, `${treeData(author)}.log`, 68, 2)) {
     if (hex(u.subarray(0, 32)) !== hex(thread)) continue;
     found = [u.readUInt32BE(32), hex(u.subarray(36, 68))];
   }
@@ -198,7 +199,7 @@ async function longLane(n, name = "author") {
 }
 const newest = async (n, from, T, k) => clean(await n.store.sync([from.key], CTX, [T], { tail: k }));
 
-test("a lane's top is RFC 6962's, at every length, however it was added to", async () => {
+test("a lane's top is RFC 6962's over its posts' ids, at every length, however it was added to", async () => {
   const { author, T, A } = await longLane(1);
   for (let n = 1; n <= 70; n++) {
     if (n > 1) await publish(author, [{ thread: T, body: said(n - 1) }]);
@@ -210,24 +211,24 @@ test("goal posts: a long lane is read from its end, and paged back", async () =>
   const { net, author, T, A } = await longLane(1000);
   const reader = node(net, { name: "reader" });
   let m = await measured(net, reader, () => newest(reader, author, T, 20));
-  goal("newest 20 of a lane of 1,000", m, 1, 7500, 1, 140);
+  goal("newest 20 of a lane of 1,000", m, 1, 7500, 1, 75);
   assert.deepEqual(await numbered(reader, A, T), run(980, 1000));
   m = await measured(net, author, () => publish(author, [{ thread: T, body: said(1000) }]));
   goal("its author publishes one more", m, 0, 0, 0, 25);
   m = await measured(net, reader, () => sync(reader, author, [T]));
   goal("then one new post", m, 1, 4500, 1, 40);
   m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
-  goal("then 20 older posts", m, 1, 3500, 0, 120);
+  goal("then 20 older posts", m, 1, 3500, 0, 55);
   assert.deepEqual(await numbered(reader, A, T), run(960, 1001));
   assert.equal(await reader.store.older(author.key, A, CTX, T, 448), 448);
   m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
-  goal("then 20 more, from 512 back", m, 1, 3500, 0, 120);
+  goal("then 20 more, from 512 back", m, 1, 3500, 0, 75);
   while (await reader.store.older(author.key, A, CTX, T, 301));
   assert.deepEqual(await numbered(reader, A, T), run(0, 1001));
   assert.equal((await laneOf(reader, A, T)).start, 0);
 });
 
-test("goal post: a holder of 40 authors reads no tree that has nothing new", async () => {
+test("goal posts: a holder of 40 authors serves a thread, and reads no tree with nothing new", async () => {
   const net = network(), hub = node(net, { name: "hub" }), writers = [];
   let T = null;
   for (let i = 0; i < 40; i++) {
@@ -238,8 +239,9 @@ test("goal post: a holder of 40 authors reads no tree that has nothing new", asy
     writers.push(writer);
   }
   const reader = node(net, { name: "reader" });
-  await sync(reader, hub, [T]);
   let m = await measured(net, reader, () => sync(reader, hub, [T]));
+  goal("first read, 40 authors in a thread", m, 1, 160000, 40, 2700);
+  m = await measured(net, reader, () => sync(reader, hub, [T]));
   goal("nothing new, 40 authors in a thread", m, 1, 200, 0, 5);
   await publish(writers[0], [{ thread: T, body: said(40) }]);
   m = await measured(net, hub, () => sync(hub, writers[0], "all"));

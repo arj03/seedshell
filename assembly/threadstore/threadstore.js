@@ -50,7 +50,7 @@ const Threadstore = (() => {
   "use strict";
 
   const POST = 173, WIRE = POST - 32, UPDATE = 68, ROOT = 112, SIGNED = ROOT + 3373, ED = 32;
-  const DOMAIN_ROOT = utf8Encode("threadstore-root-v5\0");
+  const DOMAIN_ROOT = utf8Encode("threadstore-root-v6\0");
   const READ = 1, LIST = 2, OLDER = 3, PUSH = 4;
   const ANY = 0xffffffff, MAX_ANSWER = 1 << 20, FORMAT = 2;
 
@@ -77,7 +77,9 @@ const Threadstore = (() => {
 
   // ---- the tree, kept as peaks ------------------------------------------------------------------
 
-  const leafHash = (item) => sha256([u8(0), item]);
+  /** A leaf: an update's hash, and a post's id, already a hash of all of it that every post
+   *  is checked against before it is added. Its 173 bytes hashed are not a node's 65. */
+  const leafHash = (item) => (item.length === POST ? idIn(item) : sha256([u8(0), item]));
   const nodeHash = (left, right) => sha256([u8(1), left, right]);
 
   /** Where the peaks of `n` items stand: [first item, size] of each, largest first. */
@@ -87,16 +89,16 @@ const Threadstore = (() => {
     return out;
   }
 
-  /** The peaks of `n` items with `items` added. The subtrees of SPAN items or more that the
+  /** The peaks of `n` items with `items` added. The subtrees of `span` items or more that the
    *  items complete go to `nodes`, as they are kept. */
-  async function add(peaks, n, items, nodes = []) {
+  async function add(peaks, n, items, span, nodes) {
     const out = [...peaks];
     for (const item of items) {
       let h = await leafHash(item), size = 1;
       for (let m = n; m % 2 === 1; m = (m - 1) / 2) {
         h = await nodeHash(out.pop(), h);
         size *= 2;
-        if (size >= SPAN) nodes.push(h);
+        if (size >= span) nodes.push(h);
       }
       out.push(h);
       n++;
@@ -131,24 +133,26 @@ const Threadstore = (() => {
     return equal(h, peaks[k]);
   }
 
-  // ---- logs: { key, size, thread, start, before, end, peaks } ----------------------------
+  // ---- logs: { key, size, span, thread, start, before, end, peaks } ----------------------
   // A log's items are kept in CHUNKs, files each of the items from one multiple of CHUNK to
   // the next, or from the log's start in its first, and named by their first item. Each item is
-  // followed by the NODES it completes, the tops of the full subtrees of SPAN items or more,
-  // smallest first. They are the subtrees of the tree whose leaves are runs of SPAN items, so
-  // the first i items complete `spans(i)` of them. A post is kept without its thread, as sent.
+  // followed by the NODES it completes, the tops of the full subtrees of `span` items or more,
+  // smallest first: 16 in a lane, and in a tree's log every node, as paths are served from
+  // it. They are the subtrees of the tree whose leaves are runs of `span` items, so the
+  // first i items complete `spans(i, span)` of them. A post is kept without its thread, as sent.
   // Where a log starts and ends, and its peaks there, are in a record written after its
   // chunks: a crash before it leaves more in a chunk than counts, written over when one is
   // added. A log only grows at its end, and back from its start when it is paged back.
 
-  const SPAN = 16, CHUNK = 1024;
-  const spans = (i) => 2 * Math.floor(i / SPAN) - blocks(Math.floor(i / SPAN)).length;
+  const LANE_SPAN = 16, LOG_SPAN = 2, CHUNK = 1024;
+  const spans = (i, span) => 2 * Math.floor(i / span) - blocks(Math.floor(i / span)).length;
+  const spanOf = (size) => (size === UPDATE ? LOG_SPAN : LANE_SPAN);
   const newLog = (key, size, thread = null, start = 0, before = []) =>
-    ({ key, size, thread, start, before, end: start, peaks: before });
+    ({ key, size, span: spanOf(size), thread, start, before, end: start, peaks: before });
   const logBytes = (log) => [u32(log.start), ...log.before, u32(log.end), ...log.peaks];
   function readLog(r, key, size, thread = null) {
     const start = r.u32(), before = readPeaks(r, start), end = r.u32();
-    return { key, size, thread, start, before, end, peaks: readPeaks(r, end) };
+    return { ...newLog(key, size, thread, start, before), end, peaks: readPeaks(r, end) };
   }
 
   /** The first item in the chunk that holds item `i` of `log`, which names its file. */
@@ -160,7 +164,8 @@ const Threadstore = (() => {
   const chunkKey = (log, first) => `${log.key}.${first.toString(16).padStart(8, "0")}`;
   /** Where item `i` is in the chunk from item `first`: after the items before it, and the
    *  nodes they complete. */
-  const offsetIn = (log, first, i) => (i - first) * log.size + 32 * (spans(i) - spans(first));
+  const offsetIn = (log, first, i) =>
+    (i - first) * log.size + 32 * (spans(i, log.span) - spans(first, log.span));
   /** An update or a post as it is kept and sent: a post without its thread. */
   const wire = (item) => (item.length === UPDATE ? item : item.subarray(32));
 
@@ -173,7 +178,7 @@ const Threadstore = (() => {
       const length = offsetIn(log, first, stop - 1) + log.size - at;
       const got = await fs.read(chunkKey(log, first), at, length);
       if (got?.length !== length) fail("a log whose file is short");
-      for (let o = 0; i < stop; o += log.size + 32 * (spans(i + 1) - spans(i)), i++) {
+      for (let o = 0; i < stop; o = offsetIn(log, first, ++i) - at) {
         const row = got.slice(o, o + log.size);
         out.push(log.thread ? concat([log.thread, row]) : row);
       }
@@ -198,7 +203,7 @@ const Threadstore = (() => {
       const first = firstOf(log, end), from = end, stop = chunkEnd(first);
       const parts = [];
       for (; i < items.length && end < stop; i++, end++) {
-        const n = spans(end + 1) - spans(end);
+        const n = spans(end + 1, log.span) - spans(end, log.span);
         parts.push(wire(items[i]), ...nodes.slice(k, (k += n)));
       }
       await appendFile(chunkKey(log, first), offsetIn(log, first, from), concat(parts));
@@ -209,20 +214,20 @@ const Threadstore = (() => {
   /** The node of `log` over the `size` items from `lo`: it follows the last of them. */
   async function nodeAt(log, lo, size) {
     const last = lo + size - 1, first = firstOf(log, last);
-    const at = offsetIn(log, first, last) + log.size + 32 * Math.log2(size / SPAN);
+    const at = offsetIn(log, first, last) + log.size + 32 * Math.log2(size / log.span);
     const got = await fs.read(chunkKey(log, first), at, 32);
     return got?.length === 32 ? got : fail("a log whose nodes are short");
   }
 
   /** The top of the `size` items of `log` from `lo`: a peak before its start or at its end, a
-   *  node, or hashed from fewer than SPAN items, those of `run`, { from, items }, where it
-   *  holds them. */
+   *  node, or hashed from fewer than its span of items, those of `run`, { from, items },
+   *  where it holds them. */
   async function nodeOf(log, lo, size, run = null) {
     const k = blocks(log.start).findIndex(([l, s]) => l === lo && s === size);
     if (k >= 0) return log.before[k];
     const e = blocks(log.end).findIndex(([l, s]) => l === lo && s === size);
     if (e >= 0) return log.peaks[e];
-    if (size >= SPAN) return await nodeAt(log, lo, size);
+    if (size >= log.span) return await nodeAt(log, lo, size);
     const from = Math.max(lo, log.start);
     if (!(run?.from <= from && lo + size <= run.from + run.items.length)) {
       run = { from, items: await itemsOf(log, from, lo + size) };
@@ -237,10 +242,10 @@ const Threadstore = (() => {
    *  `room`, and at least one. */
   async function pieceOf(log, from, to, room) {
     const m = Math.min(to, from + Math.max(1, Math.floor(room / log.size)));
-    // Its items, and those of the runs of SPAN it begins and ends in, which the peaks at
+    // Its items, and those of the runs of its span it begins and ends in, which the peaks at
     // either end are hashed from, read in one run.
-    const lo = Math.max(log.start, from - (from % SPAN));
-    const run = { from: lo, items: await itemsOf(log, lo, Math.min(to, m - (m % SPAN) + SPAN)) };
+    const S = log.span, lo = Math.max(log.start, from - (from % S));
+    const run = { from: lo, items: await itemsOf(log, lo, Math.min(to, m - (m % S) + S)) };
     const parts = run.items.slice(from - lo, m - lo).map(wire);
     const peaksAt = async (i) => {
       const out = [];
@@ -262,10 +267,10 @@ const Threadstore = (() => {
   const readRow = (r) => r.bytes(WIRE).slice();
 
   /** What a piece makes: the peaks at its end, the top of the first `count` items, which it
-   *  stands for, and the nodes its items complete. */
-  async function fold(piece, count) {
+   *  stands for, and the nodes of `span` or more its items complete. */
+  async function fold(piece, count, span) {
     if (piece.before.length !== blocks(piece.from).length) fail("a piece without the peaks before it");
-    const nodes = [], end = await add(piece.before, piece.from, piece.items, nodes);
+    const nodes = [], end = await add(piece.before, piece.from, piece.items, span, nodes);
     const after = [...piece.after];
     const top = await topOf(await grow(end, piece.from + piece.items.length, count, () => after.shift() ?? fail("a piece short of hashes")));
     if (after.length) fail("a piece with hashes to spare");
@@ -285,14 +290,14 @@ const Threadstore = (() => {
    *  goes to a peak before where the log started when it was kept: a path to a smaller peak
    *  is the start of one to a larger, so each hash of it is on the path whatever `start` is;
    *  and the log's start only moves back, so each subtree beside the item past it is a peak
-   *  before the log's start, or made from the log: from its nodes, or below SPAN hashed from
-   *  the items of the run. */
+   *  before the log's start, or made from the log: from its nodes, or the update beside it
+   *  hashed. */
   async function pathOf(log, lane, start) {
-    const i = lane.index, kept = keptPath(log, lane);
+    const i = lane.index, kept = keptPath(log, lane), S = log.span;
     const peak = blocks(start).find(([lo, s]) => i >= lo && i < lo + s);
-    const size = peak ? peak[1] : 1, lo = Math.max(i - (i % SPAN), log.start), out = [];
-    const short = 2 ** kept.length < Math.min(size, SPAN);    // levels under SPAN to make
-    const hi = Math.min(lo - (lo % SPAN) + SPAN, log.end);
+    const size = peak ? peak[1] : 1, lo = Math.max(i - (i % S), log.start), out = [];
+    const short = 2 ** kept.length < Math.min(size, S);    // levels under its span to make
+    const hi = Math.min(lo - (lo % S) + S, log.end);
     const run = short ? { from: lo, items: await itemsOf(log, lo, hi) } : null;
     for (let s = 1; s < size; s *= 2) {
       const b = i - (i % s);
@@ -334,9 +339,10 @@ const Threadstore = (() => {
     // starts past it. That path holds as the log grows, so a lane is written only when it
     // changes.
 
+    /** A tree as its record has it, empty where the heads show none is held. */
     async function load(author, ref, context) {
       await ready();
-      return await read(author, ref, context);
+      return await read(author, ref, context, heads.has(prefix(author, ref, context)));
     }
 
     const laneKey = (tag, thread) => `l.${tag}.${thread}`;
@@ -354,9 +360,9 @@ const Threadstore = (() => {
       return v && readLane(new Reader(v), tag);
     }
 
-    /** A tree's record, as `save` writes it. */
-    async function read(author, ref, context) {
-      const p = prefix(author, ref, context), value = await fs.get("t." + p);
+    /** A tree's record, as `save` writes it, read only where it is `held`. */
+    async function read(author, ref, context, held) {
+      const p = prefix(author, ref, context), value = held && (await fs.get("t." + p));
       const tag = heads.get(p)?.tag ?? (await tagOf(author, ref, context));
       const t = { p, tag, author, ref, context, root: null, log: null, checked: 0,
         lanes: new Map(), inline: [] };
@@ -396,6 +402,8 @@ const Threadstore = (() => {
       for (const l of lanes) h.lanes.set(l.thread, laneHeadOf(l));
       heads.set(t.p, h);
     }
+    /** The log of tree `h`, a head, as far as reading its updates needs: not to add to it. */
+    const logOf = (h) => ({ ...newLog(`d.${h.tag}.log`, UPDATE, null, h.start), end: h.end });
     /** The head of a lane of tree `h`, a head, or undefined where none is held. */
     async function laneHead(h, thread) {
       if (h.lanes.get(thread) === null) {
@@ -405,15 +413,23 @@ const Threadstore = (() => {
       return h.lanes.get(thread);
     }
 
+    /** Where a later key closed a tree, by its tag: { count, top }, each kept as `c.<tag>`. */
+    const closedAt = new Map();
+
     let started = null;
-    /** Before any record is loaded, each tree's is read for its head, and the lanes listed. */
+    /** Before any record is loaded, each tree's is read for its head, the lanes listed and the
+     *  closes read. */
     const ready = () => (started ??= (async () => {
       for (const name of await fs.list("t.")) {
         const m = /^t\.([0-9a-f]{64})\.([0-9a-f]{8})\.([0-9a-f]+|_)$/.exec(name);
         if (!m) continue;
         const context = m[3] === "_" ? EMPTY : fromHex(m[3]);
-        const t = await read(fromHex(m[1]), parseInt(m[2], 16), context);
+        const t = await read(fromHex(m[1]), parseInt(m[2], 16), context, true);
         if (t.root) remember(t, t.inline);
+      }
+      for (const name of await fs.list("c.")) {
+        const m = /^c\.([0-9a-f]{32})$/.exec(name), c = m && (await fs.get(name));
+        if (c) closedAt.set(m[1], { count: readU32(c, 0), top: c.slice(4) });
       }
       const byTag = new Map([...heads.values()].map((h) => [h.tag, h]));
       for (const name of await fs.list("l.")) {
@@ -444,7 +460,8 @@ const Threadstore = (() => {
     async function keepClose(context, root) {
       if (!root.closes.count) return;
       const tag = await tagOf(root.author, root.closes.ref, context);
-      await fs.put(`d.${tag}.c`, root.bytes.subarray(76, ROOT));
+      await fs.put(`c.${tag}`, root.bytes.subarray(76, ROOT));
+      closedAt.set(tag, { count: root.closes.count, top: root.closes.top.slice() });
     }
 
     /** The heads of the trees held in `context`, or with null in any. */
@@ -642,8 +659,7 @@ const Threadstore = (() => {
           const t = await load(author, ref, context), root = sent ?? t.root;
           const N = t.root ? t.root.count : -1, E = t.root ? t.log.end : -1;
           if (!root || root.count < N) return;
-          const c = await fs.get(`d.${t.tag}.c`);
-          const closed = c && { count: readU32(c, 0), top: c.subarray(4) };
+          const closed = closedAt.get(t.tag);
           // A closed tree moves on only to where it was closed: before it, a stolen key could
           // sign a history of its own.
           const astray = closed && (root.count === closed.count ? !equal(root.top, closed.top)
@@ -673,7 +689,7 @@ const Threadstore = (() => {
             if (!u.items.length && u.from < root.count) return;
             const rewrite = "a rewrite: the history does not extend the one held";
             if (t.root && !sameHashes(u.before, t.log.peaks)) fail(rewrite);
-            const { end, top, nodes } = await fold(u, root.count);
+            const { end, top, nodes } = await fold(u, root.count, LOG_SPAN);
             if (!equal(top, root.top)) {
               fail(t.root ? rewrite : "updates that do not lead to the signed top");
             }
@@ -691,7 +707,9 @@ const Threadstore = (() => {
             try {
               const held = await laneOf(t, s.thread), log = held?.log;
               if (held && s.index < held.index) continue;
-              const posts = await postsIn(author, s.thread, s.piece.items), q = { ...s.piece, items: posts }, { end: peaks, top, nodes } = await fold(q, s.count);
+              const posts = await postsIn(author, s.thread, s.piece.items);
+              const q = { ...s.piece, items: posts };
+              const { end: peaks, top, nodes } = await fold(q, s.count, LANE_SPAN);
               const update = concat([fromHex(s.thread), u32(s.count), top]);
               if (!(await signed(t.log, s.index, update, s.path))) {
                 fail("the posts do not build the signed lane");
@@ -761,14 +779,14 @@ const Threadstore = (() => {
     /** The threads whose lane in tree `h`, a head, is behind an update not yet checked. Where
      *  none is, the log is checked to its end, and not read again until it moves on. */
     async function behind(h) {
-      const t = await load(h.author, h.ref, h.context), late = [];
-      for (const [th, count] of await latestIn(t.log, t.checked)) {
+      const log = logOf(h), late = [];
+      for (const [th, count] of await latestIn(log, h.checked)) {
         if (((await laneHead(h, th))?.end ?? 0) < count) late.push(th);
       }
       if (!late.length) {
         await locked(h.p, async () => {
           const now = await load(h.author, h.ref, h.context);
-          if (now.log.end === t.log.end) await save(Object.assign(now, { checked: t.log.end }));
+          if (now.log.end === log.end) await save(Object.assign(now, { checked: log.end }));
         });
       }
       return late;
@@ -798,7 +816,7 @@ const Threadstore = (() => {
           const log = t.root && (key ? lane?.log : t.log);
           if (log?.start !== start) return 0;
           if (!items.length || p.from + items.length !== log.start || p.before.length !== blocks(p.from).length ||
-            !sameHashes(await add(p.before, p.from, items, nodes), log.before)) {
+            !sameHashes(await add(p.before, p.from, items, log.span, nodes), log.before)) {
             fail("older items that do not lead to those held");
           }
           // The items go in chunks of their own, but for the chunk the log starts inside: that
@@ -906,13 +924,14 @@ const Threadstore = (() => {
           fail("sync the thread first: this node does not have the end of its lane");
         }
         const nodes = [];
-        await append(log, added, nodes, await add(log.peaks, log.end, added, nodes));
+        await append(log, added, nodes, await add(log.peaks, log.end, added, log.span, nodes));
         const top = await topOf(log.peaks);
         written.push({ thread, log, index: n + updates.length, count: log.end, path: [] });
         updates.push(concat([fromHex(thread), u32(log.end), top]));
       }
       const nodes = [];
-      await append(t.log, updates, nodes, await add(t.log.peaks, n, updates, nodes));
+      const peaks = await add(t.log.peaks, n, updates, t.log.span, nodes);
+      await append(t.log, updates, nodes, peaks);
       if (t.checked === n) t.checked = t.log.end;     // each update is of a lane just written
       const top = await topOf(t.log.peaks);
       const body = concat([me.id, u32(me.ref), u32(t.log.end), top, closes]);
@@ -967,8 +986,7 @@ const Threadstore = (() => {
     async function lanes(context = EMPTY) {
       const out = [];
       for (const h of await trees(context)) {
-        const t = h.checked < h.end && (await load(h.author, h.ref, context));
-        const last = t ? await latestIn(t.log, t.checked) : new Map();
+        const last = h.checked < h.end ? await latestIn(logOf(h), h.checked) : new Map();
         for (const th of h.lanes.keys()) {
           const l = await laneHead(h, th);
           out.push({ author: h.author, ref: h.ref, thread: fromHex(th), start: l.start,
@@ -983,13 +1001,13 @@ const Threadstore = (() => {
     async function threads(context = EMPTY) {
       const out = [];
       for (const h of await trees(context)) {
-        const t = await load(h.author, h.ref, context), seen = new Map();
+        const log = logOf(h), seen = new Map();
         for (const th of h.lanes.keys()) {
           const l = await laneHead(h, th);
           seen.set(th, { count: l.count, at: l.index });
         }
-        (await itemsOf(t.log, t.log.start, t.log.end)).forEach((u, i) =>
-          seen.set(threadIn(u), { count: readU32(u, 32), at: t.log.start + i }));
+        (await itemsOf(log, log.start, log.end)).forEach((u, i) =>
+          seen.set(threadIn(u), { count: readU32(u, 32), at: log.start + i }));
         for (const [th, s] of [...seen].sort((a, b) => b[1].at - a[1].at)) {
           out.push({ author: h.author, ref: h.ref, thread: fromHex(th), count: s.count,
             held: h.lanes.get(th)?.end ?? 0 });
