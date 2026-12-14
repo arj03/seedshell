@@ -548,7 +548,11 @@ const Threadstore = (() => {
           const t = await load(author, root.ref, context), N = t.root ? t.root.count : -1, E = t.root ? t.end : -1;
           if (root.count < N) return;
           const c = await fs.get(`${await tagOf(t)}.c`), closed = c && { count: readU32(c, 0), top: c.subarray(4) };
-          if (closed && (root.count > closed.count || (root.count === closed.count && !equal(root.top, closed.top)))) fail("a root past where a later key closed its tree");
+          // A closed tree moves on only to where it was closed: before it, a stolen key could
+          // sign a history of its own.
+          const astray = closed && (root.count === closed.count ? !equal(root.top, closed.top)
+            : root.count > Math.min(N, closed.count));
+          if (astray) fail("a root other than where a later key closed its tree");
           if (root.count === N && !equal(root.top, t.root.top)) fail("a fork: two histories of one length");
           if (root.count > N) {
             const k = await names.keyOf(author, root.ref, peer), sig = root.bytes.subarray(ROOT);
@@ -653,15 +657,23 @@ const Threadstore = (() => {
      *  with no thread of its log, in each of its trees. Answers how many came. */
     async function older(peer, author, context, thread, n) {
       let got = 0;
+      const key = thread && toHex(thread);
+      const logIn = async (t) => t.root && (key ? await laneLog(t, key) : await logOf(t));
+      if (!(await accepts(author, context))) return 0;
       for (const h of await trees(context)) {
         if (!equal(h.author, author)) continue;
+        // Asked without the tree to itself, so a slow peer holds up no write to it; and taken
+        // only where the log still starts where it was asked from.
+        const start = (await logIn(await load(author, h.ref, context)))?.start;
+        if (!start) continue;
+        const reply = await request(peer, OLDER,
+          [named(context), treeId(author, h.ref), thread ?? ZERO32, u32(start), u32(n)]);
+        if (!reply.length) continue;
+        const p = readPiece(new Reader(reply), key ? readRow : readUpdate);
+        const items = key ? await postsIn(author, key, p.items) : p.items;
         got += await locked(h.p, async () => {
-          const t = await load(author, h.ref, context), key = thread && toHex(thread), log = t.root && (key ? await laneLog(t, key) : await logOf(t));
-          if (!log?.start || !(await accepts(author, context))) return 0;
-          const reply = await request(peer, OLDER, [named(context), treeId(author, h.ref), thread ?? ZERO32, u32(log.start), u32(n)]);
-          if (!reply.length) return 0;
-          const p = readPiece(new Reader(reply), key ? readRow : readUpdate), items = key ? await postsIn(author, key, p.items) : p.items;
-          const nodes = [];
+          const t = await load(author, h.ref, context), log = await logIn(t), nodes = [];
+          if (log?.start !== start) return 0;
           if (!items.length || p.from + items.length !== log.start || p.before.length !== blocks(p.from).length ||
             !sameHashes(await add(p.before, p.from, items, [], nodes), log.before)) fail("older items that do not lead to those held");
           const kept = await nodesAt(log, spans(log.start), spans(log.end) - spans(log.start));

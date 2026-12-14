@@ -7,7 +7,10 @@
 const ZERO32 = new Uint8Array(32);
 
 const u8 = (v) => Uint8Array.of(v & 255);
-const u16 = (v) => Uint8Array.of((v >>> 8) & 255, v & 255);
+const u16 = (v) => {
+  if (v >>> 16) throw new Error("a count past 65,535");     // never wraps into another message
+  return Uint8Array.of(v >>> 8, v & 255);
+};
 const u32 = (v) => Uint8Array.of((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
 const readU32 = (b, o) => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3];
 function equal(a, b) {

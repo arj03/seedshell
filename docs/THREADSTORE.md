@@ -55,10 +55,11 @@ with `ref`, 4 bytes that mean nothing here, and threadstore asks the application
 another signs. A new tree's root may **close** one earlier tree of the same author: it names
 that tree's key and the count and top it ended at, and every later root of the new tree says
 the same. The author's node closes the latest tree it holds under an earlier key. A reader
-that holds the close refuses the closed tree's roots past it, from anyone: **a stolen old key
-can add nothing** once its owner's new tree is known, and what it signed before stays good. A
-root may close only a key that `after` puts before its own, so an old key cannot close a new
-one.
+that holds the close takes no root of the closed tree but the one it closed at, from anyone:
+not one past it, nor one before it that the reader does not hold already, which a thief could
+sign from where the reader's copy ends. So **a stolen old key can add nothing** once its
+owner's new tree is known, and what it signed before stays good. A root may close only a
+key that `after` puts before its own, so an old key cannot close a new one.
 
 ## What a peer can be trusted for
 
@@ -124,7 +125,7 @@ is paged back with OLDER.
 | Longer | taken if its log extends the one held, else it is a **rewrite**, refused |
 | Same count | the tops match, or it is a **fork**, refused |
 | Shorter | brings nothing |
-| Past where a later key closed the tree | refused |
+| Of a closed tree, other than where a later key closed it | refused |
 | Closing other than the roots held close | refused |
 | A first root, closing a later key's tree | refused |
 
@@ -281,7 +282,8 @@ checking, saving and every rule above are the driver's. What it builds from them
 - **A close and an old tree held past it.** A reader that already holds the old tree beyond
   where the new key closed it keeps what it has, and is not told.
 - **A request grows with what is held:** 40 bytes a tree, 34 a thread wanted and 40 a lane of
-  it held. A request is not split, and its counts are u16, which wrap past 65,535 trees.
+  it held. A request is not split, and its counts are u16: a sync that would name
+  more than 65,535 trees or threads fails.
 - **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
   is not cut at 1 MiB.
 - **A page writes a whole lane.** Paging back puts the older posts before the reader's copy,

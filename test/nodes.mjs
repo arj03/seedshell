@@ -118,7 +118,9 @@ export async function standUp(name, { identity } = {}) {
   const channels = new InjectedChannels();
   const { shell } = await platformHost(browserPlatform({ hostBlob: HOST_BLOB })).standUp({
     dir: `node-${name}`, identity: { publicKey: kp.publicKey, privateKey: kp.privateKey },
-    transport: { channels, config: { contactSecret: hex(CONTACT), linkIdleTimeoutMs: 0 } },
+    // In-memory links: no idle timeout and no keepalive, whose timer would keep the test alive.
+    transport: { channels, config: { contactSecret: hex(CONTACT), linkIdleTimeoutMs: 0,
+      linkKeepaliveMs: 0 } },
     admit: () => true,
   });
   const node = {

@@ -296,6 +296,34 @@ test("a new key's tree closes the old key's where it ended, and the old key sign
   assert.match((await late.store.sync([old.key], CTX, [T])).faults[0]?.why ?? "", /closed/);
 });
 
+test("before the close, a stolen old key adds nothing either, and the old key's history comes", async () => {
+  const { P, names, become } = keyed();
+  const net = network();
+  const [old, next, reader] = ["old device", "new device", "reader"]
+    .map((name) => node(net, { name, names }));
+  await become(old, FIRST);
+  const T = await thread(old, "T");
+  await sync(reader, old, [T]);
+  // A thief with the old key holds its tree where the reader does. It is the old device on the
+  // network too, so it takes that place only while it is asked.
+  const thief = node(net, { name: "thief", seed: sha(enc("old device")), names });
+  await become(thief, FIRST);
+  await sync(thief, reader, [T]);
+  link(net, old);
+  await say(old, T, "T 2");
+  await say(old, T, "T 3");
+  await become(next, LATER);
+  await sync(next, old, [T]);
+  // The reader sees the close, at 3, in another thread, holding the old tree at 1.
+  await sync(reader, next, [await thread(next, "U")]);
+  await say(thief, T, "stolen");
+  link(net, thief);
+  assert.match((await reader.store.sync([thief.key], CTX, [T])).faults[0]?.why ?? "", /closed/);
+  link(net, old);
+  await sync(reader, old, [T]);
+  assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2", "T 3"]);
+});
+
 test("which of two keys is later is what the application says, and a tree closes only an earlier key's", async () => {
   const { P, names, become } = keyed();
   const net = network();
