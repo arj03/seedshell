@@ -25,9 +25,11 @@ one structure, a **log**, used twice.
 - The key signs **one root** a tree: the count and top of its log. An ML-DSA-65 signature is
   3.3 KB, and this one covers every lane.
 
-A lane is held **as of one update**, proven by its **path**: the update's number and the
-hashes from it to a peak of the log. The log only grows, so an old update stays provable under
-every later root, and the holder keeps paths up to date as it grows.
+A lane is held **as of one update**, which the log held proves: the update itself, where the
+copy of the log holds it, or else its **path**, the hashes from it to the peak before the copy's
+start that holds it. Those peaks never change, so neither does a path, and a reader that holds
+the update needs none. The log only grows, so an old update stays provable under every later
+root.
 
 ```
    tree's log:     u0   u1   u2   u3   u4       one signed root: count 5, top
@@ -113,9 +115,11 @@ is paged back with OLDER.
 1. **A root** newer than the one held is checked: the signature under the key `keyOf` gives
    for its `ref`, and its close, as under Keys and trees.
 2. **The log moves on its own,** and only from where it ends: the updates sent must start at
-   the end held and make the root's top. A newer root is taken whatever lanes come with it.
+   the end held, bring at least one update until the log reaches the root's count, and make
+   the root's top. A newer root is taken whatever lanes come with it.
 3. **A lane** must match its posts' ids and, with the peaks before them, make the count and
-   top of an update that its path proves is in the log held.
+   top of an update in the log held: the update it holds there, or before the log's start,
+   one its path proves.
 4. **A lane moves only to a later update, and must extend the lane held.**
 5. **Each lane is taken or refused alone.** Nothing waits for another, and a lane too long
    for one answer is kept as it comes.
@@ -148,7 +152,7 @@ shows to have changed: two round trips, the first the same size for 10 lanes as 
 ```
 request [type u8][body]; a context is [length u8][bytes]; a tree is [author 32][ref u32]
 READ    [context][tail u32][logs u8]
-        [n u16] n × [tree][end u32]                         trees held, to where their logs go
+        [n u16] n × [tree][start u32][end u32]              trees held: where their logs go
         [k u16] k × [thread 32][j u16] j × [tree][end u32]  threads wanted, their lanes held
         → [more u8][t u16] t × ([1][root], or [0][tree] where the asker's log ends at its
             count; [has log u8][piece of updates]
@@ -162,16 +166,19 @@ Peaks, paths and hashes are `[n u8] n × [hash 32]`. A **piece** is
 `[from u32][peaks before][n u32] n × item [hashes after]`. A tree named with ref `0xffffffff`
 stands for each of that author's trees not named on its own.
 
-- **READ** reads what is new. The asker names every tree it holds in the context and how far
-  its log goes, and with `logs` wants every tree's log. Each tree with something to send is
-  answered on its own: the root, the log from where the asker's ends, and each lane wanted
-  from where the asker's ends, with its update's path. Where the asker's log ends at the
-  root's count it holds a signed log to there, so the tree is only named, and the lanes must
-  prove under the root the asker holds: a sync of "all" gets the root with the log and not
-  again with the lanes. A log or lane the asker holds none of comes whole, or as its last
-  `tail` items. The asker also names itself with ref `0xffffffff`, so its own logs come too,
-  whole where it holds none. A first read of a thread is one round trip, and a lane held and
-  not asked about stays where it is.
+- **READ** reads what is new. The asker names every tree it holds in the context and where
+  its log starts and ends, and with `logs` wants every tree's log. Each tree with something to
+  send is answered on its own: the root, the log from where the asker's ends, and each lane
+  wanted from where the asker's ends, with its update's number. The update proves the lane in
+  the asker's log, and only where that starts past it does a **path** come: from the update to
+  the peak before the asker's start that holds it, which the holder makes from its log and
+  any path it keeps: up to 26 hashes of the updates around the lane's, and a read for each
+  node above. Only a first read without the log needs one. Where the asker's log ends at the root's count it holds a signed log to
+  there, so the tree is only named, and the lanes must prove under the root the asker holds:
+  a sync of "all" gets the root with the log and not again with the lanes. A log or lane the
+  asker holds none of comes whole, or as its last `tail` items. The asker also names itself
+  with ref `0xffffffff`, so its own logs come too, whole where it holds none. A first read of
+  a thread is one round trip, and a lane held and not asked about stays where it is.
 - **A peer leaves a tree out** when its root is behind the asker's, when its copy of the log
   begins after the asker's ends, or when it has nothing asked for. It sends a lane only when
   it holds it to its update.
@@ -194,30 +201,48 @@ stands for each of that author's trees not named on its own.
 
 In the application's own `fs` scope:
 
+A **log** is recorded as `[start u32][peaks before][end u32][peaks at end]`, its items in
+chunks; a **lane** as `[thread 32][log][index u32][count u32][path]`, its update and, only
+where its tree's log starts past that, its path.
+
 | Key | |
 | --- | --- |
-| `t.<author>.<ref>.<context, or _>` | `[format u8]`, 1; the signed root; the log's end and its peaks there; `[checked u32]`; `[n u32]`, then for each lane `[thread 32][end u32]`, its peaks there and its update `[index u32][count u32][top 32][path]`. Written last: it commits the logs. |
-| `d.<tag>.log` | the tree's log: `[start u32][peaks before][updates]`, appended |
-| `d.<tag>.l.<thread>` | a lane: `[start u32][peaks before][posts]`, appended |
-| `d.<tag>.log.h`, `d.<tag>.l.<thread>.h` | a log's nodes, once it has any: `[from u32][nodes]`, from at or before its start, appended |
+| `t.<author>.<ref>.<context, or _>` | a tree: `[format u8]`, 2; the signed root; its log; `[checked u32]`; `[n u32]` n × lane, those its last write changed. Written last: it commits the write. |
+| `l.<tag>.<thread>` | a lane, once a later write of its tree is saved |
+| `d.<tag>.log.<first>`, `d.<tag>.<thread>.<first>` | a chunk of the tree's log or of a lane, from item `first`, u32 in hex: each item followed by the nodes it completes |
 | `d.<tag>.c` | `[count u32][top 32]`: where a later key closed this tree |
 
-A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a lane's
-key, 101 characters, can be a file's name on every backend. Only a tree's state is under `t.`,
-so listing the trees reads no lane's name. New items are appended and the state written after,
-so a crash between leaves some that count for nothing: a file holding more than its state
-counts is written again with what counts when it is next added to.
+A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a chunk's
+key, 108 characters, can be a file's name on every backend. Only trees are under `t.` and only
+lanes under `l.`, so listing them reads no chunk's name.
 
-**Every log's peaks at its end are kept** in the state, so adding to a log hashes only what is
-added, and a log is read only when its items are wanted. **A log is read by range:** its start
-and the peaks before it, then only the run wanted, so what a write, a read or a page costs
-does not grow with the log.
+**A write is committed by one record,** its tree's: the root, where the log goes, and the
+lanes the write changed, whatever their number. The next write of the tree first copies those
+to their own records, so a crash between leaves them in the tree's; and a lane's record is
+written only when the lane changes, never because its tree's log grew, as its path does not
+change. What a publish writes does not grow with the lanes a tree holds: 4 KB, most of it the
+root's signature, where one tree of 4,000 lanes used to write 1.8 MB.
 
-**Each tree's head is kept in memory:** its root's count, where its log ends and how far it
-is checked, and each lane's end and count, about 44 B a lane. A start reads every state for
-it, and each state written updates its head. A sync names what it holds, and a peer finds
-what it has to send, from the heads alone: a tree is read only when it is sent or taken, so a
-tree with nothing new costs nothing, however many are held.
+**A log is kept in chunks** of 1,024 items, each named by its first item: from a multiple of
+1,024 to the next, or in the first from the log's start. A post is kept as it is sent, without
+its thread. New items are appended and the record written after, so a crash between leaves
+some that count for nothing: a chunk holding more than the record counts is written again
+with what counts when it is next added to. Paging back writes the older items to chunks of
+their own, and writes again only the chunk the log started inside, under its new first item;
+the old one is deleted once the record counts the new, and a crash between leaves it unread.
+No file grows past a chunk, 177 KB of posts with their nodes.
+
+**Every log's peaks at its end are kept** in its record, so adding to a log hashes only what is
+added, and a log is read only when its items are wanted. **A log is read by range:** a read for
+each chunk the run wanted is in, so what a write, a read or a page costs does not grow with
+the log.
+
+**Each tree's head is kept in memory:** its root's count, where its log starts and ends and how
+far it is checked, and each lane's start, end, update and count, about 60 B a lane, read the
+first time the lane is asked about. A start reads every tree's record and lists the lanes, and
+each record written updates its head. A sync names what it holds, and a peer finds what it has
+to send, from the heads alone: a tree is read only when it is sent or taken, so a tree with
+nothing new costs nothing, however many are held.
 
 **How far a log is checked is kept:** no lane is behind an update before `checked`. A count
 names one root of the tree, as the log only extends. A sync of "all" reads a log only from
@@ -226,19 +251,14 @@ log is read only while it has something new. Publishing moves it on with the upd
 and paging back a log moves it to the log's new start.
 
 **Every log keeps its nodes:** the top of each full subtree of 16 items or more that an item
-it holds completes, in the order its items complete them, smallest first. They are the
-subtrees of the tree whose leaves are runs of 16 items, so the first i items complete
-`2m − popcount(m)` of them, m being i / 16 rounded down, and a node is found by where it ends.
-A run is served from the peaks and the nodes, hashing fewer than 16 items at either side of
-it, wherever it is in however long a log. They cost 4 B an item, and each is read on its own
-when a run needs it. A log's new nodes are appended after its new items. Its nodes file names
-where its nodes go from, at or before the log's start: paging back writes the nodes whole
-before the items, so a crash between leaves nodes from before the log's start, which serve it
-as it is. Until a log's items complete a node its nodes file counts for nothing, and it is
-written whole when they first do.
+it holds completes, right after that item, smallest first. They are the subtrees of the tree
+whose leaves are runs of 16 items, so the first i items complete `2m − popcount(m)` of them,
+m being i / 16 rounded down, and a node is found by the item it follows. A run, or a path, is
+served from the peaks and the nodes, hashing fewer than 16 items at either side of it,
+wherever it is in however long a log. They cost 4 B an item, and each is read on its own when
+a run needs it.
 
-**A state's first byte is its format,** 1 for now. A version that changes the format reads
-the earlier ones and upgrades them; a store refuses a format later than its own.
+**A tree's record begins with its format,** 2 for now. A store refuses any other.
 
 ## The driver
 
@@ -272,9 +292,6 @@ checking, saving and every rule above are the driver's. What it builds from them
 
 ## Open questions
 
-- **Paths are always sent.** Each lane comes with its update's path, 32 B for each doubling
-  of the log, 256 B at 256 updates, even when its log came in the same answer. It is most of
-  what a whole author costs over its posts.
 - **A fork at the same count goes unseen.** A peer at the asker's count names the tree
   without its root, and the lanes it sends do not prove under the asker's, as any made up
   would not. Two devices that write under one key while apart make such a fork, and each
@@ -284,22 +301,17 @@ checking, saving and every rule above are the driver's. What it builds from them
   application does it with OLDER.
 - **A close and an old tree held past it.** A reader that already holds the old tree beyond
   where the new key closed it keeps what it has, and is not told.
-- **A request grows with what is held:** 40 bytes a tree, 34 a thread wanted and 40 a lane of
+- **A request grows with what is held:** 44 bytes a tree, 34 a thread wanted and 40 a lane of
   it held. A request is not split, and its counts are u16: a sync that would name
   more than 65,535 trees or threads fails.
-- **LIST has no tops,** so it says how far a peer's copy goes, not whether it is the same. It
-  is not cut at 1 MiB.
-- **A page writes a whole lane.** Paging back puts the older posts before the reader's copy,
-  which is written again whole with its nodes, so history is read back in answers of 1 MiB,
-  not a screenful at a time.
+- **LIST is not cut.** Its answer is a row for each log and lane the asker may read, about
+  113 B each, and nothing splits it: past about 18,000, as a keeper asked for every context
+  holds, it is more than a link reads, 2 MiB.
+- **A crash while paging back can leave a chunk behind.** The chunk the log started inside is
+  deleted once the record counts the new one; a crash between leaves it, up to 1,024 items,
+  never read again and never deleted.
 - **A first post in a thread not held reads the whole log** of the writer's tree, 68 B an
   update, to see that no other device of the author's wrote there: a log held from past 0 is
   paged back first.
-- **A state is written whole** at each publish or take: 77 B a lane, and 32 B for each hash of
-  its peaks and its path, however few lanes changed, and again when a sync of "all" moves on
-  how far a log is checked.
 - **How often an author publishes.** Each publish is a new signature, which every reader of a
   thread it writes in fetches and checks.
-- **Stored files are capped at 16 MiB a log,** the largest value seedkernel stores: about
-  97,000 posts a lane, or 246,000 updates a tree. A tree's state has the same cap, which
-  bounds how many lanes a tree holds.
