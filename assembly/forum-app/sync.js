@@ -61,7 +61,13 @@ async function keepsWhole(ctx, author) {
  *  delete, and fetch the bodies of the threads that changed. Answers whether anything came. */
 async function read(ctx, peers, threads) {
   const { changed } = await store.sync(peers, ctx, threads);
-  for (const author of new Map(changed.map((c) => [toHex(c.author), c.author])).values()) await forget(ctx, author);
+  const by = new Map();                 // author hex -> { author, threads: hex }
+  for (const { author, thread } of changed) {
+    const k = toHex(author);
+    if (!by.has(k)) by.set(k, { author, threads: new Set() });
+    by.get(k).threads.add(toHex(thread));
+  }
+  for (const { author, threads } of by.values()) await forget(ctx, author, threads);
   if (changed.length) await fetchBodies(ctx, peers, new Set(changed.map((c) => toHex(c.thread))));
   return changed.length > 0;
 }
@@ -70,9 +76,9 @@ async function read(ctx, peers, threads) {
  *  thread), every member's, and keep them for good: a body lasts as long as its post is held
  *  here. A post deleted, or an edit of one, is not asked for. Answers how many came. */
 async function fetchBodies(ctx, peers, threads = null) {
-  const byT = await byThread(ctx), missing = new Map();
-  for (const t of threads ?? byT.keys()) {
-    const posts = byT.get(t) ?? [], dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
+  const missing = new Map();
+  for (const posts of (await byThread(ctx, threads)).values()) {
+    const dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
     for (const p of posts) if (!p.body && !dead.has(toHex(p.link))) missing.set(toHex(p.bodyHash), p.bodyHash);
   }
   return missing.size ? (await blobs.fetch(peers, ctx, [...missing.values()], { pinned: true })).size : 0;
@@ -145,7 +151,8 @@ async function hasOlder(ctx) {
 /** Catch up on the space from `peers` (by default every member linked), and on the threads
  *  named in `wanted` (hex) too: first the end of each member's log, which names its newest
  *  threads, then the lanes of those to take. A space read whole, or kept by a keeper, takes
- *  every log and every lane they show instead. Answers whether anything came. */
+ *  every log and every lane they show instead. Bodies missing are asked for again, of the
+ *  threads wanted where some are named. Answers whether anything came. */
 async function catchUp(ctx, { peers = null, wanted = [] } = {}) {
   const sources = peers ?? (await linkedKeys(ctx));
   const keeps = await keepsAll(ctx), whole = keeps || readAll.has(toHex(ctx));
@@ -165,8 +172,10 @@ async function catchUp(ctx, { peers = null, wanted = [] } = {}) {
     const threads = await threadsToTake(ctx, wanted);
     came = (threads.length > 0 && (await read(ctx, sources, threads.map(fromHex)))) || came;
   }
-  // Any body still missing, whose fetch failed before, or of posts read back: asked again.
-  if ((await fetchBodies(ctx, sources)) > 0) came = true;
+  // Any body still missing, whose fetch failed before, or of posts read back: asked again, in
+  // the threads wanted alone when some are named and nothing was read back.
+  const retry = wanted.length && !back ? new Set(wanted) : null;
+  if ((await fetchBodies(ctx, sources, retry)) > 0) came = true;
   return came;
 }
 

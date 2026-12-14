@@ -30,7 +30,7 @@ const publish = (n, items, ctx = CTX) => {
 };
 
 const idOf = async (n) => (await n.store.names.self()).id;
-const texts = async (n, author, thread, ctx = CTX) => (await n.store.posts(author, ctx, thread)).map(textOf);
+const texts = async (n, author, thread, ctx = CTX) => (await n.store.posts(author, ctx, [thread])).map(textOf);
 const clean = (r) => { assert.deepEqual(r.faults.map((f) => f.why), []); return r; };
 const unlink = (net, ...nodes) => { for (const n of nodes) net.nodes.delete(hex(n.key)); };
 const link = (net, ...nodes) => { for (const n of nodes) net.nodes.set(hex(n.key), n); };
@@ -97,7 +97,7 @@ test("goal posts: reading and keeping up with a thread", async () => {
   const reader = node(net, { name: "reader" });
   let m = await measured(net, reader, () => sync(reader, hub, [T]));
   goal("first read: 3 authors, 8 posts", m, 1, 13000, 3, 100);
-  const counts = await Promise.all((await reader.store.authors(CTX)).map(async (a) => (await reader.store.posts(a, CTX, T)).length));
+  const counts = await Promise.all((await reader.store.authors(CTX)).map(async (a) => (await reader.store.posts(a, CTX, [T])).length));
   assert.deepEqual([counts.length, counts.reduce((a, b) => a + b)], [3, 8]);
   report.push(`${"  stored for it".padEnd(36)}${String(storedBytes(reader)).padStart(15)} B`);
 
@@ -137,7 +137,7 @@ test("with a cap on an answer, a long lane comes in several answers", async () =
   author.store = author.open({ maxAnswer: 32 * 1024 });
   const m = await measured(net, reader, () => sync(reader, author, "all"));
   assert.ok(m.trips >= 5, `${m.trips} answers`);
-  const got = await reader.store.posts(await idOf(author), CTX, thread);
+  const got = await reader.store.posts(await idOf(author), CTX, [thread]);
   assert.ok(got.length === 1000 && got.every((p, i) => textOf(p) === String(i)));
   assert.equal((await reader.store.posts(await idOf(author), CTX)).length, 1001);
 });
@@ -172,7 +172,7 @@ async function lastUpdate(n, author, thread) {
 }
 const laneOf = async (n, author, thread) => (await n.store.lanes(CTX)).find((l) => hex(l.author) === hex(author) && hex(l.thread) === hex(thread));
 /** The numbers of the posts held, and their texts, which name them. */
-const numbered = async (n, author, thread) => (await n.store.posts(author, CTX, thread)).map((p) => [p.index, textOf(p).split(" ")[0]]);
+const numbered = async (n, author, thread) => (await n.store.posts(author, CTX, [thread])).map((p) => [p.index, textOf(p).split(" ")[0]]);
 const run = (a, b) => Array.from({ length: b - a }, (_, i) => [a + i, "m" + (a + i)]);
 const said = (i) => enc(`m${i} `.padEnd(240, "x"));
 
@@ -351,7 +351,7 @@ test("taking new posts survives a crash between any two writes", async () => {
     await sync(checker, reader, [T, U]);
     await sync(reader, author, [T, U]);
     assert.deepEqual(await numbered(reader, A, T), run(0, 5), `crash at write ${dies}`);
-    assert.equal((await reader.store.posts(A, CTX, U)).length, 2, `crash at write ${dies}`);
+    assert.equal((await reader.store.posts(A, CTX, [U])).length, 2, `crash at write ${dies}`);
     if (!died) { assert.ok(dies > 1, "the crash was never reached"); return; }
   }
 });
@@ -457,7 +457,7 @@ test("a device holding part of its tree replies and starts threads, and readers 
   assert.equal((await texts(follower, A, T)).at(-1), "from the new device");
   assert.deepEqual(await texts(follower, A, posts[0].thread), ["and a new thread"]);
   assert.equal((await follower.store.posts(A, CTX)).length, before + 2);
-  assert.equal((await follower.store.posts(A, CTX, T2)).length, 100, "lanes the new device never held are kept");
+  assert.equal((await follower.store.posts(A, CTX, [T2])).length, 100, "lanes the new device never held are kept");
 });
 
 test("a device that has not the end of its own lane may not write in it", async () => {
@@ -620,7 +620,7 @@ async function regardless(net, read) {
 /** The posts `n` holds in its lanes of `thread`, by tree, as counts: how many and to where. */
 const heldOf = async (n, author, thread) => {
   const l = await laneOf(n, author, thread);
-  return l ? (await n.store.posts(author, CTX, thread)).length : null;
+  return l ? (await n.store.posts(author, CTX, [thread])).length : null;
 };
 
 test("a copy synced live, thread by thread, holds one signature, and a reader of it checks one", async () => {

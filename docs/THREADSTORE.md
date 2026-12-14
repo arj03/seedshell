@@ -249,7 +249,7 @@ store.older(peer, author, context, thread, n) // up to n items before those held
 store.list(peer, context)                   // what a peer says it holds; null: every context → [{ context, author, ref, thread, start, end, count }]
 store.publish(context, [{ thread, kind, parent, body }]) // → { links, posts: [{ thread, id, bodyHash }] }
 store.create(first, more); store.push(peers, context, threads)
-store.posts(author, context, thread)        // → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
+store.posts(author, context, threads)       // threads: any list of ids, null: all → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
 store.lanes(context)                        // → [{ author, ref, thread, start, end, count, latest }]
 store.threads(context)                      // → [{ author, ref, thread, count, held }], each tree's newest first
 store.logs(context)                         // → [{ author, ref, start, end }]: each tree's log held

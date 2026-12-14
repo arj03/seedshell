@@ -129,7 +129,7 @@ function parseKick(body) {
 /** Every post of `circle`'s thread held here, with its body as held: null for one not held. */
 async function postsOf(circle) {
   const out = [];
-  for (const writer of await store.authors(circle)) out.push(...(await store.posts(writer, circle, circle)));
+  for (const writer of await store.authors(circle)) out.push(...(await store.posts(writer, circle, [circle])));
   for (const p of out) p.body = p.blen ? await blobs.get(circle, p.bodyHash) : EMPTY;
   return out;
 }
@@ -364,7 +364,7 @@ async function adopt(circle) {
   if (circles.has(h)) return false;
   let owner = null;
   for (const w of await store.authors(circle)) {
-    const started = (await store.posts(w, circle, circle)).some((p) => equal(p.id, circle));
+    const started = (await store.posts(w, circle, [circle])).some((p) => equal(p.id, circle));
     if (started) { owner = w; break; }
   }
   if (!owner) return false;

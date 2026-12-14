@@ -203,7 +203,7 @@ const views = {
   async delete({ space, thread, link }) {
     const { ctx, post } = await own(space, thread, link);
     await store.publish(ctx, [{ thread: post.thread, kind: DELETE, parent: post.link }]);
-    await forget(ctx, post.author);
+    await forget(ctx, post.author, [toHex(post.thread)]);
     await tell(ctx, post.thread);
     return { space, thread };
   },

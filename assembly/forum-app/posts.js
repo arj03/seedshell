@@ -38,23 +38,30 @@ async function bodiesHeld(ctx, posts) {
   return posts;
 }
 
-/** Every post held in the space, from every member's lanes, by thread (hex), with its body as
- *  held. */
-async function byThread(ctx) {
-  const out = new Map();
+/** `posts` by thread (hex), added to `out`. */
+function grouped(posts, out = new Map()) {
+  for (const p of posts) {
+    const k = toHex(p.thread);
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push(p);
+  }
+  return out;
+}
+
+/** Every post held in the space, or in `threads` (hex) alone, from every member's lanes, by
+ *  thread (hex), with its body as held. */
+async function byThread(ctx, threads = null) {
+  const out = new Map(), asked = threads && [...threads].map(fromHex);
   for (const author of await store.authors(ctx)) {
-    for (const p of await bodiesHeld(ctx, await store.posts(author, ctx))) {
-      const k = toHex(p.thread);
-      if (!out.has(k)) out.set(k, []);
-      out.get(k).push(p);
-    }
+    grouped(await bodiesHeld(ctx, await store.posts(author, ctx, asked)), out);
   }
   return out;
 }
 
 /** A thread's posts from every member's lane, oldest first, as shown (`shown`). */
 const inThread = (posts) => shown(posts.sort((a, b) => a.time - b.time || (toHex(a.id) < toHex(b.id) ? -1 : 1)));
-const postsOf = async (ctx, thread) => inThread((await byThread(ctx)).get(toHex(thread)) ?? []);
+const postsOf = async (ctx, thread) =>
+  inThread((await byThread(ctx, [toHex(thread)])).get(toHex(thread)) ?? []);
 
 /** What `posts` change, by the link of the post changed, in hex: `{ edit, deleted, edits }`,
  *  the newest edit and all of them. An edit or deletion counts only by the author of the post
@@ -96,12 +103,16 @@ function deletedIn(posts) {
   return out;
 }
 
-/** Drop what `author`'s deletions in the space take away: the body of each post deleted and
- *  of its edits, and the images they showed, as every holder does, unless a post still shown
- *  names the same bytes. Run whenever posts of an author's arrive, and after this node deletes
- *  one. */
-async function forget(ctx, author) {
-  const gone = deletedIn(await bodiesHeld(ctx, await store.posts(author, ctx)));
+/** Drop what `author`'s deletions in `threads` (hex) take away: the body of each post deleted
+ *  and of its edits, and the images they showed, as every holder does, unless a post still
+ *  shown names the same bytes. A deletion counts in its own thread, as `shown` has it. Run
+ *  whenever posts of an author's arrive, in their threads, and after this node deletes one. */
+async function forget(ctx, author, threads) {
+  const asked = [...threads].map(fromHex);
+  const mine = await bodiesHeld(ctx, await store.posts(author, ctx, asked));
+  // A post whose body is dropped already was forgotten before.
+  const gone = [...grouped(mine).values()].flatMap((posts) => deletedIn(posts))
+    .filter((p) => p.blen && p.body);
   if (!gone.length) return;
   const goneIds = new Set(gone.map((p) => toHex(p.link))), still = new Set();
   for (const posts of (await byThread(ctx)).values()) {

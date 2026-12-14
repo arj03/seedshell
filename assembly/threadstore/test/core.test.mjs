@@ -27,7 +27,7 @@ const sync = async (n, from, threads, options) => {
   const r = await n.store.sync([from.key], CTX, threads, options);
   assert.deepEqual(r.faults.map((f) => f.why), [], `${n.name} from ${from.name}`);
 };
-const texts = async (n, author, thread) => (await n.store.posts(author, CTX, thread)).map(textOf);
+const texts = async (n, author, thread) => (await n.store.posts(author, CTX, [thread])).map(textOf);
 /** Every post `n` holds of `author`, as thread and text, in one order. */
 const everything = async (n, author) => (await n.store.posts(author, CTX)).map((p) => `${hex(p.thread)} ${textOf(p)}`).sort();
 const laneOf = async (n, author, thread) => (await n.store.lanes(CTX)).find((l) => hex(l.author) === hex(author) && hex(l.thread) === hex(thread));

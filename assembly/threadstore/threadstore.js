@@ -812,14 +812,16 @@ const Threadstore = (() => {
 
     // ---- reading what is held ----
 
-    /** `author`'s posts held under `context`, in `thread` or in all, in each of its trees, oldest
-     *  first; `index` is a post's number in its lane. */
-    async function posts(author, context = EMPTY, thread = null) {
-      const held = [];
+    /** `author`'s posts held under `context`, in `threads`, any list of thread ids, or with
+     *  null in all, in each of its trees, oldest first; `index` is a post's number in its lane. */
+    async function posts(author, context = EMPTY, threads = null) {
+      const held = [], keys = threads && [...new Set(Array.from(threads, toHex))];
       for (const h of await trees(context)) {
         if (!equal(h.author, author)) continue;
+        const lanes = keys && keys.filter((k) => h.lanes.has(k));
+        if (lanes?.length === 0) continue;
         const t = await load(author, h.ref, context);
-        for (const th of thread ? [toHex(thread)] : [...t.lanes.keys()]) {
+        for (const th of lanes ?? [...t.lanes.keys()]) {
           const log = await laneLog(t, th);
           if (log) (await itemsOf(log, log.start, log.end)).forEach((p, i) => held.push({ p, ref: h.ref, index: log.start + i }));
         }
