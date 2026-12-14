@@ -296,7 +296,8 @@ test("a new key's tree closes the old key's where it ended, and the old key sign
   const early = await late.store.sync([old.key], CTX, [T]);
   assert.match(early.faults[0]?.why ?? "", /retired key/);
   assert.deepEqual(await texts(late, P, T), []);
-  await late.store.sync([next.key], CTX, [T]);
+  // A peer that holds both trees sends the later key's first, so the old tree's history comes
+  // in the same answer as its close.
   await sync(late, next, [T]);
   assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
   await say(old, T, "and more");

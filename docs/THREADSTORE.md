@@ -187,7 +187,9 @@ stands for each of that author's trees not named on its own.
   a sync of "all" gets the root with the log and not again with the lanes. A log or lane the
   asker holds none of comes whole, or as its last `tail` items. The asker also names itself
   with ref `0xffffffff`, so its own logs come too, whole where it holds none. A first read of
-  a thread is one round trip, and a lane held and not asked about stays where it is.
+  a thread is one round trip, and a lane held and not asked about stays where it is. A tree
+  whose root closes another comes before the others, so the asker holds the close before the
+  closed tree's root comes, and takes the history the close seals in the same read.
 - **A peer leaves a tree out** when its root is behind the asker's, when its copy of the log
   begins after the asker's ends, or when it has nothing asked for. It sends a lane only when
   it holds it to its update.

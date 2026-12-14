@@ -150,7 +150,7 @@ In the app's own `fs` scope, beside threadstore's keys (`t.`, `d.`) and blobstor
 | Call | What it does |
 | --- | --- |
 | `spaces` | the rooms and circles this node is in |
-| `open(space, count)` | catches up, and answers the newest `count` threads held, or a page of 30, newest first; how many posts are unread; and whether there are older threads, held or to take |
+| `open(space, count)` | catches up, and answers the newest `count` threads held, or a page of 30, newest first, with the count to ask again from (a thread whose start is not held takes a place unshown); how many posts are unread; and whether there are older threads, held or to take |
 | `older(space, count)` | as `open` with a page more than `count`, taking a page of older threads first once those held run out |
 | `all(space, count)` | takes the whole space from now on, then as `open` |
 | `thread(space, thread)` | syncs the thread, and answers its posts as shown |

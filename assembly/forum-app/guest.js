@@ -213,9 +213,11 @@ const views = {
   },
 };
 
-/** The space's newest `count` threads held, or a page, as the view lists them; how many posts
- *  are unread; and whether there are older threads, held or to take. A body the list shows
- *  that is missing is asked for again, and the list made anew when one comes. */
+/** The space's newest `count` threads held, or a page, as the view lists them, with that
+ *  count, which the view asks again from: a thread whose start is not held takes a place but
+ *  is not shown. How many posts are unread; and whether there are older threads, held or to
+ *  take. A body the list shows that is missing is asked for again, and the list made anew
+ *  when one comes. */
 async function listed(space, ctx, count) {
   const all = await store.threads(ctx), n = Math.max(PAGE, count);
   let page = await threadsOf(ctx, n, all);
@@ -224,7 +226,8 @@ async function listed(space, ctx, count) {
     page = await threadsOf(ctx, n, all);
   }
   const { threads, more } = page;
-  return { space, threads, unread: unread(all), older: more || (await hasOlder(ctx, all)),
+  return { space, count: n, threads, unread: unread(all),
+    older: more || (await hasOlder(ctx, all)),
     keys: await keysFor(threads.map((t) => t.author)) };
 }
 

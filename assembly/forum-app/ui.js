@@ -84,7 +84,8 @@ function pane(name) {
   for (const p of ["threads-pane", "start-pane", "thread-pane", "copies-pane"]) $(p).hidden = p !== name;
 }
 
-/** How many threads the list shows, and of which space: listed again as many, at least. */
+/** How many threads the list took, of which space, as its guest said: listed again as many,
+ *  at least. Those whose start is not held take a place without showing. */
 let listing = { space: null, count: 0 };
 const shown = () => (listing.space === space ? listing.count : 0);
 
@@ -98,8 +99,8 @@ async function showThreads() {
 }
 
 /** Draw a space's threads, a card each, and how much of the space is not read yet. */
-function showOpened({ space: listed, threads, unread, older }) {
-  listing = { space: listed, count: threads.length };
+function showOpened({ space: listed, count, threads, unread, older }) {
+  listing = { space: listed, count };
   $("older").hidden = !older;
   $("older-text").textContent = !older ? ""
     : unread ? `Showing the newest threads; ${unread} post${unread === 1 ? " in an older one is" : "s in older ones are"} not read.`

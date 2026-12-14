@@ -381,8 +381,9 @@ const Threadstore = (() => {
     }
 
     /** Each tree's HEAD, by `p`: what syncing and serving decide on, { p, tag, author, ref,
-     *  context, count, start, end, checked, lanes: thread -> { start, end, index, count },
-     *  or null until it is first asked for }, `count` its root's. A start reads each tree's
+     *  context, count, closes, start, end, checked, lanes: thread -> { start, end, index,
+     *  count }, or null until it is first asked for }, `count` its root's and `closes` whether
+     *  it closes an earlier key's tree. A start reads each tree's
      *  record and lists the lanes held, and `save` keeps each head as its record is written. */
     const heads = new Map();
     const laneHeadOf = (l) =>
@@ -390,8 +391,8 @@ const Threadstore = (() => {
     function remember(t, lanes) {
       const { p, tag, author, ref, context } = t;
       const h = heads.get(p) ?? { p, tag, author, ref, context, lanes: new Map() };
-      Object.assign(h, { count: t.root.count, start: t.log.start, end: t.log.end,
-        checked: t.checked });
+      Object.assign(h, { count: t.root.count, closes: t.root.closes.count > 0,
+        start: t.log.start, end: t.log.end, checked: t.checked });
       for (const l of lanes) h.lanes.set(l.thread, laneHeadOf(l));
       heads.set(t.p, h);
     }
@@ -494,7 +495,10 @@ const Threadstore = (() => {
       };
       const parts = [];
       let size = 0, more = false;
-      for (const h of await trees(context)) {
+      // A tree that closes another goes before it, so the asker holds the close when the
+      // closed tree's root comes, and takes it as sealed rather than refuse a retired key's.
+      const hs = await trees(context);
+      for (const h of [...hs.filter((h) => h.closes), ...hs.filter((h) => !h.closes)]) {
         if (more) break;
         // A tree's head shows whether it has anything asked for, before its record is read;
         // and again under its lock, as every write keeps it there and a take may move it on
