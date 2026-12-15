@@ -41,7 +41,7 @@ import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { MemoryFs } from "seedkernel-wasm/fs-memory";
 
 import {
-  APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
+  APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
   admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex,
 } from "../browser/app-api.js";
 import { Peers } from "../browser/peers.js";
@@ -227,18 +227,15 @@ export async function hostApp({ sodium, identity, relay, relaySecret = null, roo
     if (queued.length > MAX_QUEUED_RENDERS) queued.shift();
   }
 
-  /** Send the guest the context if it changed, and pass the answer to the head. */
-  let told = null;
+  /** Once the head is ready, tell the guest the context if it changed (peers.js
+   *  `tellContext`), and the head the answer. */
+  const telling = { told: null, busy: false, again: false };
   async function tellContext() {
-    const json = peers.context();
-    if (!ready || json === told) return;
-    told = json;
-    try { render(await guest.invoke(writeOp(APP_OP_CONTEXT, new TextEncoder().encode(json))), true); }
-    catch (err) {
-      say(`${facts.name}: ${err.message}`);
-      // Not delivered: forget it, so the next change tries again.
-      if (told === json) told = null;
-    }
+    if (!ready) return;
+    await peers.tellContext(telling, (bytes) => guest.invoke(bytes), {
+      deliver: (answer) => render(answer, true),
+      failed: (err) => say(`${facts.name}: ${err.message}`),
+    });
   }
 
   /** Handle a message from the head, as the page handles a view's: `ready`, and `call`
@@ -319,29 +316,15 @@ export async function hostNode({ sodium, identity, relay, relaySecret = null, ro
     } catch (err) { say(`${facts.name}: ${err.message}`); }
   }
 
-  /** Tell one app the context, if it changed since it was last told. One telling at a time
-   *  per app, since an app may wait on peers while it takes one in: a change meanwhile is
-   *  told once that is done, as the context then. */
+  /** Tell one app the context if it changed (peers.js `tellContext`). */
   async function tellContext(app) {
     if (!app.facts.speaksShell) return;
-    if (app.busy) { app.again = true; return; }
-    app.busy = true;
-    try {
-      do {
-        app.again = false;
-        const json = peers.context();
-        if (json === app.told) continue;
-        try {
-          const answer = await app.guest.invoke(writeOp(APP_OP_CONTEXT, new TextEncoder().encode(json)));
-          app.told = json;
-          if (answer.length) onRender(app.label, answer);
-        } catch (err) { say(`${app.facts.name}: ${err.message}`); }
-      } while (app.again);
-    } finally {
-      app.busy = false;
+    await peers.tellContext(app, (bytes) => app.guest.invoke(bytes), {
+      deliver: (answer) => { if (answer.length) onRender(app.label, answer); },
+      failed: (err) => say(`${app.facts.name}: ${err.message}`),
       // What a names app calls peers may change with who is linked.
-      if (servesNames(app)) void peers.rename();
-    }
+      done: () => { if (servesNames(app)) void peers.rename(); },
+    });
   }
 
   const out = {

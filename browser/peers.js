@@ -20,9 +20,9 @@
 // Who the relay lists in a room is only dialed. A room's members are those the room client
 // says proved its name (`onMate`), over shell/v1.
 
-import { OpArgs } from "seedkernel-wasm/op-frame";
+import { OpArgs, writeOp } from "seedkernel-wasm/op-frame";
 import { roomClient, roomId, roomSecret } from "seedrelay/rooms";
-import { NET_PROTO, contextJson, readNames, toHex, fromHex } from "./app-api.js";
+import { APP_OP_CONTEXT, NET_PROTO, contextJson, readNames, toHex, fromHex } from "./app-api.js";
 
 /** The most rooms whose secrets the transport answers to (seedkernel's `secrets`), and the
  *  most a relay seats one link in. */
@@ -106,6 +106,32 @@ export class Peers {
       contacts: this.contacts.keys(),
       nicks: this.nicks,
     });
+  }
+
+  /** Tell an app's guest the context, if it changed since `app.told`, and hand its answer to
+   *  `deliver` (empty if the call failed, which `failed(err)` hears). `app` keeps
+   *  `{ told, busy, again }`; `invoke` calls its guest. One telling at a time per app: a
+   *  guest may wait on peers while it takes one in, and an older context answered last would
+   *  undo a newer one. A change meanwhile is told once that is done, then `done()`. */
+  async tellContext(app, invoke, { deliver, failed, done = () => {} }) {
+    if (app.busy) { app.again = true; return; }
+    app.busy = true;
+    try {
+      do {
+        app.again = false;
+        const json = this.context();
+        if (json === app.told) continue;
+        let answer = EMPTY;
+        try {
+          answer = await invoke(writeOp(APP_OP_CONTEXT, new TextEncoder().encode(json)));
+          app.told = json;
+        } catch (err) { failed(err); }
+        deliver(answer);
+      } while (app.again);
+    } finally {
+      app.busy = false;
+      done();
+    }
   }
 
   // ── the transport ──────────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ import { RtcNetwork } from "seedkernel-wasm/net-rtc";
 import { combineChannels } from "seedkernel-wasm/socket-seam";
 import { Peers, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
 import { MediaCalls } from "./media-rtc.js";
-import { APP_GRANTS, APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal, toHex, fromHex } from "./app-api.js";
+import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal, toHex, fromHex } from "./app-api.js";
 import { guardView } from "./view-guard.js";
 import { CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SHELL_OP_OFFER } from "./shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "./shell-bundle.js";
@@ -248,8 +248,8 @@ await holdNode();
 
 /** The browser's files: its store in IndexedDB, or memory when it keeps nothing. */
 let files;
+const onError = (err) => shellPrint(`A write was not kept: ${err?.message ?? err}`, "err");
 try {
-  const onError = (err) => shellPrint(`A write was not kept: ${err?.message ?? err}`, "err");
   files = await idbRawFiles(STORE_NAME, { onError });
 } catch (err) {
   files = memoryRawFiles();
@@ -269,7 +269,8 @@ nodeChannel.onmessage = (ev) => {
 };
 
 /** The page's own state, beside the node's files: values by name, as text or bytes, null
- *  when absent, read as promises since IndexedDB answers later. Setting null removes one. */
+ *  when absent, read as promises since IndexedDB answers later. Setting null removes one;
+ *  setting says whether it was kept, and a full store is reported, not thrown. */
 const PAGE_DIR = "page";
 files.mkdir(PAGE_DIR);
 const kept = {
@@ -280,8 +281,11 @@ const kept = {
   },
   set(name, value) {
     const path = `${PAGE_DIR}/${name}`;
-    if (value === null || value === undefined) files.remove(path);
-    else files.write(path, typeof value === "string" ? new TextEncoder().encode(value) : value);
+    try {
+      if (value === null || value === undefined) files.remove(path);
+      else files.write(path, typeof value === "string" ? new TextEncoder().encode(value) : value);
+      return true;
+    } catch (err) { onError(err); return false; }
   },
 };
 
@@ -498,6 +502,7 @@ const PEER_STATES = {
   direct: ["direct", "Linked peer to peer over WebRTC; the relay carries none of this traffic."],
   relayed: ["via relay", "The relay forwards this link's encrypted bytes; no direct link has been made."],
   calling: ["connecting…", "Calling this peer through the relay."],
+  offline: ["no relay", "This node is on no relay, so it cannot call this peer. Connect to one."],
   silent: ["no answer", "This peer did not answer. It may be offline, or have a contact secret this node did not present."],
 };
 const peerRows = new Map(); // key hex to { li, name, secret, connect, remove, state, shown }
@@ -541,7 +546,8 @@ function renderPeerList() {
     if (peerListEl.children[i + 1] !== row.li) peerListEl.insertBefore(row.li, peerListEl.children[i + 1] ?? null);
     const isLinked = linked.has(id), isContact = contacts.has(id);
     const label = peers.label(id);
-    const state = isLinked ? (linked.get(id) ? "direct" : "relayed") : wanted.get(id).silent ? "silent" : "calling";
+    const state = isLinked ? (linked.get(id) ? "direct" : "relayed")
+      : !peers.relay ? "offline" : wanted.get(id).silent ? "silent" : "calling";
     const shown = `${state} ${isContact} ${label}`;
     if (shown === row.shown) return;
     // Refill the secret field whenever it becomes visible.
@@ -588,21 +594,15 @@ function invokeApp(rec, op, bytes) {
   return rec.invoke(writeOp(op, bytes));
 }
 
-/** Send the current context to `rec`'s guest; resolves to its answer (render bytes, or
- *  empty on failure). */
-async function tellContext(rec) {
-  // Marked as sent up front so concurrent `postContext` calls don't repeat it.
-  const json = rec.ctx = peers.context();
-  try { return await invokeApp(rec, APP_OP_CONTEXT, new TextEncoder().encode(json)); }
-  catch (err) {
-    shellPrint(`${rec.name}: ${err.message}`, "err");
-    // Not delivered: forget it, so the next `postContext` tries again.
-    if (rec.ctx === json) rec.ctx = null;
-    return new Uint8Array(0);
-  } finally {
+/** Tell `rec`'s guest the context if it changed (peers.js `tellContext`), and its view the
+ *  answer. */
+function tellContext(rec) {
+  return peers.tellContext(rec, rec.invoke, {
+    deliver: (answer) => deliverRender(rec, answer, { isContext: true }),
+    failed: (err) => shellPrint(`${rec.name}: ${err.message}`, "err"),
     // What a names app calls peers may change with who is linked.
-    if (servesNames(rec)) void peers.rename();
-  }
+    done: () => { if (servesNames(rec)) void peers.rename(); },
+  });
 }
 
 // ── nicks ───────────────────────────────────────────────────────────────
@@ -618,13 +618,10 @@ async function askNames() {
   catch (err) { shellPrint(`${rec.name}: ${err.message}`, "err"); throw err; }
 }
 
-/** Send the context to every app whose guest hasn't seen this version of it, and forward
- *  the answers to the views. Cheap to call often: unchanged context is skipped. */
+/** Tell every app's guest the context (`tellContext`). Cheap to call often: unchanged
+ *  context is skipped. */
 function postContext() {
-  const json = peers.context();
-  for (const rec of installedApps.values()) {
-    if (rec.speaksShell && rec.ctx !== json) void tellContext(rec).then((answer) => deliverRender(rec, answer, { isContext: true }));
-  }
+  for (const rec of installedApps.values()) if (rec.speaksShell) void tellContext(rec);
 }
 
 // ── an app's view ───────────────────────────────────────────────────────
@@ -656,19 +653,24 @@ function unmountView(rec) {
   rec.frame.remove();
   URL.revokeObjectURL(rec.blobUrl);
   rec.frame = rec.blobUrl = null;
-  rec.ready = false;
+  rec.loaded = rec.ready = false;
   rec.queue.length = 0;
 }
 
 /** Forward a guest's render bytes to its view (unread by the shell).
  *
- *  Renders that arrive before the view is ready are queued, except context renders:
- *  `viewReady` sends a fresh context first, and a stale one queued behind it would undo it.
+ *  Once loaded (`viewReady`), a view's first render is a context, so it knows its rooms
+ *  before drawing messages, then what was queued meanwhile. Context renders aren't queued:
+ *  `viewReady` asks a fresh one, and a stale one queued before it would undo it.
  *  `fromPeer` lights the App tab's unread dot. */
 function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {}) {
-  if (!rec.ui || payload.length === 0) return;
-  if (rec.ready) postRender(rec.frame, payload);
-  else if (!isContext) {
+  if (!rec.ui || (payload.length === 0 && !isContext)) return;
+  if (rec.ready || (isContext && rec.loaded)) {
+    rec.ready = true;
+    for (const p of [payload, ...rec.queue.splice(0)]) {
+      if (p.length > 0) postRender(rec.frame, p);
+    }
+  } else if (!isContext) {
     rec.queue.push(payload);
     if (rec.queue.length > MAX_QUEUED_RENDERS) rec.queue.shift();
   }
@@ -677,16 +679,11 @@ function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {
   }
 }
 
-/** A view is ready: send it a fresh context render first, then everything queued while it
- *  loaded, so it knows its rooms before drawing messages. */
-async function viewReady(rec) {
-  const frame = rec.frame;
-  const context = await tellContext(rec);
-  if (!frame || rec.frame !== frame) return; // removed or replaced meanwhile
-  rec.ready = true;
-  for (const payload of [context, ...rec.queue.splice(0)]) {
-    if (payload.length > 0) postRender(frame, payload);
-  }
+/** A view loaded: tell its guest the context again, whose answer it gets first. */
+function viewReady(rec) {
+  rec.loaded = true;
+  rec.told = null;
+  void tellContext(rec);
 }
 
 /** Post a render to a view. Copied, not transferred: the same bytes are also the transport's
@@ -703,6 +700,8 @@ function peekBundle(bundleBytes) {
   let v;
   try { v = verifyBundle(sodium, bundleBytes); }
   catch { throw new Error("not a valid app bundle (.skb)"); }
+  // The shell's own app holds its label from boot, and the page holds that app's handle.
+  if (v.manifest.app === SHELL_APP) throw new Error(`its label "${SHELL_APP}" is the shell's`);
   return {
     key: v.manifest.app,
     authorPk: v.author.slice(),
@@ -755,10 +754,14 @@ async function installApp(bundleBytes, peeked, fresh) {
     invoke: null,
     frame: null,
     blobUrl: null,
+    /** Whether its view loaded, and whether renders now go to it (`deliverRender`). */
+    loaded: false,
     ready: false,
     queue: [],
-    /** The context JSON last sent to its guest. */
-    ctx: null,
+    /** The context JSON its guest last took, and whether it is taking one (`tellContext`). */
+    told: null,
+    busy: false,
+    again: false,
     /** The conversation its view says is open: `{ room }` / `{ to }` (hex), null for none,
      *  undefined if the view never said. */
     conv: undefined,
@@ -813,31 +816,22 @@ try { appOrder = JSON.parse((await kept.get(`${STORE}.order`)) ?? "[]"); } catch
 
 /** Keep `rec` with the node. If the store is full, say so; the app still runs until reload. */
 function keepApp(rec) {
-  try {
-    kept.set(appKey(rec.key), rec.bundleBytes);
-    const order = [...appOrder.filter((k) => k !== rec.key), rec.key];
-    kept.set(`${STORE}.order`, JSON.stringify(order));
-    appOrder = order;
-  } catch (err) {
-    shellPrint(`${rec.name} will not be here after a reload: ${err.message}`, "err");
-  }
+  const order = [...appOrder.filter((k) => k !== rec.key), rec.key];
+  if (!kept.set(appKey(rec.key), rec.bundleBytes)) {
+    shellPrint(`${rec.name} will not be here after a reload.`, "err");
+  } else if (kept.set(`${STORE}.order`, JSON.stringify(order))) appOrder = order;
 }
 
 function forgetApp(label) {
-  try {
-    kept.set(appKey(label), null);
-    const order = appOrder.filter((k) => k !== label);
-    kept.set(`${STORE}.order`, JSON.stringify(order));
-    appOrder = order;
-    // The seed this app gave goes with it: the browser starts next as its own key, as no app
-    // is left to say whose this one is.
-    if (booted?.app === label) localStorage.removeItem(SEED_STORE);
-  } catch {}
+  kept.set(appKey(label), null);
+  appOrder = appOrder.filter((k) => k !== label);
+  kept.set(`${STORE}.order`, JSON.stringify(appOrder));
+  // The seed this app gave goes with it: the browser starts next as its own key, as no app
+  // is left to say whose this one is.
+  if (booted?.app === label) localStorage.removeItem(SEED_STORE);
 }
 
-function keepActiveApp() {
-  try { kept.set(`${STORE}.active`, activeAppKey); } catch {}
-}
+function keepActiveApp() { kept.set(`${STORE}.active`, activeAppKey); }
 
 async function restoreInstalledApps() {
   // Read before replaying, which changes the active app.
@@ -877,6 +871,8 @@ function setActiveApp(key) {
   appStatus.textContent = `${rec.name} ${rec.version}`.trim();
   keepActiveApp();
   renderAppList();
+  // A call rings the conversation open in the app in front.
+  updateCallStatus();
 }
 
 function showNoApp() {
@@ -885,6 +881,7 @@ function showNoApp() {
   appEmpty.classList.remove("hidden");
   appStatus.textContent = "no app loaded";
   keepActiveApp();
+  updateCallStatus();
 }
 
 // ── peer-to-peer app offers ────────────────────────────────────────────
@@ -1160,7 +1157,11 @@ function removeApp(key) {
   if (refused()) return;
   const held = storedBytes(rec.fs);
   const deleted = held ? `, and the ${byteSize(held)} it keeps in this browser deleted` : "";
-  if (!confirm(`Remove ${rec.name} ${rec.version}? The app will be uninstalled${deleted}.`)) return;
+  // Its seed goes too (`forgetApp`), so say that this browser's key changes with it.
+  const seed = booted?.app !== key ? ""
+    : " This browser's key comes from its seed: after a reload, it is the browser's own.";
+  const asked = `Remove ${rec.name} ${rec.version}? The app will be uninstalled${deleted}.`;
+  if (!confirm(asked + seed)) return;
   void queueAppChange(() => {
     // Replaced while the dialog was open: that's not the app the user chose to remove.
     if (installedApps.get(key) !== rec) {
@@ -1262,7 +1263,7 @@ window.addEventListener("message", (ev) => {
   const msg = ev.data;
   if (!rec || !msg) return;
 
-  if (msg.type === "ready") { void viewReady(rec); return; }
+  if (msg.type === "ready") { viewReady(rec); return; }
 
   // Bytes for the app's guest. Every call gets an answer (the guest's reply or its error),
   // so a view never waits forever.
@@ -1470,9 +1471,9 @@ function tellPeers() {
   for (const [key, added] of [...untoldPeers]) {
     if (!peers.linked.has(key)) continue;
     untoldPeers.delete(key);
-    const told = tellPage(key, peerNotice(key, added)).catch(() => {});
     // A removed peer that relinked is told again, then hung up on.
-    if (!added) void told.then(() => peers.hangUpUnwanted([key]));
+    if (added) void tellPage(key, peerNotice(key, true)).catch(() => {});
+    else void tellRemoved(key, [key]);
   }
 }
 
@@ -1819,7 +1820,8 @@ const DEFAULT_ROOM = "global";
 
 // Split a relay URL into its origin, the relay's key and secret as its user, and an
 // optional room from the path (so `ws://<relay key>.<secret>@host:8080/my-room` works in
-// the URL field).
+// the URL field). The room is left encoded: a room name has nothing to encode, so anything
+// encoded fails `roomNameOk`.
 function parseRelay(base) {
   let u;
   try { u = new URL(base); } catch { return null; }
@@ -1827,11 +1829,12 @@ function parseRelay(base) {
   // The relay's key travels as the URL's user, since its link is pinned to it, and its
   // contact secret after it, unless the relay is open.
   if (!/^[0-9a-f]{64}(?:\.[0-9a-f]{64})?$/i.test(u.username)) return null;
-  return { origin: `${u.protocol}//${u.username.toLowerCase()}@${u.host}`, room: decodeURIComponent(u.pathname.replace(/^\/+|\/+$/g, "")) };
+  const room = u.pathname.replace(/^\/+|\/+$/g, "");
+  return { origin: `${u.protocol}//${u.username.toLowerCase()}@${u.host}`, room };
 }
 
-// The current or last Connect: `{ base, joining }`, base being the URL as typed (saved for
-// reloads). null after Disconnect. The relay itself is tracked in `peers.relay`.
+// The current or last Connect: `{ joining }`. null after Disconnect. The relay itself is
+// tracked in `peers.relay`, and its origin is what a reload reconnects to.
 let relayJoin = null;
 
 /** Check a room name, logging an error if invalid. */
@@ -1850,7 +1853,7 @@ async function connectRelay() {
   if (!target) { shellPrint("Relay URL must be ws://<relay key>.<secret>@host:port or wss://<relay key>.<secret>@host, as the relay prints it.", "err"); return; }
   if (target.room && !roomNameOk(target.room)) return;
   const relaySecret = relaySecretInput.value.trim() || null;
-  const join = relayJoin = { base, joining: true };
+  const join = relayJoin = { joining: true };
   try {
     relayShown = -1;
     relayStatus.textContent = "connecting...";
@@ -1926,8 +1929,9 @@ function showRelayState(state) {
   if (state === 1) {
     shellPrint(`Relay link up — ${roomsLabel()}.`, "sys");
     showConnected();
-    // Save the relay so a reload reconnects (and rejoins rooms) automatically.
-    kept.set("shell.relayUrl", relayJoin.base);
+    // Save the relay so a reload reconnects (and rejoins rooms) automatically. Not the URL
+    // as typed: a room in its path is joined once, and kept with the rest until it's left.
+    kept.set("shell.relayUrl", origin);
     // The relay secret is saved and cleared together with the relay.
     if (relaySecret) kept.set("shell.relaySecret", relaySecret);
     else kept.set("shell.relaySecret", null);
