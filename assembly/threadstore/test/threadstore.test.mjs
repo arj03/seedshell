@@ -147,7 +147,7 @@ test("with a cap on an answer, a long lane comes in several answers", async () =
 /** A lane's top by RFC 6962's definition, from every post, each post's leaf its id: what the
  *  driver's must equal. */
 function referee(rows) {
-  if (rows.length === 1) return rows[0].subarray(40, 72);
+  if (rows.length === 1) return rows[0].subarray(8, 40);
   let k = 1;
   while (k * 2 < rows.length) k *= 2;
   return sha(Buffer.concat([Buffer.from([1]), referee(rows.slice(0, k)), referee(rows.slice(k))]));
@@ -158,26 +158,23 @@ const treeData = (author, ref = 0) => `forum.d.${hex(sha(Buffer.concat([author, 
 /** The key of the first chunk `n` keeps of `author`'s lane of `thread`. */
 const laneFile = (n, author, thread) => `${treeData(author)}.${hex(thread)}.00000000`;
 /** The items of the first chunk `n` keeps of the log at `key`, each `size` bytes and followed
- *  by a node for each full subtree of `span` items or more it ends. */
-function chunkItems(n, key, size, span) {
+ *  by a node for each full subtree of 2 items or more it ends. */
+function chunkItems(n, key, size) {
   const [name] = n.fs.list(key + ".").sort(), v = Buffer.from(n.fs.get(name)), out = [];
   for (let o = 0, j = parseInt(name.slice(-8), 16); o + size <= v.length; j++) {
     out.push(v.subarray(o, o + size));
     let ends = 0;
-    for (let s = span; (j + 1) % s === 0; s *= 2) ends++;
+    for (let s = 2; (j + 1) % s === 0; s *= 2) ends++;
     o += size + 32 * ends;
   }
   return out;
 }
-/** `author`'s stored posts of `thread`, as `n` has them, in a lane that starts at 0: each kept
- *  without its thread. */
-const rowsOf = (n, author, thread) =>
-  chunkItems(n, `${treeData(author)}.${hex(thread)}`, 141, 16)
-    .map((r) => Buffer.concat([thread, r]));
+/** `author`'s stored posts of `thread`, as `n` has them, in a lane that starts at 0. */
+const rowsOf = (n, author, thread) => chunkItems(n, `${treeData(author)}.${hex(thread)}`, 141);
 /** The update of `thread` last in `n`'s log of `author`'s tree: [count, top]. */
 async function lastUpdate(n, author, thread) {
   let found = null;
-  for (const u of chunkItems(n, `${treeData(author)}.log`, 68, 2)) {
+  for (const u of chunkItems(n, `${treeData(author)}.log`, 68)) {
     if (hex(u.subarray(0, 32)) !== hex(thread)) continue;
     found = [u.readUInt32BE(32), hex(u.subarray(36, 68))];
   }
@@ -921,8 +918,8 @@ test("posts that do not build the signed lane are refused: a peer cannot reorder
   const A = await idOf(author);
   await sync(holder, author, [T]);
   const key = laneFile(holder, A, T), file = Uint8Array.from(holder.fs.get(key));
-  const [one, two, three] = [0, 1, 2].map((i) => file.subarray(141 * i, 141 * (i + 1)));
-  holder.fs.put(key, Uint8Array.from([...one, ...three, ...two]));
+  const [one, two, three] = rowsOf(holder, A, T), both = file.subarray(282, 314);  // their node
+  holder.fs.put(key, Uint8Array.from([...one, ...three, ...both, ...two]));
   const r = await reader.store.sync([holder.key], CTX, [T]);
   assert.match(r.faults[0]?.why ?? "", /do not build the signed lane/);
   assert.equal((await reader.store.posts(A, CTX)).length, 0);
@@ -930,7 +927,7 @@ test("posts that do not build the signed lane are refused: a peer cannot reorder
 
 test("a post whose id is not its fields' is refused, even under its author's signature", async () => {
   const net = network();
-  const liar = node(net, { name: "liar", patch: ["post.set(await idOf(me.id, post), 40);", "post.set(await sha256([post]), 40);"] });
+  const liar = node(net, { name: "liar", patch: ["post.set(await idOf(me.id, thread ?? ZERO32, post), 8);", "post.set(await sha256([post]), 8);"] });
   const reader = node(net, { name: "reader" });
   const T = (await publish(liar, [{ thread: null, body: enc("any link could be made to mean this") }])).posts[0].thread;
   const r = await reader.store.sync([liar.key], CTX, [T]);

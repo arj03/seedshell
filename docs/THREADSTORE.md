@@ -90,7 +90,7 @@ All integers are big-endian, and H is SHA-256.
 
 | What | Bytes |
 | --- | --- |
-| Post | `thread 32 \| time 8, ms \| id 32 \| kind 1 \| parent 64 \| body hash 32 \| body length 4`, 173 bytes. On the wire the thread is left out (141). |
+| Post | `time 8, ms \| id 32 \| kind 1 \| parent 64 \| body hash 32 \| body length 4`, 141 bytes, sent and kept as it is. Its thread is its lane's. |
 | Post id | `H(author ‖ thread ‖ time ‖ kind ‖ parent ‖ body hash ‖ length)`, with the thread zero for a thread's first post, whose id is the thread id. |
 | Update | `thread 32 \| lane count u32 \| lane top 32`, 68 bytes. |
 | Log tree | An update's leaf is `H(0x00 ‖ update)`, and a post's is its id, a hash of all of it already; a branch is `H(0x01 ‖ left ‖ right)`, whose 65 bytes hashed are not an id's 173. The left branch of n leaves has the largest power of two below n. |
@@ -235,13 +235,12 @@ change. What a publish writes does not grow with the lanes a tree holds: 4 KB, m
 root's signature, where one tree of 4,000 lanes used to write 1.8 MB.
 
 **A log is kept in chunks** of 1,024 items, each named by its first item: from a multiple of
-1,024 to the next, or in the first from the log's start. A post is kept as it is sent, without
-its thread. New items are appended and the record written after, so a crash between leaves
+1,024 to the next, or in the first from the log's start. New items are appended and the record written after, so a crash between leaves
 some that count for nothing: a chunk holding more than the record counts is written again
 with what counts when it is next added to. Paging back writes the older items to chunks of
 their own, and writes again only the chunk the log started inside, under its new first item;
 the old one is deleted once the record counts the new, and a crash between leaves it unread.
-No file grows past a chunk: 145 KiB of posts with their nodes, or 100 KiB of updates.
+No file grows past a chunk: 173 KiB of posts with their nodes, or 100 KiB of updates.
 
 **Every log's peaks at its end are kept** in its record, so adding to a log hashes only what is
 added, and a log is read only when its items are wanted. **A log is read by range:** a read for
@@ -263,14 +262,11 @@ there, and where none of those updates leaves a lane behind, moves it to the log
 log is read only while it has something new. Publishing moves it on with the updates it adds,
 and paging back a log moves it to the log's new start.
 
-**Every log keeps its nodes:** the top of each full subtree of its **span** of items or more
-that an item it holds completes, right after that item, smallest first: 16 in a lane, and 2 in
-a tree's log, so every node. They are the subtrees of the tree whose leaves are runs of span
-items, so the first i items complete `2m − popcount(m)` of them, m being i / span rounded
-down, and a node is found by the item it follows. A run is served from the peaks and the nodes,
-hashing fewer than its span of items at either side of it, wherever it is in however long a
-log, and a lane's path from reads and one hash. They cost 4 B a post and 32 B an update, and
-each is read on its own when a run needs it.
+**Every log keeps its nodes:** the top of each subtree of 2 items or more, right after the item
+that completes it, smallest first, so the first i items complete `i − popcount(i)` of them and
+a node is found by the item it follows. A run, or a path, is served from the peaks and the
+nodes, wherever it is in however long a log, and nothing is hashed but an update at an edge.
+They cost 32 B an item, and each is read on its own when a run needs it.
 
 **A tree's record begins with its format,** 2 for now. A store refuses any other.
 
