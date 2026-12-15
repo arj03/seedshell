@@ -117,7 +117,11 @@ function parseOwnerList(body) {
   } catch { return null; }
 }
 function ownerListBody(name, admins) {
-  const n = utf8Encode(name).slice(0, 64);
+  // At most 64 bytes, cut before a character, not inside one.
+  const all = utf8Encode(name);
+  let end = Math.min(all.length, 64);
+  while ((all[end] & 0xc0) === 0x80) end--;
+  const n = all.slice(0, end);
   return concat([Uint8Array.of(OWNER_LIST, n.length), n, idList(admins)]);
 }
 function parseKick(body) {
@@ -292,8 +296,8 @@ async function mayRead(peer, circle) {
 }
 
 /** Every member's current and retired peer keys, as names know them. A key not known here
- *  is asked of the linked members, once per change to the circle: whoever accepted the
- *  member had it, and it checks itself against the id. */
+ *  is asked of the linked members, once per change to the circle or to who is linked:
+ *  whoever accepted the member had it, and it checks itself against the id. */
 const asking = new Map();         // id hex -> { version, answer: Promise } of the last ask
 async function keysOf(circle) {
   const state = await circleState(circle);
@@ -625,10 +629,12 @@ guest.view = async (bytes) => answerView(bytes, async (ask) => {
 guest.defer = true;
 
 /** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
- *  node is in and it does not know, and catch up on every circle from them. */
+ *  node is in and it does not know, and catch up on every circle from them. A key no peer
+ *  knew is asked again, of them too. */
 guest.context = async (ctx, met) => {
   await loadIndex();
   if (met.length === 0) return;
+  asking.clear();
   await knockAt(met);
   await sync(met);
 };

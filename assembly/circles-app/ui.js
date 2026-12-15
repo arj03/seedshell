@@ -31,7 +31,8 @@ const named = (id, key, cls) => el("span", { className: cls }, avatar(profiles[i
 let asking = false, stale = false;
 async function askProfiles() {
   if (!state || asking) return;
-  const ids = [...new Set([state.me, ...state.circles.flatMap((c) => [...c.members.map((m) => m.id), ...c.requests.map((r) => r.id)])])]
+  const drawn = state.circles.flatMap((c) => [...c.members, ...c.requests].map((m) => m.id));
+  const ids = [...new Set([state.me, ...drawn, ...state.excluded])]
     .filter((id) => stale || !(id in profiles));
   if (ids.length === 0) return;
   asking = true;
@@ -72,6 +73,9 @@ function draw(next) {
   for (const id of state.joining) {
     joining.append(el("li", {}, el("span", { className: "grow muted", textContent: `asked to join ${short(id)}; waiting for a member to let you in` })));
   }
+  $("excluded").replaceChildren(...state.excluded.map((id) => el("li", {}, named(id, null, "grow"),
+    el("span", { className: "muted", textContent: "excluded: this node serves them nothing" }),
+    button("Include", () => ask({ op: "exclude", id, on: false })))));
   void askProfiles().catch(() => {});
 }
 
@@ -104,9 +108,10 @@ function circleCard(c) {
       row.append(button(m.rank === ADMIN ? "Unmake admin" : "Make admin", () => ask({ op: "admin", circle: c.id, id: m.id, on: m.rank !== ADMIN })));
     }
     if (c.rank > m.rank) {
-      row.append(button("Kick", () => ask({ op: "kick", circle: c.id, id: m.id })));
-      row.append(button("Ban", () => ask({ op: "ban", circle: c.id, id: m.id })));
+      row.append(armed("Kick", () => ask({ op: "kick", circle: c.id, id: m.id })));
+      row.append(armed("Ban", () => ask({ op: "ban", circle: c.id, id: m.id })));
     }
+    if (m.id !== state.me) row.append(button("Exclude", () => ask({ op: "exclude", id: m.id, on: true })));
     members.append(row);
   }
   card.append(members);
@@ -140,6 +145,14 @@ function circleCard(c) {
 function button(text, onClick) {
   const b = el("button", { className: "small", textContent: text });
   b.addEventListener("click", onClick);
+  return b;
+}
+/** A button that acts on its second click: the view's sandbox has no confirm(). */
+function armed(text, onClick) {
+  const b = button(text, () => {
+    if (b.textContent === text) b.textContent = `Sure? ${text}`;
+    else onClick();
+  });
   return b;
 }
 
