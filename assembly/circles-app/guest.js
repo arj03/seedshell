@@ -9,8 +9,8 @@
 // has power levels: the owner, the admins it names, and members. So every node keeps its
 // circles whole (threadstore's `keeps`): a lane held from past its start would leave posts out.
 //
-//   join     a joiner signs a knock and sends it to the members it reaches. Nobody is in
-//            without a knock of their own.
+//   join     a joiner signs a knock, good for a week, and sends it to the members it reaches,
+//            who hand it on to members that ask. Nobody is in without a knock of their own.
 //   accept   any member accepts a knock, by a post carrying it.
 //   kick     out, until a new knock is accepted. An admin kicks members; the owner anyone.
 //            A member that kicks itself leaves; an admin is unmade first, and the owner stays.
@@ -28,9 +28,11 @@
 //   KICK    [target 32][n u16][knock id ..][m u16][target's accept post id ..]
 //   BAN     [target 32][n u16][knock id ..][m u16][target's accept post id ..]
 //   UNBAN   [n u16][knock id ..]                 parent: the ban's link
-// A knock: [1][circle 32][joiner 32][epoch u32][nonce 16], then the joiner's hybrid signature
-// at that epoch over "circles-knock-v1\0" ‖ those 85 bytes. Its id is SHA-256 of the 85.
-// A knock travels to members one-way, under this app's protocol: [0x20][knock].
+// A knock: [2][circle 32][joiner 32][epoch u32][expires u32][nonce 16], then the joiner's
+// hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 89 bytes, `expires` in
+// Unix seconds. Its id is SHA-256 of the 89. Under this app's protocol, one-way, a knock
+// travels to members as [0x20][knock], and [0x21] asks a peer for the knocks it holds for the
+// circles the asker is in, which it sends as knocks.
 //
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
 //   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
@@ -50,8 +52,9 @@
 const CIRCLES = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "circles";
 const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, UNBAN = 4;
 const OWNER_LIST = 3;
-const KNOCK_FRAME = 0x20, KNOCK_BODY = 85, KNOCK_SIG = 3373, ED = 32;
-const DOMAIN_KNOCK = utf8Encode("circles-knock-v1\0");
+const KNOCK_FRAME = 0x20, KNOCKS_ASK = 0x21, KNOCK_BODY = 89, KNOCK_SIG = 3373, ED = 32;
+const KNOCK_TTL = 7 * 24 * 3600;  // seconds
+const DOMAIN_KNOCK = utf8Encode("circles-knock-v2\0");
 const OWNER = 2, ADMIN = 1;
 const store = Threadstore.open({
   protocol: CIRCLES,
@@ -156,20 +159,28 @@ async function keepBodies(circle, items) {
 
 /** A knock read, with its id, or null. */
 async function parseKnock(bytes) {
-  if (!bytes || bytes.length !== KNOCK_BODY + KNOCK_SIG || bytes[0] !== 1) return null;
+  if (!bytes || bytes.length !== KNOCK_BODY + KNOCK_SIG || bytes[0] !== 2) return null;
   const body = bytes.subarray(0, KNOCK_BODY);
   return {
     bytes, body, sig: bytes.subarray(KNOCK_BODY), circle: body.slice(1, 33), joiner: body.slice(33, 65),
-    epoch: readU32(body, 65), id: await sha256([body]),
+    epoch: readU32(body, 65), expires: readU32(body, 69), id: await sha256([body]),
   };
 }
 
-/** This node's knock on `circle`: a fresh one each time, so a knock made after a kick is
- *  not the one the kick named. */
-async function makeKnock(circle) {
+/** Whether a knock has not expired, nor says it lasts longer than a knock may, give or take
+ *  ten minutes of clock. */
+function fresh(k) {
+  const left = k.expires - Math.floor(Date.now() / 1000);
+  return left > 0 && left <= KNOCK_TTL + 600;
+}
+
+/** This node's knock on `circle`, lasting `ttl` seconds, at most a week: a fresh one each
+ *  time, so a knock made after a kick is not the one the kick named. */
+async function makeKnock(circle, ttl) {
   const me = await store.names.self();
   const nonce = (await sha256([me.key, circle, utf8Encode(String(Date.now()) + Math.random())])).subarray(0, 16);
-  const body = concat([u8(1), circle, me.id, u32(me.epoch), nonce]);
+  const expires = Math.floor(Date.now() / 1000) + Math.min(ttl, KNOCK_TTL);
+  const body = concat([u8(2), circle, me.id, u32(me.epoch), u32(expires), nonce]);
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_KNOCK, body])]);
 }
 
@@ -184,9 +195,10 @@ async function knockCurrent(k, from = null) {
 }
 
 /** Whether a knock is its joiner's: signed by the key the joiner had at its epoch. A key not
- *  known here is asked of `from`, then of the linked peers. With `live`, a knock at a retired
- *  epoch is refused. */
+ *  known here is asked of `from`, then of the linked peers. With `live`, a knock expired or at
+ *  a retired epoch is refused; an accepted one counts for good. */
 async function knockValid(k, from = null, live = false) {
+  if (live && !fresh(k)) return false;
   const h = toHex(k.id);
   if (verified.has(h)) return !live || (await knockCurrent(k, from));
   let key = await store.names.keyOf(k.joiner, k.epoch).catch(() => null);
@@ -409,8 +421,9 @@ async function taken(peer, circle) {
   return circle.length === 32 && (await sync([peer], circle)) ? { changed: true } : null;
 }
 
-/** A knock a peer sent: kept for the view while this node is a member of its circle and the
- *  knock is the sender's own. Answers whether it was kept. */
+/** A knock a peer sent, its joiner or a member handing it on: kept for the view, with the
+ *  joiner's key, while this node is a member of its circle and the knock is fresh. Answers
+ *  whether it was kept. */
 async function takeKnock(peer, bytes) {
   await loadIndex();
   const k = await parseKnock(bytes);
@@ -419,9 +432,46 @@ async function takeKnock(peer, bytes) {
   const state = await circleState(k.circle);
   if (!state.members.has(toHex(me.id)) || state.members.has(toHex(k.joiner))) return false;
   const sender = await store.names.idOf(peer).catch(() => null);
-  if (!sender || !equal(sender, k.joiner) || !(await knockValid(k, peer, true))) return false;
-  await fs.put(`k.${toHex(k.circle)}.${toHex(k.id)}`, concat([peer, bytes]));
+  if (!sender || !(equal(sender, k.joiner) || state.members.has(toHex(sender)))) return false;
+  if (!(await knockValid(k, peer, true))) return false;
+  const joiner = (await store.names.keyOf(k.joiner, k.epoch).catch(() => null))?.key.subarray(0, ED);
+  if (!joiner) return false;
+  await fs.put(`k.${toHex(k.circle)}.${toHex(k.id)}`, concat([joiner, bytes]));
   return true;
+}
+
+/** The knocks held for circle `h` still waiting, each { from: the joiner's key, k }. One
+ *  expired, voided, or whose joiner is in, is dropped. */
+async function heldKnocks(h, state) {
+  const out = [];
+  for (const key of await fs.list(`k.${h}.`)) {
+    const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
+    if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id)) || !(await knockValid(k, from, true))) { await fs.delete(key); continue; }
+    out.push({ from, k });
+  }
+  return out;
+}
+
+/** Hand `peer` the knocks held here for the circles both are in. */
+async function handKnocks(peer) {
+  await loadIndex();
+  const me = toHex((await store.names.self()).id), them = await store.names.idOf(peer).catch(() => null);
+  for (const h of them ? circles.keys() : []) {
+    const state = await circleState(fromHex(h));
+    if (!state.members.has(me) || !state.members.has(toHex(them))) continue;
+    for (const { k } of await heldKnocks(h, state)) await netSend(peer, CIRCLES, concat([u8(KNOCK_FRAME), k.bytes])).catch(() => {});
+  }
+}
+
+/** Ask `peers` for the knocks they hold for the circles this node is in. */
+const askKnocks = (peers) => Promise.all(peers.map((p) => netSend(p, CIRCLES, u8(KNOCKS_ASK)).catch(() => {})));
+
+/** This node's own knock on circle `h`, while it is fresh; dropped once it expires. */
+async function waiting(h) {
+  const k = await parseKnock(await fs.get("j." + h));
+  if (k && fresh(k)) return k;
+  await fs.delete("j." + h);
+  return null;
 }
 
 /** Send this node's waiting knocks to `peers`. A peer not in the circle drops it. A knock is
@@ -431,8 +481,8 @@ async function knockAt(peers) {
   for (const key of await fs.list("j.")) {
     const h = key.slice(2);
     if (circles.has(h) && (await circleState(fromHex(h))).members.has(me)) { await fs.delete(key); continue; }
-    const knock = await fs.get(key);
-    if (knock) await Promise.all(peers.map((p) => netSend(p, CIRCLES, concat([u8(KNOCK_FRAME), knock])).catch(() => {})));
+    const k = await waiting(h);
+    if (k) await Promise.all(peers.map((p) => netSend(p, CIRCLES, concat([u8(KNOCK_FRAME), k.bytes])).catch(() => {})));
   }
 }
 
@@ -466,12 +516,12 @@ async function createCircle(name) {
   return circle;
 }
 
-/** Ask to join `circle`: a fresh knock, kept until a member accepts it, and sent to every
- *  linked peer now and to each linked later. A node kicked is not told, since it may no
+/** Ask to join `circle`: a fresh knock, lasting `ttl` seconds, kept until a member accepts it
+ *  or it expires, and sent to every linked peer now and to each linked later. A node kicked is not told, since it may no
  *  longer read the circle, so it may knock on a circle it believes it is in: a member that
  *  holds it in drops the knock. */
-async function knock(circle) {
-  const bytes = await makeKnock(circle);
+async function knock(circle, ttl) {
+  const bytes = await makeKnock(circle, ttl);
   await fs.put("j." + toHex(circle), bytes);
   await Promise.all(linked().map((p) => netSend(p, CIRCLES, concat([u8(KNOCK_FRAME), bytes])).catch(() => {})));
 }
@@ -577,21 +627,22 @@ async function snapshot() {
     const rank = state.members.has(mine) ? state.rank(mine) : -1;
     const requests = [];
     if (rank >= 0) {
-      for (const key of await fs.list(`k.${h}.`)) {
-        const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
-        if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id)) || !(await knockValid(k, from, true))) { await fs.delete(key); continue; }
+      for (const { from, k } of await heldKnocks(h, state)) {
         requests.push({ knock: toHex(k.id), id: toHex(k.joiner), key: toHex(from), banned: state.banned.has(toHex(k.joiner)) });
       }
     }
     out.circles.push({
       id: h, owner: toHex(state.owner), name: state.name, rank, in: rank >= 0,
-      banned: state.banned.has(mine), waiting: !!(await fs.get("j." + h)),
+      banned: state.banned.has(mine), waiting: !!(await waiting(h)),
       members: members.map((m) => ({ id: toHex(m.id), role: m.role, rank: state.rank(toHex(m.id)), key: m.current ? toHex(m.current) : null, retired: m.retired.map(toHex) })),
       bans: [...state.banned].map(([id, link]) => ({ id, by: link.slice(0, 64) })),
       requests,
     });
   }
-  for (const key of await fs.list("j.")) if (!circles.has(key.slice(2))) out.joining.push(key.slice(2));
+  for (const key of await fs.list("j.")) {
+    const h = key.slice(2);
+    if (!circles.has(h) && (await waiting(h))) out.joining.push(h);
+  }
   return out;
 }
 
@@ -611,7 +662,7 @@ guest.view = async (bytes) => answerView(bytes, async (ask) => {
   if (ask.op === "create") await tell(await createCircle(String(ask.name || "circle")));
   else if (ask.op === "knock") {
     if (!isId(ask.circle)) throw new Error("circles: a circle's code is 64 hex digits");
-    await knock(fromHex(ask.circle));
+    await knock(fromHex(ask.circle), ask.ttl ?? KNOCK_TTL);
   } else if (ask.op === "accept") await accept(known(), String(ask.knock));
   else if (ask.op === "kick" || ask.op === "ban") await remove(known(), who(), ask.op === "ban");
   else if (ask.op === "unban") await unban(known(), who());
@@ -630,26 +681,29 @@ guest.view = async (bytes) => answerView(bytes, async (ask) => {
   } else if (ask.op === "refresh" || ask.op === "keep") {
     // `keep` is a keeper's call, made by its script: the same catch-up, from every linked peer.
     await sync(linked());
+    await askKnocks(linked());
   }
 }, async () => ({ state: await snapshot() }));
 
 guest.defer = true;
 
 /** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
- *  node is in and it does not know, and catch up on every circle from them. A key no peer
- *  knew is asked again, of them too. */
+ *  node is in and it does not know, catch up on every circle from them, and ask them for the
+ *  knocks they hold. A key no peer knew is asked again, of them too. */
 guest.context = async (ctx, met) => {
   await loadIndex();
   if (met.length === 0) return;
   asking.clear();
   await knockAt(met);
   await sync(met);
+  await askKnocks(met);
 };
 
-/** A peer's frame: a knock, or blobstore's or threadstore's under this app's protocol. A
+/** A peer's frame: a knock, an ask for knocks, or blobstore's or threadstore's. A
  *  request is answered with its reply; a knock kept, or a push that changed a circle, is a
  *  render for the view. */
 guest.peer = async (caller, frame) => {
+  if (frame.length === 1 && frame[0] === KNOCKS_ASK) return (await handKnocks(caller).catch(() => {}), EMPTY);
   if (frame.length && frame[0] === KNOCK_FRAME) return (await takeKnock(caller, frame.subarray(1)).catch(() => false)) ? await render() : EMPTY;
   const blob = await blobs.onFrame(caller, frame);
   if (blob !== false) return blob;

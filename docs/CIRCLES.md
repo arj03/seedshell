@@ -18,8 +18,10 @@ the same signed posts.
   any member rotating without anyone editing it. Everything circles hands on, and everything it
   is asked about, is a peer key: a member's current one, or its **retired** keys from earlier
   epochs.
-- A **knock** is a joiner's signed request to join one circle. An **accept** is any member's
-  post carrying a knock, which lets its joiner in.
+- A **knock** is a joiner's signed request to join one circle, good for seven days. An
+  **accept** is any member's post carrying a knock, which lets its joiner in. A knock accepted
+  into a lane stays good as history after it expires; expiry bounds how long an unaccepted
+  knock is kept or passed on.
 - **Ranks:** the owner's is highest, then the admins the owner names, then members. Removal is
   only from a higher rank to a lower one: admins remove members, the owner anyone. A **kick**
   puts someone out until they knock again and a member accepts. A **ban** keeps them out
@@ -81,10 +83,11 @@ kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32
 ban      the same as a kick
 unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
 
-knock    [1][circle id 32][joiner id 32][epoch u32][nonce 16], then the joiner's hybrid
-         signature at that epoch over "circles-knock-v1\0" ‖ those 85 bytes.
-         Its id is SHA-256 of the 85 bytes. A new knock has a new nonce, so a knock made
-         after a kick is not the knock the kick voided.
+knock    [2][circle id 32][joiner id 32][epoch u32][expires u32][nonce 16], then the joiner's
+         hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 89 bytes.
+         Its id is SHA-256 of the 89 bytes. `expires` is Unix seconds, at most seven days
+         ahead when signed. A new knock has a new nonce, so a knock made after a kick is
+         not the knock the kick voided.
 ```
 
 - **A kick or ban names the knocks it voids**, every accepted knock of the target its author
@@ -96,8 +99,11 @@ knock    [1][circle id 32][joiner id 32][epoch u32][nonce 16], then the joiner's
   the knocks it named, and the unban every other knock of the target its author holds, such
   as one a member accepted while the ban stood. So the one banned is out until it knocks
   again, as after a kick, and as Matrix's unban leaves a user out.
+- **A knock expires.** Members keep, accept and hand on a knock only while its `expires` is
+  ahead, by at most a week; a joiner drops its own once it expires, and may knock again. A
+  knock accepted counts for good, so whom it let in stays in.
 - **Posts need no signatures of their own.** The writer's signed root covers them. A knock is
-  signed because it travels in another writer's lane.
+  signed because it travels in another writer's lane, and between members.
 
 ## The membership rule
 
@@ -167,7 +173,8 @@ since who is in depends on every post.
 | --- | --- | --- |
 | threadstore's `READ`, `LIST` and `OLDER` on a circle's lanes, and blobstore's `BLOBS` for their bodies | as in threadstore and blobstore | members of that circle only, judged on the key the transport authenticated |
 | a push, one-way | the circle's thread has something new | sent to that circle's members, and to whom an accept lets in |
-| a knock, one-way: `[0x20][knock]` | kept for the view, by a member of the circle, when it is the sender's own | sent by the joiner to the peers it reaches |
+| a knock, one-way: `[0x20][knock]` | kept for the view by a member of the circle, when it is fresh and from its joiner or a member | sent by the joiner, and by a member asked for the knocks it holds |
+| a knock ask, one-way: `[0x21]` | the knocks held for each circle both are in, as knocks | sent to each peer linked, after catching up with it |
 
 **A node catches up by asking what it may read.** When it links to a peer, it asks which lanes
 it may read, in every context, and syncs each circle where the peer's log or a lane of it goes
@@ -179,9 +186,11 @@ a knock of its own can do.
 
 1. A member gives the joiner the circle's code, by whatever channel they share.
 2. The joiner's node signs a knock and sends it to every peer it is linked to, and to each it
-   links to later, until it is in. A member keeps the knock, if it is the sender's own and
-   checks, and shows it in its view; any other peer drops it, and so does a member that holds
-   the joiner in already.
+   links to later, until it is in or the knock expires. A member keeps the knock, if it is
+   fresh and from the joiner or a member, and shows it in its view. A node linking to a peer
+   asks it for the knocks it holds for circles both are in, so a knock left with a keeper
+   reaches a member that comes online later. Any other peer drops it, and so does a member
+   that holds the joiner in already.
 3. Any member accepts it: an accept post in that member's lane, pushed to the members linked
    and to the joiner.
 4. The joiner, pushed a circle it does not know, asks that peer which lanes it may read, which
@@ -213,7 +222,7 @@ blobstore's (`x.`, `xc.`, `xu.`) for their bodies:
 | --- | --- |
 | `c.<circle>` | the circle's owner id: a circle this node is in, or was |
 | `j.<circle>` | this node's own knock, while it waits to be accepted |
-| `k.<circle>.<knock id>` | `[from 32][knock]`: a knock a peer sent, while it waits for an accept |
+| `k.<circle>.<knock id>` | `[joiner's key 32][knock]`: a knock a peer sent, while it waits for an accept |
 | `e.<id>` | a local exclusion |
 
 ## The service
@@ -271,32 +280,12 @@ it also runs the persona bundle.
   What it leaves open: a removal the target was told of can stop counting later (its author
   unmade as an admin), which the target cannot see. That is harmless: it knocks, a member that
   holds it in drops the knock, and its next sync, which members still serve it, shows it in.
-- **Knocks reach only the members linked at the time.** A joiner knocks at every peer it links
-  to while it waits, and a member keeps the knock for its view. An always-on member that
-  accepts nobody keeps one too, but passes nothing on, so a knock that reached only it is seen
-  by no one. A joiner and a member must therefore be online at once for a knock to be seen.
-  The accept already travels without that: it reaches the always-on member by the accepter's
-  push, and the joiner takes the circle from there on its next link. Two ways to close the
-  first half:
-  1. **Members fetch knocks from members.** On linking to a member, a member asks which knocks
-     it holds for circles both are in, answered only to members. A knock carries the joiner's
-     signature, so it proves consent whoever passes it on; the rule that a knock comes straight
-     from its joiner would hold only for knocks sent directly. One small request, and nothing
-     else changes.
-  2. **A knock is a post in the joiner's own circle lane.** The joiner writes it in a lane of
-     its own under the circle id, and pushes it to the members it reaches; members sync it as
-     any writer's, and it reaches the others by the sync they already do. An accept then names
-     the knock's link instead of carrying it, and the root's signature is the consent, so the
-     knock's own 3.4 KB signature, the knock frame and the kept knocks (`k.`) go. But members
-     must seek out lanes by writers who are not in, which today they take only when a peer
-     serves them.
-
-  Either way the same questions need answers first. **Spam:** anyone holding a code can make
-  every member keep knocks, and a code can leak; so a member needs a cap per circle, and per
-  joiner, and a rule for which knocks it drops. **Ending:** a knock no one accepts waits for
-  ever; it needs an expiry, or a way for a member to decline it that the others see, and that
-  declining is not a ban. **Who sees what:** members see every joiner who knocks, accepted or
-  not.
+- **Knocks need bounds.** A joiner meets one member, such as a keeper, once in the week its
+  knock lasts, and the others get it from there. **Spam:** anyone holding a code can make every member keep knocks,
+  and a code can leak; so a member needs a cap per circle, and per joiner, and a rule for which
+  knocks it drops. **Ending:** a knock no one accepts expires, but a member still has no way
+  to decline one that others see, and that declining is not a ban. **Who sees what:** members
+  see every joiner who knocks while the knock is fresh, accepted or not.
 - **Codes do not expire.** A code is the circle id, so anyone holding it can knock for good.
   A code could be the circle id plus a knock secret that members rotate with a post, so old
   codes stop working.

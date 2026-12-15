@@ -301,8 +301,9 @@ holds 1 circle(s), 3 member(s), 2 forum tree(s), 14 post(s), 1 image(s)
 `--join <code>`; it asks to join, as anyone does. Join the keeper's room in the shell, so the
 two link, and **Accept** its request on the circle. Its request is kept on disk with the rest,
 so a keeper restarted before anyone accepts goes on asking; a later `--join` adds another
-circle. Once in, members push to it as they write. A member whose browser was cleared, or who
-restores a persona on a new device, gets the circle, its forum and their own posts back from
+circle. Once in, members push to it as they write, and it hands a knock left with it to the
+members that link later, for the week the knock lasts. A member whose browser was cleared, or
+who restores a persona on a new device, gets the circle, its forum and their own posts back from
 the keeper alone, once linked to it: each node asks the peers it links to which circles it
 may read, and they answer only with its own. How it works is in
 [SOCIAL](docs/SOCIAL.md#keeper-mode).

@@ -54,6 +54,7 @@ Threadstore's requests are READ, LIST, OLDER and the one-way PUSH, types 1 to 4
 
 ```
 KNOCK     [0x20][knock]                         one-way: a request to join, to members
+KNOCKS    [0x21]                                one-way: send me the knocks you hold for our circles
 ```
 
 - **A refusal is silence's twin:** what the asker may not read is answered as not held, and a
@@ -66,9 +67,10 @@ KNOCK     [0x20][knock]                         one-way: a request to join, to m
   peers that may read it: a circle's id is its code.
 - **Peers newly linked are caught up with.** `guest-lib/context.js` hands an app the peers
   each new context links (`guest.context`'s `met`): persona asks them for its log and the
-  profiles they hold, circles hands them its knocks still waiting, asks them
-  which circle lanes it may read, syncs the circles where they differ, and takes any circle it
-  did not know that it is in; forum catches up on the spaces it shares with them.
+  profiles they hold, circles hands them its knocks still waiting, asks them which circle
+  lanes it may read and for the fresh knocks they hold for shared circles, syncs the circles
+  where they differ, and takes any circle it did not know that it is in; forum catches up on
+  the spaces it shares with them.
 
 ## Encodings
 
@@ -83,7 +85,7 @@ The designs left the exact bytes open; these are they. Threadstore's are in THRE
 | Service calls | JSON, with ids and keys in hex. Persona: `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version`, `names`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `keys`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32][epoch u32][next 32]`, kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids]`. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
-| Knock | `[1][circle 32][joiner id 32][epoch u32][nonce 16]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v1\0" ‖ those 85 bytes`. Its id is SHA-256 of the 85 bytes. |
+| Knock | `[2][circle 32][joiner id 32][epoch u32][expires u32][nonce 16]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v2\0" ‖ those 89 bytes`. Its id is SHA-256 of the 89 bytes; `expires` is Unix seconds, at most seven days ahead. |
 | Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
 
 The KDF is PBKDF2 because WebCrypto has it on every platform the phrase is typed on, and the
@@ -129,9 +131,10 @@ good) are served only to a member's current key. Who is in depends on every post
 node keeps its circles whole (threadstore's `keeps`: every log and lane from its start), and
 fetches the bodies missing after each sync, never while it answers a peer. A circle it does not know is taken only if, with the lanes a peer lets it read, the rule
 puts this node in it, which only its own knock can. Before it writes in a circle, a node syncs
-it with the members linked, so that a node that lost its own posts writes after them. A knock is kept only from its own joiner, by a member of its circle,
-for the view to show. Member keys the names do not have yet are asked of linked members once
-per change, and every caller meanwhile waits on the one ask.
+it with the members linked, so that a node that lost its own posts writes after them. A fresh
+knock is kept by a member of its circle, from its joiner or a member, for the view to show,
+and handed to a member that asks on linking; one expired is dropped. Member keys the names do not have yet are asked of linked
+members once per change, and every caller meanwhile waits on the one ask.
 
 **Forum** (`forum-app/`, its guest's files listed in `app.json`) takes a space by thread. Catching
 up, it reads the end of every member's log from the members linked (the last 256 updates),
@@ -203,7 +206,7 @@ it holds when that changes:
 
 | App | `keep` |
 | --- | --- |
-| Circles | Syncs every circle a linked peer lets it read where a lane differs from what it holds (`LIST`), and takes a circle it was let into, as every node does on meeting a peer. Answers the state the view draws, whose members the script hands on. |
+| Circles | Syncs every circle a linked peer lets it read where a lane differs from what it holds (`LIST`), asks peers for fresh knocks they hold for shared circles, and takes a circle it was let into, as every node does on meeting a peer. Answers the state the view draws, whose members the script hands on. |
 | Persona | `{ op: "keep", ids }`: asks every linked peer for the newer records of each persona in `ids`, every member of every circle, so the keeper can serve logs to a member recovering on a new device. |
 | Forum | Marks the node a keeper, syncs the whole of every circle space from then on (not ten newest threads), and catches up on each. Room spaces are skipped, on `keep`, on a push and on meeting a peer: a room is only where the keeper meets members. Answers what it holds of each space: the members' trees, one per author and key, the posts in them, and the images. |
 

@@ -23,7 +23,7 @@ import { KEEPER_APPS, startKeeper } from "../node/keeper.mjs";
 const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
 const dec = (b) => JSON.parse(new TextDecoder().decode(b));
 const bundles = await Promise.all(KEEPER_APPS.map(appBundle));
-const ROOM = "keeper-test";
+const ROOM = "keeper-test", ROOM2 = "keeper-knock-test";
 const quiet = () => {};
 
 // ── a relay ─────────────────────────────────────────────────────────────────────
@@ -59,8 +59,8 @@ after(async () => {
 
 /** A member: the three apps in a headless shell, its store in memory, in the room. Started
  *  again with the same `identity`, it is the same peer and persona, holding nothing. */
-async function member(name, identity = sodium.crypto_sign_keypair()) {
-  const node = await hostNode({ sodium, identity, relay, rooms: [ROOM], bundles, say: quiet });
+async function member(name, identity = sodium.crypto_sign_keypair(), room = ROOM) {
+  const node = await hostNode({ sodium, identity, relay, rooms: [room], bundles, say: quiet });
   const call = async (label, request) => {
     const a = dec(await node.invoke(label, "ui", enc(request)));
     if (!a.ok) throw new Error(`${name}: ${a.error}`);
@@ -79,10 +79,10 @@ async function member(name, identity = sodium.crypto_sign_keypair()) {
   return m;
 }
 
-async function keeperAt(dir, keyFile) {
+async function keeperAt(dir, keyFile, room = ROOM) {
   const identity = identityAt(sodium, keyFile, "keeper's", quiet);
   const k = await startKeeper({
-    sodium, identity, nick: "keeper", relay, room: ROOM, dir, bundles,
+    sodium, identity, nick: "keeper", relay, room, dir, bundles,
     everyMs: 2000, say: quiet,
   });
   const box = { key: k.key, keep: k.keep, join: k.join, close: async () => { open.delete(box); await k.close(); } };
@@ -174,4 +174,30 @@ test("members get a circle and its forum back from the keeper alone, and again o
   // His own reply came back whole too: he edits it.
   await bob2.forum({ op: "edit", space, thread: newest, link: mine.link, text: "count me in, twice" });
   assert.equal((await bob2.forum({ op: "thread", space, thread: newest })).posts[1].text, "count me in, twice");
+});
+
+test("a keeper forwards a knock kept while every member was away", async () => {
+  const dir = join(work, "keeper-knock-data"), keyFile = join(work, "keeper-knock.key");
+  const box = await keeperAt(dir, keyFile, ROOM2);
+  const ann = await member("ann-k", undefined, ROOM2);
+  await until(async () => (await ann.linked()).includes(box.key), 30000, "ann and the keeper are linked");
+  const circle = (await ann.circles({ op: "create", name: "waiting" })).circles[0].id;
+  await box.join(circle);
+  await letIn(ann, circle, box.key);
+  await until(async () => (await box.keep()).circles.some((c) => c.id === circle && c.members === 2), 20000, "the keeper is in");
+  await ann.close();
+
+  // Bob knocks while Ann is gone: the keeper is the only member online and keeps it.
+  const bob = await member("bob-k", undefined, ROOM2);
+  await until(async () => (await bob.linked()).includes(box.key), 30000, "bob and the keeper are linked");
+  await bob.circles({ op: "knock", circle });
+
+  // Ann comes back on a fresh node, gets her circle and the held knock from the keeper alone,
+  // and lets Bob in.
+  const ann2 = await member("ann-k2", ann.identity, ROOM2);
+  await until(async () => (await ann2.linked()).includes(box.key), 30000, "ann2 and the keeper are linked");
+  const heard = async () => (await ann2.circles({ op: "refresh" })).circles.find((c) => c.id === circle)?.requests.find((r) => r.key === bob.me);
+  await until(heard, 20000, "ann2 gets bob's knock from the keeper");
+  await ann2.circles({ op: "accept", circle, knock: (await heard()).knock });
+  await until(async () => (await bob.circles({ op: "refresh" })).circles.some((c) => c.id === circle && c.in), 20000, "bob is let in");
 });
