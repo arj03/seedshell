@@ -13,6 +13,7 @@
 //            without a knock of their own.
 //   accept   any member accepts a knock, by a post carrying it.
 //   kick     out, until a new knock is accepted. An admin kicks members; the owner anyone.
+//            A member that kicks itself leaves; an admin is unmade first, and the owner stays.
 //   ban      a kick, and no knock counts until the ban is lifted, by its author or the owner.
 //            Lifting it voids the knocks its lifter holds too: the banned one asks again.
 //
@@ -246,11 +247,14 @@ async function circleState(circle) {
   /** Who is in, with ranks `rank(id hex)`: the owner, then whoever has a knock of their own
    *  accepted by someone in (or by someone removed, if the removal kept that accept), not
    *  named by a kick or ban that counts, and not banned. A kick or ban counts when its author
-   *  ranks above its target; an unban, when it lifts a ban that counts and is the ban's own
-   *  author's or a higher rank's. A ban lifted still voids the knocks it named, and the unban
+   *  ranks above its target, and a kick of its own author, a leave, unless the owner's; an
+   *  unban, when it lifts a ban that counts and is the ban's own author's or a higher rank's.
+   *  A ban lifted still voids the knocks it named, and the unban
    *  those it names, so the one banned is out until a new knock is accepted. */
   const evaluate = (rank) => {
+    const leaves = kicks.filter((k) => k.by === k.target && k.by !== o);
     const kicking = [...kicks, ...bans].filter((k) => rank(k.by) > rank(k.target));
+    kicking.push(...leaves);
     const lifts = (u, b) => u.ban === b.link && (u.by === b.by || rank(u.by) > rank(b.by));
     const banning = bans.filter((b) => rank(b.by) > rank(b.target) && !unbans.some((u) => lifts(u, b)));
     const unbanning = unbans.filter((u) => bans.some((b) => rank(b.by) > rank(b.target) && lifts(u, b)));
@@ -502,12 +506,15 @@ async function accept(circle, knockId) {
   if (!state.members.has(toHex(k.joiner))) await write(circle, [{ kind: ACCEPT, body: k.bytes }], [from]);
 }
 
-/** Kick or ban `target` (id hex): only from a rank above its own. Both name every knock of
- *  the target's accepted here, and keep the target's own accepts, so whom it let in stays. */
+/** Kick or ban `target` (id hex): only from a rank above its own, or a plain member kicking
+ *  itself to leave. Both name every knock of the target's accepted here, and keep the
+ *  target's own accepts, so whom it let in stays. */
 async function remove(circle, target, ban) {
   const state = await circleState(circle);
-  const { rank } = await standing(state);
-  if (rank <= state.rank(target)) throw new Error("circles: only an admin removes a member, and only the owner an admin");
+  const { me, rank } = await standing(state);
+  const leave = target === me;
+  if (leave && (ban || rank !== 0)) throw new Error("circles: only a plain member leaves");
+  if (!leave && rank <= state.rank(target)) throw new Error("circles: only an admin removes a member, and only the owner an admin");
   if (ban && state.banned.has(target)) throw new Error("circles: banned already");
   const keep = [];
   for (const p of await store.posts(fromHex(target), circle)) if (p.kind === ACCEPT) keep.push(p.id);

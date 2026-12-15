@@ -92,8 +92,9 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   await until(async () => (await circleOf(a1, id))?.rank === 1 && (await circleOf(a2, id))?.rank === 1, 8000, "the admins learn they are");
   await letIn(w, id, m);
 
-  // A member removes nobody, and an admin no other admin.
+  // A member removes nobody, and an admin no other admin. An admin leaves only once unmade.
   await assert.rejects(ui(m, { op: "kick", circle: id, id: await idOf(w) }), /only an admin removes a member/);
+  await assert.rejects(ui(a1, { op: "kick", circle: id, id: await idOf(a1) }), /only a plain member leaves/);
   await assert.rejects(ui(a1, { op: "kick", circle: id, id: await idOf(a2) }), /only the owner an admin/);
 
   // A kick: out, until W asks again and any member lets it back in.
@@ -131,6 +132,12 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   await ui(owner, { op: "kick", circle: id, id: await idOf(a2) });
   await until(async () => !(await inCircle(m, id, a2)), 8000, "the member sees admin 2 kicked");
   assert.ok(await inCircle(m, id, x), "x, whom admin 2 let in, stays");
+
+  // A member leaves by kicking itself, and is back by asking again. The owner stays.
+  await assert.rejects(ui(owner, { op: "kick", circle: id, id: await idOf(owner) }), /only a plain member leaves/);
+  await ui(m, { op: "kick", circle: id, id: await idOf(m) });
+  await until(async () => !(await inCircle(owner, id, m)) && !(await circleOf(m, id)).in, 8000, "m is out");
+  await letIn(m, id, x);
 });
 
 test("a member's new device: the service's version moves, and it hands out the new key", async () => {

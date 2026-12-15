@@ -3,8 +3,9 @@
 Circles keeps sets of members that other apps on a node can ask about: who is in a circle,
 and by which keys. Nobody is in a circle without signing a request to join, a **knock**, which
 a member accepts. The owner, and the admins it names, remove members by rank, with Matrix's
-kick and ban. Each circle is one threadstore thread with a lane for each member who writes in
-it, so every member works out the same members from the same signed posts.
+kick and ban, and a member leaves by kicking itself. Each circle is one threadstore thread
+with a lane for each member who writes in it, so every member works out the same members from
+the same signed posts.
 
 ## The model
 
@@ -22,7 +23,9 @@ it, so every member works out the same members from the same signed posts.
 - **Ranks:** the owner's is highest, then the admins the owner names, then members. Removal is
   only from a higher rank to a lower one: admins remove members, the owner anyone. A **kick**
   puts someone out until they knock again and a member accepts. A **ban** keeps them out
-  whatever anyone accepts, until an **unban** by its author or the owner.
+  whatever anyone accepts, until an **unban** by its author or the owner. A member **leaves**
+  by kicking itself. An admin is unmade first, since its removals count only while it ranks;
+  the owner is the root and stays.
 - A **writer** is anyone who has said something about the circle: the owner, with its list of
   admins, and any member who has accepted, kicked or banned someone. Each writer has one
   **lane** in the circle's thread, signed with the circle id as its context, so it cannot be
@@ -61,8 +64,9 @@ kick the knocks it voids, an unban the ban it lifts.
   what it already holds.
 - **What members say.** A circle's conversation belongs to the app members use; circles tells
   it who is in.
-- **Decentralized authority.** The owner is the root. A circle whose owner's key is gone for
-  good is frozen.
+- **Decentralized authority.** The owner is the root, and it is a persona, so a rotation or a
+  recovery keeps it the owner. A circle whose owner's persona is lost for good, phrase and
+  all, is frozen. Nobody hands a circle on: its id commits to its owner.
 - **Hiding who is in two circles.** An id is the same in every circle it is in.
 
 ## Posts
@@ -104,6 +108,7 @@ admins      the ids the owner's newest list names that are in, judging the owner
             kicks and bans alone. So whether one is an admin never hangs on another admin.
 
 counts      a kick or ban, when its author ranks above its target;
+            a kick of its own author, a leave, unless the owner's;
             an unban, when it is by the ban's author, or by a higher rank.
 
 in(x)  =    x is the owner                                                     → in
@@ -127,6 +132,7 @@ In is computed from the owner outward until nothing changes. The admins are memb
 | A kicked member asks again | A member accepts the new knock, and they are back. An admin kicks again if it must. |
 | A banned member asks again | Members see the knock marked banned, and accepting it changes nothing until the ban is lifted. |
 | A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
+| A member leaves | It kicks itself, and is out until a member accepts a new knock. As with a kick, a knock it made earlier that a member still holds, unaccepted, lets it back in if accepted. |
 | An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank. |
 | The owner's key is stolen | The thief can post until the owner rotates and nodes learn of it. Once a node knows the owner's later epoch, it refuses anything new the old key signs; a close seals what was signed before. A node that has not yet learned still takes it. |
 | A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |

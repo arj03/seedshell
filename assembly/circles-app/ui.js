@@ -5,6 +5,7 @@
 //
 //   call    { op: "create", name } | { op: "knock", circle } | { op: "accept", circle, knock }
 //           | { op: "kick" | "ban" | "unban", circle, id } | { op: "admin", circle, id, on }
+//             (a kick of this node's own id leaves)
 //           | { op: "exclude", id, on } | { op: "refresh" }
 //           → { ok, error?, state }
 //           | { op: "profiles", ids } → { ok, profiles: { [id]: { nick, picture } }, state }
@@ -111,7 +112,12 @@ function circleCard(c) {
       row.append(armed("Kick", () => ask({ op: "kick", circle: c.id, id: m.id })));
       row.append(armed("Ban", () => ask({ op: "ban", circle: c.id, id: m.id })));
     }
-    if (m.id !== state.me) row.append(button("Exclude", () => ask({ op: "exclude", id: m.id, on: true })));
+    if (m.id !== state.me) {
+      row.append(button("Exclude", () => ask({ op: "exclude", id: m.id, on: true })));
+    } else if (c.rank === 0) {
+      // A plain member leaves by kicking itself; an admin is unmade first, the owner stays.
+      row.append(armed("Leave", () => ask({ op: "kick", circle: c.id, id: m.id })));
+    }
     members.append(row);
   }
   card.append(members);
