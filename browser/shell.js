@@ -102,11 +102,16 @@ aboutBtn.addEventListener("click", () => {
 /** Cap on Diagnostics lines, so a failing view or a noisy peer can't grow the page forever. */
 const MAX_LOG_LINES = 500;
 
-function shellPrint(text, cls) {
-  const line = document.createElement("div");
-  if (cls) line.className = cls;
-  line.textContent = text;
-  shellLog.appendChild(line);
+/** An element: `tag` with `props` set as its properties, then `children` appended (nodes, or
+ *  strings as text), leaving out any that are false, null or "". */
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+}
+
+function shellPrint(text, cls = "") {
+  shellLog.appendChild(el("div", { className: cls, textContent: text }));
   while (shellLog.childElementCount > MAX_LOG_LINES) shellLog.firstElementChild.remove();
   shellLog.scrollTop = shellLog.scrollHeight;
 }
@@ -139,14 +144,8 @@ function hexField(field, act) {
 }
 
 /** A small list-row button. */
-function iconButton(label, onClick, title) {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "icon";
-  btn.textContent = label;
-  if (title) btn.title = title;
-  btn.addEventListener("click", onClick);
-  return btn;
+function iconButton(label, onclick, title = "") {
+  return el("button", { type: "button", className: "icon", textContent: label, title, onclick });
 }
 
 shellPrint("Starting the shell...", "sys");
@@ -509,24 +508,16 @@ const peerRows = new Map(); // key hex to { li, name, secret, connect, remove, s
 const peerListEmpty = peerListEl.querySelector(".empty-row");
 
 function buildPeerRow(id) {
-  const li = document.createElement("li");
-  li.className = "peer-row";
-  const name = document.createElement("span");
-  name.className = "peer-row-id peer-row-name";
-  name.title = id;
-  const secret = document.createElement("input");
-  secret.type = "password";
-  secret.className = "peer-secret";
-  secret.placeholder = "contact secret, if it has one";
-  secret.autocomplete = "off";
-  secret.spellcheck = false;
+  const name = el("span", { className: "peer-row-id peer-row-name", title: id });
+  const secret = el("input", { type: "password", className: "peer-secret", autocomplete: "off",
+    placeholder: "contact secret, if it has one", spellcheck: false, hidden: true });
   secret.setAttribute("aria-label", `Contact secret of ${id.slice(0, 8)}`);
   const connect = iconButton("Connect", () => connectPeer(id, secret));
   const remove = iconButton("Remove peer", () => removeContact(id), "Stop being a contact: the link goes unless you share a room.");
-  const state = document.createElement("span");
+  const state = el("span");
   hexField(secret, () => connectPeer(id, secret));
-  secret.hidden = connect.hidden = remove.hidden = true;
-  li.append(name, secret, connect, remove, state);
+  connect.hidden = remove.hidden = true;
+  const li = el("li", { className: "peer-row" }, name, secret, connect, remove, state);
   return { li, name, secret, connect, remove, state, shown: "" };
 }
 
@@ -638,10 +629,8 @@ function mountView(rec) {
   if (!rec.ui) return;
   // shell.html's `frame-src blob:` is what stops a view navigating itself to a server
   // (guardView's frame-src only covers frames the view creates). Keep it.
-  const frame = document.createElement("iframe");
-  frame.className = "app-frame hidden";
+  const frame = el("iframe", { className: "app-frame hidden", title: `${rec.name} UI` });
   frame.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads");
-  frame.title = `${rec.name} UI`;
   rec.blobUrl = URL.createObjectURL(new Blob([guardView(rec.ui)], { type: "text/html;charset=utf-8" }));
   frame.src = rec.blobUrl;
   appPanel.insertBefore(frame, diagnostics);
@@ -964,102 +953,55 @@ async function offerApp(key) {
 // `peekBundle` facts, which an AppRecord also carries.
 
 /** Row header: name, version and description, as the author wrote them. */
-function appRowHead(li, app) {
-  const head = document.createElement("div");
-  head.className = "app-row-head";
-  const nm = document.createElement("span");
-  nm.className = "app-row-name";
-  nm.textContent = app.name;
-  head.appendChild(nm);
-  if (app.version) {
-    const v = document.createElement("span");
-    v.className = "app-row-version";
-    v.textContent = app.version;
-    head.appendChild(v);
-  }
-  li.appendChild(head);
-  if (app.description) {
-    const d = document.createElement("div");
-    d.className = "app-row-desc";
-    d.textContent = app.description;
-    li.appendChild(d);
-  }
-}
+const appRowHead = (app) => [
+  el("div", { className: "app-row-head" },
+    el("span", { className: "app-row-name", textContent: app.name }),
+    app.version && el("span", { className: "app-row-version", textContent: app.version })),
+  app.description && el("div", { className: "app-row-desc", textContent: app.description }),
+];
 
 /** One line of `label value` pairs separated by dots. */
-function appRowMeta(li, pairs) {
-  const meta = document.createElement("div");
-  meta.className = "app-row-meta";
-  pairs.forEach(([label, value], i) => {
-    const b = document.createElement("b");
-    b.textContent = label;
-    meta.append(b, document.createTextNode(` ${value}${i < pairs.length - 1 ? " · " : ""}`));
-  });
-  li.appendChild(meta);
-}
+const appRowMeta = (pairs) => el("div", { className: "app-row-meta" }, ...pairs.flatMap(
+  ([label, value], i) => [i > 0 && " · ", el("b", { textContent: label }), ` ${value}`]));
 
 /** What the bundle serves (claimed protocols and local services, §12.10) and reaches
  *  (`requires`, §12.2), from its signed manifest. On an offer row, this is exactly what
  *  Install grants. A protocol named as a service it also serves is said once, as the
  *  service. A service it reaches that no installed app serves is said to be missing, and
  *  the app is not installed until one is (`installRefusal`). */
-function appRowClaims(li, app) {
-  const line = document.createElement("div");
-  line.className = "app-row-meta";
-  const say = (label, value) => {
-    const span = document.createElement("span");
-    span.className = "app-row-proto";
-    const b = document.createElement("b");
-    b.textContent = label;
-    span.append(b, document.createTextNode(` ${value}`));
-    line.appendChild(span);
-  };
+function appRowClaims(app) {
+  const say = (label, value) =>
+    el("span", { className: "app-row-proto" }, el("b", { textContent: label }), ` ${value}`);
   const quoted = (names) => names.map((n) => `“${n}”`).join(", ");
   // One line each: what it serves to peers, then to apps here; and all it reaches.
   const peerProtos = app.protocols.filter((p) => !app.services.includes(p));
   const serves = [];
   if (peerProtos.length) serves.push(quoted(peerProtos));
   if (app.services.length) serves.push(`${quoted(app.services)} to apps on this node`);
-  say("serves", serves.length ? serves.join("; ") : "nothing — receives nothing");
   const reaches = app.requires.map((r) => {
     if (Object.hasOwn(APP_GRANTS, r)) return APP_GRANTS[r];
     const served = [...installedApps.values()].some((rec) => rec.services.includes(r));
     return `the “${r}” app service${served ? "" : " (not installed)"}`;
   });
-  say("reaches", reaches.length ? reaches.join(", ") : "nothing");
-  li.appendChild(line);
+  return el("div", { className: "app-row-meta" },
+    say("serves", serves.length ? serves.join("; ") : "nothing — receives nothing"),
+    say("reaches", reaches.length ? reaches.join(", ") : "nothing"));
 }
 
-/** A row for an installed or offered app. `from` is the offering peer; each button is
- *  `[label, class, onClick, disabled]`. */
-function appRow(app, { className, from, buttons }) {
-  const li = document.createElement("li");
-  li.className = className;
-  appRowHead(li, app);
-  appRowMeta(li, [["id", app.key], ["author", toHex(app.authorPk).slice(0, 8)],
-    ...(from ? [["from", from.slice(0, 8)]] : []), ["bundle", app.hash.slice(0, 12)]]);
-  appRowClaims(li, app);
-  const btns = document.createElement("div");
-  btns.className = "app-row-buttons";
-  for (const [label, cls, onClick, disabled = false] of buttons) {
-    const btn = document.createElement("button");
-    btn.className = cls;
-    btn.textContent = label;
-    btn.disabled = disabled;
-    btn.addEventListener("click", onClick);
-    btns.appendChild(btn);
-  }
-  li.appendChild(btns);
-  return li;
+/** A row for an installed or offered app. `from` is the offering peer, `note` a line above
+ *  the buttons; each button is `[label, class, onClick, disabled]`. */
+function appRow(app, { className, from, note, buttons }) {
+  return el("li", { className }, ...appRowHead(app),
+    appRowMeta([["id", app.key], ["author", toHex(app.authorPk).slice(0, 8)],
+      ...(from ? [["from", from.slice(0, 8)]] : []), ["bundle", app.hash.slice(0, 12)]]),
+    appRowClaims(app),
+    note && el("div", { className: "app-row-meta", textContent: note }),
+    el("div", { className: "app-row-buttons" }, ...buttons.map(([textContent, className, onclick,
+      disabled = false]) => el("button", { className, textContent, disabled, onclick }))));
 }
 
 /** Placeholder row for an empty list. */
-function emptyRow(text) {
-  const li = document.createElement("li");
-  li.className = "empty-row";
-  li.textContent = text;
-  return li;
-}
+const emptyRow = (text) => el("li", { className: "empty-row", textContent: text });
 
 function renderAppList() {
   if (installedApps.size === 0) { appListEl.replaceChildren(emptyRow("No apps installed yet.")); return; }
@@ -1109,18 +1051,11 @@ async function renderStore() {
       (persistDeclined ? " The browser declined to promise more: Chrome keeps it for a site you" +
         " bookmark or install, so do that and ask again after a reload." : "");
   persistRow.hidden = !lasting || persisted || persistDeclined;
-  const rows = [...installedApps.values()].map((rec) => {
-    const li = document.createElement("li");
-    li.className = "app-row";
-    appRowHead(li, { name: rec.name });
-    appRowMeta(li, [["keeps", byteSize(storedBytes(rec.fs))]]);
-    const actions = document.createElement("div");
-    actions.className = "app-row-buttons";
-    const why = "Delete what it keeps here, and start it afresh";
-    actions.append(iconButton("Clear", () => clearApp(rec.key), why));
-    li.appendChild(actions);
-    return li;
-  });
+  const why = "Delete what it keeps here, and start it afresh";
+  const rows = [...installedApps.values()].map((rec) => el("li", { className: "app-row" },
+    ...appRowHead({ name: rec.name }), appRowMeta([["keeps", byteSize(storedBytes(rec.fs))]]),
+    el("div", { className: "app-row-buttons" },
+      iconButton("Clear", () => clearApp(rec.key), why))));
   if (rows.length === 0) rows.push(emptyRow("No apps installed yet."));
   document.getElementById("store-list").replaceChildren(...rows);
 }
@@ -1187,18 +1122,12 @@ function renderOfferList() {
   offerListEl.replaceChildren(...[...pendingOffers].map(([hash, offer]) => {
     // Install waits until what the app needs is installed.
     const why = installRefusal(offer.peeked, installedApps.values(), installedApps.get(offer.peeked.key) ?? null);
-    const row = appRow(offer.peeked, {
+    return appRow(offer.peeked, {
       className: "app-row offer-row",
       from: offer.fromPkHex,
+      note: why && `Not yet: ${why}.`,
       buttons: [["Install", "icon primary", () => acceptOffer(hash), why !== null], ["Dismiss", "icon", () => dismissOffer(hash)]],
     });
-    if (why) {
-      const note = document.createElement("div");
-      note.className = "app-row-meta";
-      note.textContent = `Not yet: ${why}.`;
-      row.insertBefore(note, row.lastChild);
-    }
-    return row;
   }));
 }
 
@@ -1406,16 +1335,10 @@ const addedRows = new Map();
  *  once the peer is a contact. */
 function showAdded(key, secret) {
   dropAdded(key);
-  const li = document.createElement("li");
-  li.className = "peer-row";
-  const name = document.createElement("span");
-  name.className = "peer-row-id";
-  name.textContent = peers.label(key);
-  name.title = key;
-  const said = document.createElement("span");
-  said.className = "peer-row-where";
-  said.textContent = "added you as a peer";
-  li.append(name, said, iconButton("Add back", () => addContact(key, secret)),
+  const li = el("li", { className: "peer-row" },
+    el("span", { className: "peer-row-id", textContent: peers.label(key), title: key }),
+    el("span", { className: "peer-row-where", textContent: "added you as a peer" }),
+    iconButton("Add back", () => addContact(key, secret)),
     iconButton("Dismiss", () => dropAdded(key)));
   addedRows.set(key, li);
   addedListEl.append(li);
@@ -1635,18 +1558,10 @@ function drawTile(wrap, stream) {
 
 /** Create a video tile with a label. Our own plays muted. */
 function makeTile(label, stream, own) {
-  const wrap = document.createElement("div");
-  wrap.className = own ? "tile local" : "tile";
+  const video = el("video", { autoplay: true, muted: own, playsInline: true, srcObject: stream });
+  const wrap = el("div", { className: own ? "tile local" : "tile" },
+    video, el("div", { className: "tile-label", textContent: label }));
   if (own) wrap.id = "tile-local";
-  const video = document.createElement("video");
-  video.autoplay = true;
-  video.muted = own;
-  video.playsInline = true;
-  video.srcObject = stream;
-  const lab = document.createElement("div");
-  lab.className = "tile-label";
-  lab.textContent = label;
-  wrap.append(video, lab);
   videoTiles.appendChild(wrap);
   return { wrap, video, stream };
 }
@@ -1972,41 +1887,19 @@ onEnter(relayRoomInput, joinTypedRoom);
 function renderRoomList() {
   if (peers.rooms.size === 0) roomListEl.replaceChildren(emptyRow("No room joined."));
   else roomListEl.replaceChildren(...[...peers.rooms].map(([name, r]) => {
-    const li = document.createElement("li");
-    li.className = "peer-row room-row";
-    const label = document.createElement("span");
-    label.className = "peer-row-id";
-    label.textContent = friendlyRoom(name);
-    label.title = name;
-    const count = document.createElement("span");
-    count.className = "peer-row-where";
-    count.textContent = r.members.size === 0 ? "no other peers"
-      : r.members.size === 1 ? "1 other peer" : `${r.members.size} other peers`;
-    const copy = iconButton("Copy link", () => void copyOrPrint(roomLink(name),
-      `Link to room ${friendlyRoom(name)} copied. Anyone with it can join.`, "link"));
-    const leave = iconButton("Leave", () => void peers.leaveRoom(name));
-    li.append(label, count, copy, leave);
+    const n = r.members.size, others = n === 1 ? "1 other peer" : `${n || "no"} other peers`;
     // One line per member, with Add peer for those not yet contacts.
-    if (r.members.size > 0) {
-      const members = document.createElement("div");
-      members.className = "room-members";
-      for (const key of [...r.members].sort()) {
-        const member = document.createElement("div");
-        member.className = "room-member";
-        const id = document.createElement("span");
-        id.className = "peer-row-id";
-        id.textContent = peers.label(key);
-        id.title = key;
-        member.appendChild(id);
-        if (!peers.contacts.has(key)) {
-          member.appendChild(iconButton("Add peer", () => addContact(key, null),
-            "Make this peer a contact: stay linked whether or not you share a room."));
-        }
-        members.appendChild(member);
-      }
-      li.appendChild(members);
-    }
-    return li;
+    const members = [...r.members].sort().map((key) => el("div", { className: "room-member" },
+      el("span", { className: "peer-row-id", textContent: peers.label(key), title: key }),
+      !peers.contacts.has(key) && iconButton("Add peer", () => addContact(key, null),
+        "Make this peer a contact: stay linked whether or not you share a room.")));
+    return el("li", { className: "peer-row room-row" },
+      el("span", { className: "peer-row-id", textContent: friendlyRoom(name), title: name }),
+      el("span", { className: "peer-row-where", textContent: others }),
+      iconButton("Copy link", () => void copyOrPrint(roomLink(name),
+        `Link to room ${friendlyRoom(name)} copied. Anyone with it can join.`, "link")),
+      iconButton("Leave", () => void peers.leaveRoom(name)),
+      n > 0 && el("div", { className: "room-members" }, ...members));
   }));
   if (peers.relay && relayShown === 1) showConnected();
 }
