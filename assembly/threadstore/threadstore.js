@@ -272,26 +272,21 @@ const Threadstore = (() => {
       toHex((await sha256([author, u32(ref), named(context)])).subarray(0, 16));
 
     /** Run `fn` with a tree to itself, so two reads never save over each other. */
-    async function locked(key, fn) {
-      const before = locks.get(key) ?? Promise.resolve();
-      let release;
-      const tail = before.then(() => new Promise((r) => { release = r; }));
+    function locked(key, fn) {
+      const run = (locks.get(key) ?? Promise.resolve()).then(fn);
+      const tail = run.then(() => {}, () => {});
       locks.set(key, tail);
-      await before;
-      try { return await fn(); } finally {
-        release();
-        if (locks.get(key) === tail) locks.delete(key);
-      }
+      tail.then(() => locks.get(key) === tail && locks.delete(key));
+      return run;
     }
 
     // ---- what is stored ----
     // A tree: { p, tag, author, ref, context, root, log, checked, lanes: thread -> lane, those
-    // read; inline: the lanes kept in its record, not yet in their
-    // own }. No lane is behind an update before `checked`. A lane: { thread, log, index,
-    // count, path }, its posts, and the update of them, number `index` of the tree's log,
-    // with the path from it to the peak before the log's start that holds it, where the log
-    // starts past it. That path holds as the log grows, so a lane is written only when it
-    // changes.
+    // read; inline: the lanes kept in its record, not yet in their own }. No lane is behind an
+    // update before `checked`. A lane: { thread, log, index, count, path }, its posts, and the
+    // update of them, number `index` of the tree's log, with the path from it to the peak
+    // before the log's start that holds it, where the log starts past it. That path holds as
+    // the log grows, so a lane is written only when it changes.
 
     /** A tree as its record has it, empty where the heads show none is held. */
     async function load(author, ref, context) {
@@ -342,8 +337,8 @@ const Threadstore = (() => {
     /** Each tree's HEAD, by `p`: what syncing and serving decide on, { p, tag, author, ref,
      *  context, count, closes, start, end, checked, lanes: thread -> { start, end, index,
      *  count }, or null until it is first asked for }, `count` its root's and `closes` whether
-     *  it closes an earlier key's tree. A start reads each tree's
-     *  record and lists the lanes held, and `save` keeps each head as its record is written. */
+     *  it closes an earlier key's tree. A start reads each tree's record and lists the lanes
+     *  held, and `save` keeps each head as its record is written. */
     const heads = new Map();
     const laneHeadOf = (l) =>
       ({ start: l.log.start, end: l.log.end, index: l.index, count: l.count });
@@ -446,9 +441,8 @@ const Threadstore = (() => {
         wanted.set(thread, lanes);
       }
       /** What tree `h`, a head, has that was asked for, or null: `held`, the asker's log,
-       *  `from` where the log is sent from (null: none of it), `log` whether it is wanted for
-       *  itself, and `lanes` those wanted that it holds to their update, each with where the
-       *  asker's ends, `had`. */
+       *  `from` where the log is sent from (null: none of it), and `lanes` those wanted that
+       *  it holds to their update, each with where the asker's ends, `had`. */
       const offer = async (h) => {
         const id = toHex(treeId(h.author, h.ref)), N = h.count, held = has.get(id);
         const end = held?.end;
