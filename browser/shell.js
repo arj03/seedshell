@@ -58,11 +58,10 @@ const openAppsBtn = document.getElementById("open-apps-btn");
 const appsNotice = document.getElementById("apps-notice");
 let appsNoticeTimer = null;
 
-// Show a message on the Apps panel (and switch to it). Diagnostics gets the full text too.
-function showAppsNotice(text, kind = "err") {
+// Show what went wrong on the Apps panel (and switch to it), and in Diagnostics.
+function showAppsNotice(text) {
+  shellPrint(text, "err");
   appsNotice.textContent = text;
-  appsNotice.classList.remove("err", "ok");
-  if (kind === "err" || kind === "ok") appsNotice.classList.add(kind);
   appsNotice.hidden = false;
   if (appsNoticeTimer) clearTimeout(appsNoticeTimer);
   appsNoticeTimer = setTimeout(() => { appsNotice.hidden = true; }, 6000);
@@ -94,10 +93,7 @@ for (const [k, t] of Object.entries(tabs)) {
   t.btn.addEventListener("click", () => showTab(k));
 }
 
-aboutBtn.addEventListener("click", () => {
-  aboutPanel.classList.toggle("open");
-  aboutPanel.hidden = !aboutPanel.classList.contains("open");
-});
+aboutBtn.addEventListener("click", () => { aboutPanel.hidden = !aboutPanel.hidden; });
 
 /** Cap on Diagnostics lines, so a failing view or a noisy peer can't grow the page forever. */
 const MAX_LOG_LINES = 500;
@@ -458,12 +454,9 @@ const media = new MediaCalls({
 // ─── top-bar status updates ───────────────────────────────────────────
 identityPill.textContent = `id ${myPkHex.slice(0, 8)}`;
 identityPill.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(myPkHex);
-    const prev = identityPill.textContent;
-    identityPill.textContent = "copied!";
-    setTimeout(() => { identityPill.textContent = prev; }, 1100);
-  } catch {}
+  if (!(await copyOrPrint(myPkHex, "", "key"))) return;
+  identityPill.textContent = "copied!";
+  setTimeout(() => { identityPill.textContent = `id ${myPkHex.slice(0, 8)}`; }, 1100);
 });
 
 function setRelayPill(state, label) {
@@ -650,10 +643,11 @@ function unmountView(rec) {
  *
  *  Once loaded (`viewReady`), a view's first render is a context, so it knows its rooms
  *  before drawing messages, then what was queued meanwhile. Context renders aren't queued:
- *  `viewReady` asks a fresh one, and a stale one queued before it would undo it.
+ *  the last is kept for `viewReady`, and a stale one queued would undo it.
  *  `fromPeer` lights the App tab's unread dot. */
 function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {}) {
   if (!rec.ui || (payload.length === 0 && !isContext)) return;
+  if (isContext) rec.context = payload;
   if (rec.ready || (isContext && rec.loaded)) {
     rec.ready = true;
     for (const p of [payload, ...rec.queue.splice(0)]) {
@@ -668,11 +662,10 @@ function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {
   }
 }
 
-/** A view loaded: tell its guest the context again, whose answer it gets first. */
+/** A view loaded: it gets its guest's last context render first, once there is one. */
 function viewReady(rec) {
   rec.loaded = true;
-  rec.told = null;
-  void tellContext(rec);
+  if (rec.context) deliverRender(rec, rec.context, { isContext: true });
 }
 
 /** Post a render to a view. Copied, not transferred: the same bytes are also the transport's
@@ -709,9 +702,9 @@ function queueAppChange(change) {
   return run;
 }
 
-// Install a bundle the user consented to (dropped, accepted from an offer, or restored after
-// a reload) and return its AppRecord. `peeked` skips re-reading an already-read bundle.
-/** Install a bundle, in turn with other changes. `fresh` starts the app with nothing kept. */
+/** Install a bundle the user consented to (dropped, accepted from an offer, or restored after
+ *  a reload), in turn with other changes, and return its AppRecord. `peeked` skips reading
+ *  an already-read bundle again; `fresh` starts the app with nothing kept. */
 async function applyAppBundle(bundleBytes, peeked = peekBundle(bundleBytes), fresh = false) {
   return queueAppChange(() => installApp(bundleBytes, peeked, fresh));
 }
@@ -743,10 +736,12 @@ async function installApp(bundleBytes, peeked, fresh) {
     invoke: null,
     frame: null,
     blobUrl: null,
-    /** Whether its view loaded, and whether renders now go to it (`deliverRender`). */
+    /** Whether its view loaded, whether renders now go to it, and the last context render
+     *  (`deliverRender`). */
     loaded: false,
     ready: false,
     queue: [],
+    context: null,
     /** The context JSON its guest last took, and whether it is taking one (`tellContext`). */
     told: null,
     busy: false,
@@ -820,8 +815,6 @@ function forgetApp(label) {
   if (booted?.app === label) localStorage.removeItem(SEED_STORE);
 }
 
-function keepActiveApp() { kept.set(`${STORE}.active`, activeAppKey); }
-
 async function restoreInstalledApps() {
   // Read before replaying, which changes the active app.
   const saved = await kept.get(`${STORE}.active`);
@@ -858,7 +851,7 @@ function setActiveApp(key) {
   for (const r of installedApps.values()) r.frame?.classList.toggle("hidden", r !== rec);
   appEmpty.classList.add("hidden");
   appStatus.textContent = `${rec.name} ${rec.version}`.trim();
-  keepActiveApp();
+  kept.set(`${STORE}.active`, activeAppKey);
   renderAppList();
   // A call rings the conversation open in the app in front.
   updateCallStatus();
@@ -869,7 +862,7 @@ function showNoApp() {
   for (const r of installedApps.values()) r.frame?.classList.add("hidden");
   appEmpty.classList.remove("hidden");
   appStatus.textContent = "no app loaded";
-  keepActiveApp();
+  kept.set(`${STORE}.active`, activeAppKey);
   updateCallStatus();
 }
 
@@ -920,8 +913,7 @@ async function acceptOffer(hash) {
     shellPrint(`Installed ${rec.name} ${rec.version} from offer.`, "sys");
     setActiveApp(rec.key);
   } catch (err) {
-    shellPrint(`Install from offer failed: ${err.message}`, "err");
-    showAppsNotice(`Install from offer failed: ${err.message}`, "err");
+    showAppsNotice(`Install from offer failed: ${err.message}`);
   }
 }
 
@@ -1036,7 +1028,7 @@ let persistDeclined = false;
 /** The Network tab's "Kept in this browser": whether what the node keeps lasts, and how much
  *  each app keeps. Drawn each time the tab is shown. */
 async function renderStore() {
-  const kept = document.getElementById("store-kept");
+  const keptLine = document.getElementById("store-kept");
   const persistRow = document.getElementById("store-persist-row");
   const lasting = typeof files.flush === "function";
   const persisted = lasting && (await navigator.storage?.persisted?.().catch(() => false));
@@ -1044,7 +1036,7 @@ async function renderStore() {
   const room = estimate
     ? `: ${byteSize(estimate.usage ?? 0)} of the ${byteSize(estimate.quota ?? 0)} it allows this page`
     : "";
-  kept.textContent = !lasting
+  keptLine.textContent = !lasting
     ? "Nothing: this browser gives the page no storage, so all of it goes when the tab closes."
     : persisted ? `Kept until you clear it${room}.`
     : `Kept, though the browser may clear it when space runs low${room}.` +
@@ -1086,7 +1078,7 @@ function removeApp(key) {
   // An app another stands on stays until that one goes.
   const refused = () => {
     const why = removalRefusal(rec, installedApps.values());
-    if (why) showAppsNotice(`${rec.name} was not removed: ${why}.`, "err");
+    if (why) showAppsNotice(`${rec.name} was not removed: ${why}.`);
     return why !== null;
   };
   if (refused()) return;
@@ -1142,8 +1134,7 @@ async function loadDroppedFile(file) {
     shellPrint(`Installed ${record.name} ${record.version}`, "sys");
     setActiveApp(record.key);
   } catch (err) {
-    shellPrint(`Install failed: ${err.message}`, "err");
-    showAppsNotice(`Install failed: ${err.message}`, "err");
+    showAppsNotice(`Install failed: ${err.message}`);
   }
 }
 
@@ -1159,13 +1150,13 @@ appFileInput.addEventListener("change", async () => {
   appFileInput.value = "";
   if (f) await loadDroppedFile(f);
 });
-;["dragenter", "dragover"].forEach((ev) =>
+["dragenter", "dragover"].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => {
     e.preventDefault();
     e.stopPropagation();
     dropzone.classList.add("dragover");
   }));
-;["dragleave", "drop"].forEach((ev) =>
+["dragleave", "drop"].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1748,9 +1739,9 @@ function parseRelay(base) {
   return { origin: `${u.protocol}//${u.username.toLowerCase()}@${u.host}`, room };
 }
 
-// The current or last Connect: `{ joining }`. null after Disconnect. The relay itself is
-// tracked in `peers.relay`, and its origin is what a reload reconnects to.
-let relayJoin = null;
+// The Connect in progress, as a token its awaits check, or null. The relay itself is tracked
+// in `peers.relay`, and its origin is what a reload reconnects to.
+let connecting = null;
 
 /** Check a room name, logging an error if invalid. */
 function roomNameOk(room) {
@@ -1768,7 +1759,7 @@ async function connectRelay() {
   if (!target) { shellPrint("Relay URL must be ws://<relay key>.<secret>@host:port or wss://<relay key>.<secret>@host, as the relay prints it.", "err"); return; }
   if (target.room && !roomNameOk(target.room)) return;
   const relaySecret = relaySecretInput.value.trim() || null;
-  const join = relayJoin = { joining: true };
+  const join = connecting = {};
   try {
     relayShown = -1;
     relayStatus.textContent = "connecting...";
@@ -1778,13 +1769,13 @@ async function connectRelay() {
     const joined = peers.joinRelay(target.origin, relaySecret);
     showRelayButton();
     await joined;
-    if (relayJoin !== join) return; // disconnected meanwhile, or connecting elsewhere
-    join.joining = false;
+    if (connecting !== join) return; // disconnected meanwhile, or connecting elsewhere
+    connecting = null;
     showRelay();
   }
   catch (err) {
-    if (relayJoin !== join) return;
-    join.joining = false;
+    if (connecting !== join) return;
+    connecting = null;
     relayStatus.textContent = "error";
     setRelayPill("err", "relay error");
     shellPrint(`Relay connection failed: ${err?.message ?? err}`, "err");
@@ -1794,15 +1785,14 @@ async function connectRelay() {
 /** Disconnect from the relay. Rooms are kept for the next Connect. */
 async function disconnectRelay() {
   if (!peers.relay) return;
-  relayJoin = null;
-  relayShown = 0;
+  connecting = null;
   const left = peers.leaveRelay();
   showRelayButton();
   // Don't reconnect after a reload either.
   kept.set("shell.relayUrl", null);
   kept.set("shell.relaySecret", null);
   await left;
-  showRelayState(0);
+  showRelay();
   shellPrint("Disconnected from the relay.", "sys");
 }
 
@@ -1810,16 +1800,6 @@ async function disconnectRelay() {
 function showRelayButton() {
   relayConnectBtn.textContent = peers.relay ? "Disconnect" : "Connect";
   relayConnectBtn.classList.toggle("primary", !peers.relay);
-}
-
-// Relay state from the transport: 0 none, 1 registered, 2 redialing (§12.6). Shown only
-// when it changes, and not while a Connect is in progress (that shows "connecting" until
-// it resolves). -1 forces the next state to show; 0 means nothing shown since Disconnect.
-let relayShown = -1;
-function showRelay() {
-  if (peers.relayState === relayShown || relayJoin?.joining) return;
-  relayShown = peers.relayState;
-  showRelayState(peers.relayState);
 }
 
 /** The joined rooms in a few words, for the pill and status line. */
@@ -1834,8 +1814,15 @@ function showConnected() {
   setRelayPill("ok", peers.rooms.size === 0 ? "connected" : roomsLabel());
 }
 
-function showRelayState(state) {
-  if (!relayJoin || !peers.relay || state === 0) {
+// Relay state from the transport: 0 none, 1 registered, 2 redialing (§12.6), and 0 on no
+// relay. Shown only when it changes, and not while a Connect is in progress (that shows
+// "connecting" until it resolves). -1 forces the next state to show.
+let relayShown = -1;
+function showRelay() {
+  const state = peers.relay ? peers.relayState : 0;
+  if (state === relayShown || connecting) return;
+  relayShown = state;
+  if (state === 0) {
     relayStatus.textContent = "disconnected";
     setRelayPill("off", "no relay");
     return;
@@ -1848,8 +1835,7 @@ function showRelayState(state) {
     // as typed: a room in its path is joined once, and kept with the rest until it's left.
     kept.set("shell.relayUrl", origin);
     // The relay secret is saved and cleared together with the relay.
-    if (relaySecret) kept.set("shell.relaySecret", relaySecret);
-    else kept.set("shell.relaySecret", null);
+    kept.set("shell.relaySecret", relaySecret);
   } else {
     relayStatus.textContent = "unreachable — retrying";
     setRelayPill("err", "relay down");
@@ -1949,15 +1935,14 @@ relayNewRoomBtn.addEventListener("click", () => {
   relayRoomInput.focus();
 });
 
-/** Copy `text` to the clipboard, or print it to the log if that fails (permission denied,
- *  file://), so the button never silently does nothing. */
+/** Copy `text` to the clipboard and log `copied` (if any), or print it to the log if that
+ *  fails (permission denied, file://), so the button never silently does nothing. Resolves
+ *  to whether it was copied. */
 async function copyOrPrint(text, copied, what) {
-  try {
-    await navigator.clipboard.writeText(text);
-    shellPrint(copied, "sys");
-  } catch {
-    shellPrint(`Copy failed — here is the ${what}: ${text}`, "sys");
-  }
+  try { await navigator.clipboard.writeText(text); }
+  catch { shellPrint(`Copy failed — here is the ${what}: ${text}`, "sys"); return false; }
+  if (copied) shellPrint(copied, "sys");
+  return true;
 }
 
 /** Apply the contact secret field: 64 hex chars, or empty for none. */

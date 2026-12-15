@@ -111,14 +111,12 @@
 
   /* ── about flyout (hidden by default) ─────────────────────────────── */
   .about {
-    display: none;
     padding: 0.85em 1em;
     border-bottom: 1px solid var(--line);
     background: var(--panel);
     color: var(--muted);
     font-size: 0.85em;
   }
-  .about.open { display: block; }
   .about strong { color: var(--text); }
   .about code { background: var(--panel-2); padding: 0.05em 0.35em; border-radius: 3px; }
 
@@ -660,26 +658,16 @@
   .offer-row { border-left: 3px solid var(--warn); }
   .offer-row .app-row-version { color: var(--warn); border-color: #4d4023; background: #2a2410; }
 
+  /* What went wrong on the Apps panel (shell.js `showAppsNotice`). */
   .apps-notice {
     padding: 0.55em 0.8em;
     border-radius: 6px;
     font-size: 0.85em;
-    border: 1px solid var(--line);
-    background: var(--panel-2);
-    color: var(--text);
-    word-break: break-word;
-  }
-  .apps-notice.err {
-    color: #ffd6d6;
-    background: #2a1414;
-    border-color: #4d2828;
+    border: 1px solid #4d2828;
     border-left: 3px solid var(--err);
-  }
-  .apps-notice.ok {
-    color: #d6f0e0;
-    background: #14241a;
-    border-color: #2d4d3a;
-    border-left: 3px solid var(--ok);
+    background: #2a1414;
+    color: #ffd6d6;
+    word-break: break-word;
   }
 
   /* Another tab runs this browser's node (shell.js `holdNode`). */
