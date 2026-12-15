@@ -1303,7 +1303,7 @@ try {
   await circles(D, `document.getElementById('name').value = 'friends'; document.getElementById('create').requestSubmit()`);
   await waitFor("D: the circle is made, and D owns it", async () => /friends.*yours/.test(await circles(D, text("circles"))));
   const code = await circles(D, "document.querySelector('#circles code.code').textContent");
-  check(/^[0-9a-f]{64}$/.test(code), "D: the circle shows its code");
+  check(/^[0-9a-f]{96}$/.test(code), "D: the circle shows its code");
   check(await circles(D, "document.getElementById('peers') === null"), "D: Circles lists no linked peers: the Network tab does");
   await circles(E, `document.getElementById('code').value = '${code}'; document.getElementById('join').requestSubmit()`);
   await waitFor("E: waits to be let in", async () => /asked to join/.test(await circles(E, text("joining"))));
