@@ -72,6 +72,18 @@ reader that is the author itself may take its own old-epoch trees back to recove
 otherwise old-epoch data is taken as history only at the count and top a later key's close
 names, the seal of what the new key inherits.
 
+**An author seals what it takes back.** After each sync, a node that holds its own tree under
+an earlier key in a context, and none under its current key, starts one with no posts, whose
+root closes the old tree where it ends. So a context the author never writes in again still
+has its old history sealed, and a reader new to it takes that history from anyone.
+
+**A seal vouches only for what the new key has seen.** Posts the old key made that no peer
+the new node synced from held are past the close: a reader that holds them keeps them, and a
+reader new to them never takes them. That is the price of refusing a stolen key. Nothing
+proves when the old key signed, so a post past the close may be a thief's, made after the
+move; a seal moved on to take it would vouch for whatever a peer served. A planned move,
+synced from the old device, leaves nothing past it.
+
 ## What a peer can be trusted for
 
 A peer can prove that what it sends is the author's. It cannot prove that it is the newest,
@@ -219,13 +231,14 @@ where its tree's log starts past that, its path.
 | Key | |
 | --- | --- |
 | `t.<author>.<ref>.<context, or _>` | a tree: `[format u8]`, 2; the signed root; its log; `[checked u32]`; `[n u32]` n × lane, those its last write changed. Written last: it commits the write. |
-| `l.<tag>.<thread>` | a lane, once a later write of its tree is saved |
+| `tl.<tag>.<thread>` | a lane, once a later write of its tree is saved |
 | `d.<tag>.log.<first>`, `d.<tag>.<thread>.<first>` | a chunk of the tree's log or of a lane, from item `first`, u32 in hex: each item followed by the nodes it completes |
-| `c.<tag>` | `[count u32][top 32]`: where a later key closed this tree |
+| `tc.<tag>` | `[count u32][top 32]`: where a later key closed this tree |
 
 A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a chunk's
 key, 108 characters, can be a file's name on every backend. Only trees are under `t.`, lanes under
-`l.` and closes under `c.`, so listing them reads no chunk's name.
+`tl.` and closes under `tc.`, so listing them reads no chunk's name, and an application
+keeps its own keys beside them under any other prefix.
 
 **A write is committed by one record,** its tree's: the root, where the log goes, and the
 lanes the write changed, whatever their number. The next write of the tree first copies those
@@ -268,7 +281,8 @@ a node is found by the item it follows. A run, or a path, is served from the pea
 nodes, wherever it is in however long a log, and nothing is hashed but an update at an edge.
 They cost 32 B an item, and each is read on its own when a run needs it.
 
-**A tree's record begins with its format,** 2 for now. A store refuses any other.
+**A tree's record begins with its format,** 2 for now. A tree kept in any other is deleted
+when the store starts, its record and files, and is fetched again like one never held.
 
 ## The driver
 
@@ -309,8 +323,6 @@ checking, saving and every rule above are the driver's. What it builds from them
 - **A copy waits for a peer that reaches back.** A peer whose log begins after the asker's ends
   sends nothing of the tree, and "all" does not backfill a log held from past 0: the
   application does it with OLDER.
-- **A close and an old tree held past it.** A reader that already holds the old tree beyond
-  where the new key closed it keeps what it has, and is not told.
 - **A request grows with what is held:** 44 bytes a tree, 34 a thread wanted and 40 a lane of
   it held. A request is not split, and its counts are u16: a sync that would name
   more than 65,535 trees or threads fails.

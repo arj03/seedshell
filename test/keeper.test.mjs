@@ -109,9 +109,9 @@ test("members get a circle and its forum back from the keeper alone, and again o
 
   // Ann makes a circle. Bob and the keeper ask to join it with its code, as anyone does, and
   // Ann lets them in.
-  const circle = (await ann.circles({ op: "create", name: "club" })).circles[0].id;
-  await bob.circles({ op: "knock", circle });
-  await box.join(circle);
+  const { id: circle, code } = (await ann.circles({ op: "create", name: "club" })).circles[0];
+  await bob.circles({ op: "knock", code });
+  await box.join(code);
   await letIn(ann, circle, bob.me);
   await letIn(ann, circle, box.key);
   await until(async () => (await box.keep()).circles.some((c) => c.id === circle && c.members === 3), 20000, "the keeper is told it keeps the circle");
@@ -181,8 +181,8 @@ test("a keeper forwards a knock kept while every member was away", async () => {
   const box = await keeperAt(dir, keyFile, ROOM2);
   const ann = await member("ann-k", undefined, ROOM2);
   await until(async () => (await ann.linked()).includes(box.key), 30000, "ann and the keeper are linked");
-  const circle = (await ann.circles({ op: "create", name: "waiting" })).circles[0].id;
-  await box.join(circle);
+  const { id: circle, code } = (await ann.circles({ op: "create", name: "waiting" })).circles[0];
+  await box.join(code);
   await letIn(ann, circle, box.key);
   await until(async () => (await box.keep()).circles.some((c) => c.id === circle && c.members === 2), 20000, "the keeper is in");
   await ann.close();
@@ -190,7 +190,7 @@ test("a keeper forwards a knock kept while every member was away", async () => {
   // Bob knocks while Ann is gone: the keeper is the only member online and keeps it.
   const bob = await member("bob-k", undefined, ROOM2);
   await until(async () => (await bob.linked()).includes(box.key), 30000, "bob and the keeper are linked");
-  await bob.circles({ op: "knock", circle });
+  await bob.circles({ op: "knock", code });
 
   // Ann comes back on a fresh node, gets her circle and the held knock from the keeper alone,
   // and lets Bob in.

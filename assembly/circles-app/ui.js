@@ -3,9 +3,9 @@
 // (circles/guest.js), which keeps the circle lanes and decides everything; the view only
 // draws what the guest answers.
 //
-//   call    { op: "create", name } | { op: "knock", circle } | { op: "accept", circle, knock }
+//   call    { op: "create", name } | { op: "knock", code } | { op: "accept", circle, knock }
 //           | { op: "kick" | "ban" | "unban", circle, id } | { op: "admin", circle, id, on }
-//             (a kick of this node's own id leaves)
+//             (a kick of this node's own id leaves) | { op: "code", circle } (a new code)
 //           | { op: "exclude", id, on } | { op: "refresh" }
 //           → { ok, error?, state }
 //           | { op: "profiles", ids } → { ok, profiles: { [id]: { nick, picture } }, state }
@@ -91,12 +91,14 @@ function circleCard(c) {
   if (!c.in) {
     const why = c.banned ? "You are banned from this circle." : c.waiting ? "You asked to join again; waiting for a member." : "You are no longer in this circle.";
     card.append(el("div", { className: "muted", textContent: why }));
-    if (!c.banned && !c.waiting) card.append(button("Ask to join again", () => ask({ op: "knock", circle: c.id })));
+    if (!c.banned && !c.waiting && c.code) card.append(button("Ask to join again", () => ask({ op: "knock", code: c.code })));
     return card;
   }
   card.append(el("div", { className: "muted" }, "code ",
-    el("code", { className: "code", textContent: c.id, title: "Give this to whoever should ask to join" }),
-    " ", button("Copy code", () => copyText(c.id))));
+    el("code", { className: "code", textContent: c.code, title: "Give this to whoever should ask to join" }),
+    " ", button("Copy code", () => copyText(c.code)),
+    // A new code voids the old, and the requests made with it: for a code that leaked.
+    c.rank === OWNER ? armed("New code", () => ask({ op: "code", circle: c.id })) : ""));
 
   const members = el("ul", { className: "rows" });
   for (const m of c.members) {
@@ -174,7 +176,7 @@ $("join").addEventListener("submit", (e) => {
   const code = $("code").value.trim().toLowerCase();
   if (!code) return;
   $("code").value = "";
-  ask({ op: "knock", circle: code });
+  ask({ op: "knock", code });
 });
 $("refresh").addEventListener("click", () => ask({ op: "refresh" }));
 

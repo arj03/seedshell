@@ -54,7 +54,7 @@ Threadstore's requests are READ, LIST, OLDER and the one-way PUSH, types 1 to 4
 
 ```
 KNOCK     [0x20][knock]                         one-way: a request to join, to members
-KNOCKS    [0x21]                                one-way: send me the knocks you hold for our circles
+KNOCKS    [0x21][knock id 32 ..]                one-way: the knocks you hold for our circles, but these
 ```
 
 - **A refusal is silence's twin:** what the asker may not read is answered as not held, and a
@@ -64,7 +64,7 @@ KNOCKS    [0x21]                                one-way: send me the knocks you 
   authenticated. So a node asks as itself, says nothing of what it is looking for, and hears
   only of what it could sync anyway. The list is not signed: a sync proves what it names.
 - **A request names what the asker is after,** so an app sends a READ for a context only to
-  peers that may read it: a circle's id is its code.
+  peers that may read it: a circle's code is its id and a secret.
 - **Peers newly linked are caught up with.** `guest-lib/context.js` hands an app the peers
   each new context links (`guest.context`'s `met`): persona asks them for its log and the
   profiles they hold, circles hands them its knocks still waiting, asks them which circle
@@ -84,8 +84,8 @@ The designs left the exact bytes open; these are they. Threadstore's are in THRE
 | Persona profile | `[1][persona id 32][epoch u32][time u32, seconds][n u8][nick, UTF-8, ≤ 32 characters][m u16][picture, a JPEG ≤ 16 KB, or none]`, then the Ed25519 signature of the persona's key at that epoch over `"persona-profile-v1\0" ‖ all before it`. The newest by epoch, then time, counts. |
 | Service calls | JSON, with ids and keys in hex. Persona: `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version`, `names`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `keys`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32][epoch u32][next 32]`, kept by the shell with the seed and handed back at the `boot` op. |
-| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids]`. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
-| Knock | `[2][circle 32][joiner id 32][epoch u32][expires u32][nonce 16]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v2\0" ‖ those 89 bytes`. Its id is SHA-256 of the 89 bytes; `expires` is Unix seconds, at most seven days ahead. |
+| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
+| Knock | `[2][circle 32][joiner id 32][epoch u32][expires u32][nonce 16][proof 32]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v2\0" ‖ those 121 bytes`. Its id is SHA-256 of the 121 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
 | Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
 
 The KDF is PBKDF2 because WebCrypto has it on every platform the phrase is typed on, and the
@@ -240,4 +240,6 @@ directory: its `keep` asks too.
 
 ## Open questions
 
-Threadstore's are in THREADSTORE.md.
+Each design keeps its own: [PERSONA](PERSONA.md#open-questions),
+[CIRCLES](CIRCLES.md#open-questions), [FORUM](FORUM.md#open-questions),
+[THREADSTORE](THREADSTORE.md#open-questions) and [BLOBSTORE](BLOBSTORE.md#open-questions).

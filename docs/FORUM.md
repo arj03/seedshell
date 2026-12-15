@@ -187,5 +187,3 @@ The bundle needs `_net`, `identity`, `fs`, `persona` and `circles`.
   log is paged back past it.
 - **Nothing says who holds a blob.** A body or image is asked of the members linked, who may
   not have it.
-- **Deleting keeps bytes still named.** Bodies are shared by hash within a node, so a deletion
-  keeps a body or image that another post still shown names.

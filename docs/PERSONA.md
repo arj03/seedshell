@@ -299,11 +299,11 @@ no change for personas: every record is signed by a node with its own key.
   or fetches the log. Pushing the record to each peer linked later, while the rotation is
   recent, would close that. Until a node learns, it cannot refuse old-epoch additions; once it
   learns, the retired-key rule applies.
-- **Unsealed old history after a rotation.** A node that knows an author's later epoch refuses
-  an old-epoch tree unless the author is recovering its own history or a later key closed it.
-  A context the author never writes in after rotating keeps its old tree unsealed, so a node
-  new to it cannot take that author's old posts there. Sealing known contexts at rotation, or
-  importing old trees read-only, is open.
+- **Old history in contexts not synced after a rotation.** A node that knows an author's
+  later epoch refuses an old-epoch tree unless a later key closed it. The author's new node
+  seals each context it syncs its own old tree back in (THREADSTORE.md, Keys and trees); one
+  it never syncs again stays unsealed, and a node new to it cannot take that author's old
+  posts there.
 - **Bundle authors as personas.** Admission keys on a bundle author's id, so a rotated author
   has to be admitted again. An embedder could feed persona logs into its admission policy,
   which keeps lineage out of the kernel's install path.

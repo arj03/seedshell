@@ -304,6 +304,19 @@ test("a new key's tree closes the old key's where it ended, and the old key sign
   assert.match((await late.store.sync([old.key], CTX, [T])).faults[0]?.why ?? "", /closed/);
 });
 
+test("a new key seals its old tree as it syncs it back, so a reader new to both takes it", async () => {
+  const { P, names, become } = keyed();
+  const net = network();
+  const [old, next, late] = ["old device", "new device", "late"].map((name) => node(net, { name, names }));
+  await become(old, FIRST);
+  const T = await thread(old, "T", 2);
+  // The new device writes nothing, but its sync closes the old tree where it ends.
+  await become(next, LATER);
+  await sync(next, old, [T]);
+  await sync(late, next, "all");
+  assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
+});
+
 test("before the close, a stolen old key adds nothing either, and the old key's history comes", async () => {
   const { P, names, become } = keyed();
   const net = network();

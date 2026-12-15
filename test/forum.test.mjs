@@ -269,9 +269,9 @@ test("a node that cleared its forum starts a thread before it reads anything: it
 test("a thread in a circle is read only by its members", async () => {
   const [owner, member, outsider] = await Promise.all(["owner", "member", "outsider"].map((n) => full(n)));
   await together([owner, member, outsider]);
-  const circle = (await circles(owner, { op: "create", name: "book club" })).circles[0].id;
+  const { id: circle, code } = (await circles(owner, { op: "create", name: "book club" })).circles[0];
   // The member asks to join with the circle's code, and the owner lets it in.
-  await circles(member, { op: "knock", circle });
+  await circles(member, { op: "knock", code });
   const asked = async () => (await circles(owner, { op: "state" })).circles[0].requests.find((r) => r.key === member.me);
   await until(asked, 8000, "the owner hears the member ask");
   await circles(owner, { op: "accept", circle, knock: (await asked()).knock });

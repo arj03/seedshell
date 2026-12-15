@@ -294,7 +294,7 @@ const Threadstore = (() => {
       return await read(author, ref, context, heads.has(prefix(author, ref, context)));
     }
 
-    const laneKey = (tag, thread) => `l.${tag}.${thread}`;
+    const laneKey = (tag, thread) => `tl.${tag}.${thread}`;
     const laneBytes = (t, l) => [fromHex(l.thread), ...logBytes(l.log), u32(l.index),
       u32(l.count), ...hashes(keptPath(t.log, l))];
     function readLane(r, tag) {
@@ -316,7 +316,7 @@ const Threadstore = (() => {
       const t = { p, tag, author, ref, context, root: null, log: null, checked: 0,
         lanes: new Map(), inline: [] };
       if (!value) return t;
-      if (value[0] !== FORMAT) fail("a state of another format");
+      if (value[0] !== FORMAT) return t;
       const r = new Reader(value.subarray(1));
       t.root = readRoot(r.bytes(SIGNED).slice());
       t.log = readLog(r, `d.${tag}.log`, UPDATE);
@@ -361,27 +361,29 @@ const Threadstore = (() => {
       return h.lanes.get(thread);
     }
 
-    /** Where a later key closed a tree, by its tag: { count, top }, each kept as `c.<tag>`. */
+    /** Where a later key closed a tree, by its tag: { count, top }, each kept as `tc.<tag>`. */
     const closedAt = new Map();
 
     let started = null;
     /** Before any record is loaded, each tree's is read for its head, the lanes listed and the
-     *  closes read. */
+     *  closes read. A tree kept in another format is deleted, files and all, to be fetched
+     *  again. */
     const ready = () => (started ??= (async () => {
       for (const name of await fs.list("t.")) {
         const m = /^t\.([0-9a-f]{64})\.([0-9a-f]{8})\.([0-9a-f]+|_)$/.exec(name);
         if (!m) continue;
         const context = m[3] === "_" ? EMPTY : fromHex(m[3]);
         const t = await read(fromHex(m[1]), parseInt(m[2], 16), context, true);
-        if (t.root) remember(t, t.inline);
+        if (t.root) { remember(t, t.inline); continue; }
+        for (const k of [name, ...(await fs.list(`d.${t.tag}.`))]) await fs.delete(k);
       }
-      for (const name of await fs.list("c.")) {
-        const m = /^c\.([0-9a-f]{32})$/.exec(name), c = m && (await fs.get(name));
+      for (const name of await fs.list("tc.")) {
+        const m = /^tc\.([0-9a-f]{32})$/.exec(name), c = m && (await fs.get(name));
         if (c) closedAt.set(m[1], { count: readU32(c, 0), top: c.slice(4) });
       }
       const byTag = new Map([...heads.values()].map((h) => [h.tag, h]));
-      for (const name of await fs.list("l.")) {
-        const m = /^l\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(name), h = m && byTag.get(m[1]);
+      for (const name of await fs.list("tl.")) {
+        const m = /^tl\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(name), h = m && byTag.get(m[1]);
         if (h && !h.lanes.has(m[2])) h.lanes.set(m[2], null);
       }
     })());
@@ -408,7 +410,7 @@ const Threadstore = (() => {
     async function keepClose(context, root) {
       if (!root.closes.count) return;
       const tag = await tagOf(root.author, root.closes.ref, context);
-      await fs.put(`c.${tag}`, root.bytes.subarray(76, ROOT));
+      await fs.put(`tc.${tag}`, root.bytes.subarray(76, ROOT));
       closedAt.set(tag, { count: root.closes.count, top: root.closes.top.slice() });
     }
 
@@ -714,7 +716,21 @@ const Threadstore = (() => {
           }
         } catch (e) { faults.push({ peer, why: e.message }); }
       }
+      if (self) await seal(self, context).catch((e) => faults.push({ why: e.message }));
       return { changed, faults };
+    }
+
+    /** Close this node's own latest tree in `context` under an earlier key, once it holds no
+     *  tree of its current key there: with an empty one, whose root seals the old tree where it
+     *  ended, so a reader that knows of the rotation takes the old as history up to there. */
+    async function seal(me, context) {
+      const old = await each(await trees(context), (h) =>
+        equal(h.author, me.id) && h.ref !== me.ref && names.after(me.id, me.ref, h.ref));
+      if (!old.some(Boolean)) return;
+      await locked(prefix(me.id, me.ref, context), async () => {
+        const t = await load(me.id, me.ref, context);
+        if (!t.root) await sign(t, me, context, []);
+      });
     }
 
     /** The threads whose lane in tree `h`, a head, is behind an update not yet checked. Where

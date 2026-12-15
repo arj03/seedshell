@@ -9,8 +9,10 @@
 // has power levels: the owner, the admins it names, and members. So every node keeps its
 // circles whole (threadstore's `keeps`): a lane held from past its start would leave posts out.
 //
-//   join     a joiner signs a knock, good for a week, and sends it to the members it reaches,
-//            who hand it on to members that ask. Nobody is in without a knock of their own.
+//   join     a joiner signs a knock, good for a week, that proves it holds the circle's code,
+//            and sends it to the members it reaches, who hand it on to members that ask.
+//            Nobody is in without a knock of their own. A member keeps one knock a joiner,
+//            and at most 32 a circle; the owner makes a new code to void a leaked one.
 //   accept   any member accepts a knock, by a post carrying it.
 //   kick     out, until a new knock is accepted. An admin kicks members; the owner anyone.
 //            A member that kicks itself leaves; an admin is unmade first, and the owner stays.
@@ -23,16 +25,19 @@
 //
 // Posts, all in the thread whose id is the circle id (ids are 32 bytes, a link is the
 // author's id and the post's id):
-//   LIST    owner only, newest counts: [3][name length u8][name utf8][admins u16][id ..]
+//   LIST    owner only, newest counts:
+//           [3][name length u8][name utf8][admins u16][id ..][secret 16]
 //   ACCEPT  [knock]
 //   KICK    [target 32][n u16][knock id ..][m u16][target's accept post id ..]
 //   BAN     [target 32][n u16][knock id ..][m u16][target's accept post id ..]
 //   UNBAN   [n u16][knock id ..]                 parent: the ban's link
-// A knock: [2][circle 32][joiner 32][epoch u32][expires u32][nonce 16], then the joiner's
-// hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 89 bytes, `expires` in
-// Unix seconds. Its id is SHA-256 of the 89. Under this app's protocol, one-way, a knock
-// travels to members as [0x20][knock], and [0x21] asks a peer for the knocks it holds for the
-// circles the asker is in, which it sends as knocks.
+// A circle's code is its id and the secret of the owner's newest list. A knock:
+// [2][circle 32][joiner 32][epoch u32][expires u32][nonce 16][proof 32], then the joiner's
+// hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 121 bytes, `expires` in
+// Unix seconds and the proof H("circles-code-v1\0" ‖ secret ‖ joiner). Its id is SHA-256 of
+// the 121. Under this app's protocol, one-way, a knock travels to members as [0x20][knock],
+// and [0x21][knock id ..] asks a peer for the knocks it holds for the circles the asker is in,
+// but those named, which it sends as knocks.
 //
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
 //   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
@@ -52,9 +57,10 @@
 const CIRCLES = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "circles";
 const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, UNBAN = 4;
 const OWNER_LIST = 3;
-const KNOCK_FRAME = 0x20, KNOCKS_ASK = 0x21, KNOCK_BODY = 89, KNOCK_SIG = 3373, ED = 32;
+const KNOCK_FRAME = 0x20, KNOCKS_ASK = 0x21, KNOCK_BODY = 121, KNOCK_SIG = 3373, ED = 32;
 const KNOCK_TTL = 7 * 24 * 3600;  // seconds
-const DOMAIN_KNOCK = utf8Encode("circles-knock-v2\0");
+const MAX_KNOCKS = 32, SECRET = 16;
+const DOMAIN_KNOCK = utf8Encode("circles-knock-v2\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
 const OWNER = 2, ADMIN = 1;
 const store = Threadstore.open({
   protocol: CIRCLES,
@@ -66,10 +72,10 @@ const store = Threadstore.open({
 const blobs = Blobs.open({ protocol: CIRCLES, mayRead: (peer, ctx) => mayRead(peer, ctx) });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
-// Threadstore keeps under t. and d., blobstore under x., xc. and xu.; beside them:
+// Threadstore keeps under t., tl., tc. and d., blobstore under x., xc. and xu.; beside them:
 //   c.<circle>          the circle's owner id: a circle this node is in, or was
 //   j.<circle>          this node's own knock, while it waits to be accepted
-//   k.<circle>.<knock>  a knock a peer sent, [from 32][knock], while it waits for an accept
+//   k.<circle>.<knock>  a knock a peer sent, [joiner's key 32][knock], while it waits
 //   e.<id>              a local exclusion: an id this node serves nothing to, whatever any circle says
 
 let circles = null;               // circle hex -> owner id
@@ -117,17 +123,21 @@ function parseOwnerList(body) {
     const r = new Reader(body);
     r.u8();
     const name = utf8Decode(r.bytes(r.u8()));
-    return { name, admins: ids(r) };
+    return { name, admins: ids(r), secret: r.bytes(SECRET).slice() };
   } catch { return null; }
 }
-function ownerListBody(name, admins) {
+function ownerListBody(name, admins, secret) {
   // At most 64 bytes, cut before a character, not inside one.
   const all = utf8Encode(name);
   let end = Math.min(all.length, 64);
   while ((all[end] & 0xc0) === 0x80) end--;
   const n = all.slice(0, end);
-  return concat([Uint8Array.of(OWNER_LIST, n.length), n, idList(admins)]);
+  return concat([Uint8Array.of(OWNER_LIST, n.length), n, idList(admins), secret]);
 }
+/** A new code's secret: the hash of this node's signature over the time, which nobody
+ *  without its key can guess. */
+const newSecret = async () => (await sha256([await host.call("identity/sign-hybrid",
+  [DOMAIN_CODE, utf8Encode(String(Date.now()) + Math.random())])])).slice(0, SECRET);
 function parseKick(body) {
   try { const r = new Reader(body); return { target: r.bytes(32).slice(), knocks: ids(r), keep: ids(r) }; } catch { return null; }
 }
@@ -163,9 +173,16 @@ async function parseKnock(bytes) {
   const body = bytes.subarray(0, KNOCK_BODY);
   return {
     bytes, body, sig: bytes.subarray(KNOCK_BODY), circle: body.slice(1, 33), joiner: body.slice(33, 65),
-    epoch: readU32(body, 65), expires: readU32(body, 69), id: await sha256([body]),
+    epoch: readU32(body, 65), expires: readU32(body, 69), proof: body.slice(89),
+    id: await sha256([body]),
   };
 }
+
+/** What a knock of `joiner` holds to prove it has the code with `secret`. */
+const proofOf = (secret, joiner) => sha256([DOMAIN_CODE, secret, joiner]);
+/** Whether a knock proves its joiner holds the circle's current code. */
+const proven = async (k, state) =>
+  !!state.secret && equal(k.proof, await proofOf(state.secret, k.joiner));
 
 /** Whether a knock has not expired, nor says it lasts longer than a knock may, give or take
  *  ten minutes of clock. */
@@ -174,13 +191,14 @@ function fresh(k) {
   return left > 0 && left <= KNOCK_TTL + 600;
 }
 
-/** This node's knock on `circle`, lasting `ttl` seconds, at most a week: a fresh one each
- *  time, so a knock made after a kick is not the one the kick named. */
-async function makeKnock(circle, ttl) {
+/** This node's knock on `circle`, with the code's `secret`, lasting `ttl` seconds, at most a
+ *  week: a fresh one each time, so a knock made after a kick is not the one the kick named. */
+async function makeKnock(circle, secret, ttl) {
   const me = await store.names.self();
   const nonce = (await sha256([me.key, circle, utf8Encode(String(Date.now()) + Math.random())])).subarray(0, 16);
   const expires = Math.floor(Date.now() / 1000) + Math.min(ttl, KNOCK_TTL);
-  const body = concat([u8(2), circle, me.id, u32(me.epoch), u32(expires), nonce]);
+  const body = concat([u8(2), circle, me.id, u32(me.epoch), u32(expires), nonce,
+    await proofOf(secret, me.id)]);
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_KNOCK, body])]);
 }
 
@@ -250,6 +268,7 @@ async function circleState(circle) {
     }
   }
   state.lists = list;
+  state.secret = list ? list.secret : null;
   state.name = list ? list.name : "";
   state.named = list ? list.admins.map(toHex) : [];
   // Only knocks their joiners signed count.
@@ -362,7 +381,8 @@ async function listedBy(peer) {
     const h = toHex(l.context);
     if (!held.has(h)) held.set(h, await endsHeld(l.context));
     const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
-    out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? 0));
+    // A tree not held is more, though empty: a later key's that only seals an earlier one.
+    out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? -1));
   }
   return out;
 }
@@ -422,49 +442,63 @@ async function taken(peer, circle) {
 }
 
 /** A knock a peer sent, its joiner or a member handing it on: kept for the view, with the
- *  joiner's key, while this node is a member of its circle and the knock is fresh. Answers
- *  whether it was kept. */
+ *  joiner's key, while this node is a member of its circle and the knock is fresh and proves
+ *  the code. One knock a joiner is kept, the one that lasts longest, and at most MAX_KNOCKS a
+ *  circle, the first that came: so a leaked code fills a circle's knocks only until the owner
+ *  makes a new one. Everything cheap is checked before the joiner's log and signature are.
+ *  Answers whether it was kept. */
 async function takeKnock(peer, bytes) {
   await loadIndex();
-  const k = await parseKnock(bytes);
-  if (!k || !circles.has(toHex(k.circle))) return false;
+  const k = await parseKnock(bytes), h = k && toHex(k.circle), key = k && `k.${h}.${toHex(k.id)}`;
+  if (!k || !circles.has(h) || !fresh(k) || (await fs.get(key))) return false;
   const me = await store.names.self();
   const state = await circleState(k.circle);
   if (!state.members.has(toHex(me.id)) || state.members.has(toHex(k.joiner))) return false;
+  if (!(await proven(k, state))) return false;
   const sender = await store.names.idOf(peer).catch(() => null);
   if (!sender || !(equal(sender, k.joiner) || state.members.has(toHex(sender)))) return false;
+  const held = await heldKnocks(h, state), same = held.find((o) => equal(o.k.joiner, k.joiner));
+  if (same ? same.k.expires >= k.expires : held.length >= MAX_KNOCKS) return false;
   if (!(await knockValid(k, peer, true))) return false;
   const joiner = (await store.names.keyOf(k.joiner, k.epoch).catch(() => null))?.key.subarray(0, ED);
   if (!joiner) return false;
-  await fs.put(`k.${toHex(k.circle)}.${toHex(k.id)}`, concat([joiner, bytes]));
+  if (same) await fs.delete(`k.${h}.${toHex(same.k.id)}`);
+  await fs.put(key, concat([joiner, bytes]));
   return true;
 }
 
 /** The knocks held for circle `h` still waiting, each { from: the joiner's key, k }. One
- *  expired, voided, or whose joiner is in, is dropped. */
+ *  expired, voided, of an old code, or whose joiner is in, is dropped. */
 async function heldKnocks(h, state) {
   const out = [];
   for (const key of await fs.list(`k.${h}.`)) {
     const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
-    if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id)) || !(await knockValid(k, from, true))) { await fs.delete(key); continue; }
+    if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id)) ||
+      !(await proven(k, state)) || !(await knockValid(k, from, true))) { await fs.delete(key); continue; }
     out.push({ from, k });
   }
   return out;
 }
 
-/** Hand `peer` the knocks held here for the circles both are in. */
-async function handKnocks(peer) {
+/** Hand `peer` the knocks held here for the circles both are in, but those in `skip` (hex). */
+async function handKnocks(peer, skip) {
   await loadIndex();
   const me = toHex((await store.names.self()).id), them = await store.names.idOf(peer).catch(() => null);
   for (const h of them ? circles.keys() : []) {
     const state = await circleState(fromHex(h));
     if (!state.members.has(me) || !state.members.has(toHex(them))) continue;
-    for (const { k } of await heldKnocks(h, state)) await netSend(peer, CIRCLES, concat([u8(KNOCK_FRAME), k.bytes])).catch(() => {});
+    for (const { k } of await heldKnocks(h, state)) {
+      if (!skip.has(toHex(k.id))) await netSend(peer, CIRCLES, concat([u8(KNOCK_FRAME), k.bytes])).catch(() => {});
+    }
   }
 }
 
-/** Ask `peers` for the knocks they hold for the circles this node is in. */
-const askKnocks = (peers) => Promise.all(peers.map((p) => netSend(p, CIRCLES, u8(KNOCKS_ASK)).catch(() => {})));
+/** Ask `peers` for the knocks they hold for the circles this node is in, naming those held
+ *  here, which they do not send again. */
+async function askKnocks(peers) {
+  const frame = concat([u8(KNOCKS_ASK), ...(await fs.list("k.")).map((key) => fromHex(key.slice(-64)))]);
+  await Promise.all(peers.map((p) => netSend(p, CIRCLES, frame).catch(() => {})));
+}
 
 /** This node's own knock on circle `h`, while it is fresh; dropped once it expires. */
 async function waiting(h) {
@@ -507,7 +541,7 @@ async function tell(circle, also = []) {
 
 async function createCircle(name) {
   const me = await store.names.self();
-  const body = ownerListBody(name, []);
+  const body = ownerListBody(name, [], await newSecret());
   const { context: circle } = await store.create({ kind: LIST, body });
   await keepBodies(circle, [{ body }]);
   circles.set(toHex(circle), me.id.slice());
@@ -516,12 +550,12 @@ async function createCircle(name) {
   return circle;
 }
 
-/** Ask to join `circle`: a fresh knock, lasting `ttl` seconds, kept until a member accepts it
- *  or it expires, and sent to every linked peer now and to each linked later. A node kicked is not told, since it may no
- *  longer read the circle, so it may knock on a circle it believes it is in: a member that
- *  holds it in drops the knock. */
-async function knock(circle, ttl) {
-  const bytes = await makeKnock(circle, ttl);
+/** Ask to join `circle` with its code's `secret`: a fresh knock, lasting `ttl` seconds, kept
+ *  until a member accepts it or it expires, and sent to every linked peer now and to each
+ *  linked later. A node kicked is not told, since it may no longer read the circle, so it may
+ *  knock on a circle it believes it is in: a member that holds it in drops the knock. */
+async function knock(circle, secret, ttl) {
+  const bytes = await makeKnock(circle, secret, ttl);
   await fs.put("j." + toHex(circle), bytes);
   await Promise.all(linked().map((p) => netSend(p, CIRCLES, concat([u8(KNOCK_FRAME), bytes])).catch(() => {})));
 }
@@ -550,7 +584,9 @@ async function accept(circle, knockId) {
   const kept = await fs.get(`k.${toHex(circle)}.${knockId}`);
   if (!kept) throw new Error("circles: no such request");
   const from = kept.slice(0, 32), k = await parseKnock(kept.slice(32));
-  if (!k || !(await knockValid(k, from, true))) throw new Error("circles: that request does not check");
+  if (!k || !(await proven(k, state)) || !(await knockValid(k, from, true))) {
+    throw new Error("circles: that request does not check");
+  }
   if (state.banned.has(toHex(k.joiner))) throw new Error("circles: that id is banned; an admin or the owner lifts the ban first");
   await fs.delete(`k.${toHex(circle)}.${knockId}`);
   if (!state.members.has(toHex(k.joiner))) await write(circle, [{ kind: ACCEPT, body: k.bytes }], [from]);
@@ -585,16 +621,17 @@ async function unban(circle, target) {
   await write(circle, [{ kind: UNBAN, parent: fromHex(link), body: idList(knocks) }]);
 }
 
-/** The owner's whole list again, with one change: a name, or an admin named or not. An
- *  admin named must be a member; one unnamed keeps its kicks and bans standing, since the
- *  owner makes them again as its own. */
+/** The owner's whole list again, with one change: a name, a new code, or an admin named or
+ *  not. An admin named must be a member; one unnamed keeps its kicks and bans standing, since
+ *  the owner makes them again as its own. */
 async function ownerEdit(circle, change) {
   const state = await circleState(circle);
   const { me } = await standing(state);
   if (me !== toHex(state.owner)) throw new Error("circles: only the owner names admins and the circle");
-  let admins = state.named.slice(), name = state.name;
+  let admins = state.named.slice(), name = state.name, secret = state.secret;
   const items = [];
   if (change.op === "name") name = String(change.name);
+  else if (change.op === "code") secret = await newSecret();
   else if (change.on) {
     if (!state.members.has(change.id) || change.id === me) throw new Error("circles: only a member is made an admin");
     if (!admins.includes(change.id)) admins.push(change.id);
@@ -607,7 +644,7 @@ async function ownerEdit(circle, change) {
       if ((k && state.rank(toHex(k.target)) === 0) || (p.kind === BAN && bansStanding.has(toHex(p.link)))) items.push({ kind: p.kind, body: p.body });
     }
   }
-  items.unshift({ kind: LIST, parent: state.lists ? state.lists.link : undefined, body: ownerListBody(name, admins.map(fromHex)) });
+  items.unshift({ kind: LIST, parent: state.lists ? state.lists.link : undefined, body: ownerListBody(name, admins.map(fromHex), secret) });
   await write(circle, items);
 }
 
@@ -633,6 +670,7 @@ async function snapshot() {
     }
     out.circles.push({
       id: h, owner: toHex(state.owner), name: state.name, rank, in: rank >= 0,
+      code: state.secret ? h + toHex(state.secret) : null,
       banned: state.banned.has(mine), waiting: !!(await waiting(h)),
       members: members.map((m) => ({ id: toHex(m.id), role: m.role, rank: state.rank(toHex(m.id)), key: m.current ? toHex(m.current) : null, retired: m.retired.map(toHex) })),
       bans: [...state.banned].map(([id, link]) => ({ id, by: link.slice(0, 64) })),
@@ -661,9 +699,11 @@ guest.view = async (bytes) => answerView(bytes, async (ask) => {
   const who = () => { if (!isId(ask.id)) throw new Error("circles: no such id"); return ask.id; };
   if (ask.op === "create") await tell(await createCircle(String(ask.name || "circle")));
   else if (ask.op === "knock") {
-    if (!isId(ask.circle)) throw new Error("circles: a circle's code is 64 hex digits");
-    await knock(fromHex(ask.circle), ask.ttl ?? KNOCK_TTL);
+    const code = String(ask.code);
+    if (!/^[0-9a-f]{96}$/.test(code)) throw new Error("circles: a circle's code is 96 hex digits");
+    await knock(fromHex(code.slice(0, 64)), fromHex(code.slice(64)), ask.ttl ?? KNOCK_TTL);
   } else if (ask.op === "accept") await accept(known(), String(ask.knock));
+  else if (ask.op === "code") await ownerEdit(known(), { op: "code" });
   else if (ask.op === "kick" || ask.op === "ban") await remove(known(), who(), ask.op === "ban");
   else if (ask.op === "unban") await unban(known(), who());
   else if (ask.op === "admin") await ownerEdit(known(), { op: "admin", id: who(), on: !!ask.on });
@@ -703,7 +743,11 @@ guest.context = async (ctx, met) => {
  *  request is answered with its reply; a knock kept, or a push that changed a circle, is a
  *  render for the view. */
 guest.peer = async (caller, frame) => {
-  if (frame.length === 1 && frame[0] === KNOCKS_ASK) return (await handKnocks(caller).catch(() => {}), EMPTY);
+  if (frame[0] === KNOCKS_ASK && frame.length % 32 === 1) {
+    const skip = new Set();
+    for (let o = 1; o < frame.length; o += 32) skip.add(toHex(frame.subarray(o, o + 32)));
+    return (await handKnocks(caller, skip).catch(() => {}), EMPTY);
+  }
   if (frame.length && frame[0] === KNOCK_FRAME) return (await takeKnock(caller, frame.subarray(1)).catch(() => false)) ? await render() : EMPTY;
   const blob = await blobs.onFrame(caller, frame);
   if (blob !== false) return blob;

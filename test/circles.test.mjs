@@ -35,6 +35,7 @@ const ui = async (n, request) => {
   return a.state;
 };
 const circleOf = async (n, id) => (await ui(n, { op: "state" })).circles.find((c) => c.id === id);
+const codeOf = async (n, id) => (await circleOf(n, id)).code;
 const membersOf = async (n, id) => ((await circleOf(n, id))?.members ?? []).map((m) => m.key).sort();
 /** Link every pair, and tell each node its context. */
 async function mesh(...nodes) {
@@ -45,7 +46,7 @@ async function mesh(...nodes) {
 
 /** `n` asks to join `circle`, and `by`, a member, lets it in. */
 async function letIn(n, circle, by) {
-  await ui(n, { op: "knock", circle });
+  await ui(n, { op: "knock", code: await codeOf(by, circle) });
   const request = async () => (await circleOf(by, circle))?.requests.find((r) => r.key === n.me);
   await until(request, 8000, `${by.name} hears ${n.name} ask`).catch(async (e) => {
     console.log(`${n.name} was not heard; what ${by.name} and ${n.name} hold:`, JSON.stringify(await circleOf(by, circle)), JSON.stringify((await ui(n, { op: "state" })).joining));
@@ -106,7 +107,7 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   // A ban: out, and no member's accept counts, until it is lifted by its author or the owner.
   await ui(a2, { op: "ban", circle: id, id: await idOf(w) });
   await until(async () => !(await inCircle(m, id, w)), 8000, "the member sees w banned");
-  await ui(w, { op: "knock", circle: id }).catch(() => {});
+  await ui(w, { op: "knock", code: await codeOf(m, id) }).catch(() => {});
   const asked = async () => (await circleOf(m, id))?.requests.find((r) => r.key === w.me);
   await until(asked, 8000, "the member hears w ask");
   assert.equal((await asked()).banned, true);
@@ -159,6 +160,51 @@ test("a member's new device: the service's version moves, and it hands out the n
   assert.ok((await service(owner, { op: "keys", circle: id })).retired.includes(ann.me), "the old key is retired");
 });
 
+test("an owner's new device seals its old lane, so a newcomer still reads the circle", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(11)), 1000);
+  const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(ann, id, owner);
+
+  // The owner's phrase boots a new device at epoch 1, which takes the circle back from Ann and
+  // seals the old key's lane, writing nothing in the circle.
+  const moved = await circleNode("owner-new", { root, epoch: 1 });
+  await mesh(ann, moved);
+  const has = async () => (await ui(moved, { op: "refresh" })).circles.find((c) => c.id === id);
+  await until(async () => (await has())?.rank === 2, 8000, "the new device has the circle");
+  await ui(ann, { op: "refresh" });
+
+  // Bob, new to both, meets only Ann, who lets him in. He knows the owner is at epoch 1, and
+  // takes the old key's lane as history up to the seal.
+  const bob = await circleNode("bob");
+  await mesh(ann, bob);
+  await letIn(bob, id, ann);
+  assert.equal((await circleOf(bob, id)).name, "friends");
+  await until(async () => (await membersOf(bob, id)).join() === [moved.me, ann.me, bob.me].sort().join(), 8000, "bob sees the owner by its new key");
+});
+
+test("a new code voids the old one and the requests made with it; a joiner has one request", async () => {
+  const [owner, ann] = await Promise.all(["owner", "ann"].map(circleNode));
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  const old = await codeOf(owner, id);
+  const requests = async () => (await circleOf(owner, id)).requests;
+  await ui(ann, { op: "knock", code: old });
+  await ui(ann, { op: "knock", code: old });
+  await until(async () => (await requests()).length === 1, 8000, "the owner hears ann");
+
+  await ui(owner, { op: "code", circle: id });
+  const code = await codeOf(owner, id);
+  assert.ok(code !== old && code.startsWith(id), "a new secret, for the same circle");
+  assert.deepEqual(await requests(), [], "a request made with the old code goes");
+  await ui(ann, { op: "knock", code: old });
+  await ui(ann, { op: "knock", code });
+  await until(async () => (await requests()).length === 1, 8000, "the owner hears ann with the new code");
+  await ui(owner, { op: "accept", circle: id, knock: (await requests())[0].knock });
+  await until(async () => (await circleOf(ann, id))?.in, 8000, "ann is in");
+});
+
 test("a member gets a knock held by another member, though not linked to the joiner", async () => {
   const [owner, ann, bob] = await Promise.all(["owner", "ann", "bob"].map(circleNode));
   await mesh(owner, bob);
@@ -169,7 +215,7 @@ test("a member gets a knock held by another member, though not linked to the joi
   await link(owner, ann);
   await owner.context();
   await ann.context();
-  await ui(ann, { op: "knock", circle: id });
+  await ui(ann, { op: "knock", code: await codeOf(owner, id) });
   const heard = async (n) => (await circleOf(n, id))?.requests.find((r) => r.key === ann.me);
   await until(() => heard(owner), 8000, "the owner hears ann");
   await ui(bob, { op: "refresh" });
@@ -186,16 +232,17 @@ test("knocks expire: an expired knock is dropped, while an accepted member stays
   const asked = async (n, who) => (await circleOf(n, id))?.requests.find((r) => r.key === who.me);
 
   // An accepted knock stays good as history after its expiry.
-  await ui(ann, { op: "knock", circle: id, ttl: 1 });
+  await ui(ann, { op: "knock", code: await codeOf(owner, id), ttl: 1 });
   await until(() => asked(owner, ann), 8000, "the owner hears ann");
   await ui(owner, { op: "accept", circle: id, knock: (await asked(owner, ann)).knock });
   await until(async () => await inCircle(owner, id, ann), 8000, "ann is in");
   await sleep(1600);
 
   // Bob's unaccepted knock expires and disappears from both sides.
-  await ui(bob, { op: "knock", circle: id, ttl: 1 });
-  await until(() => asked(owner, bob), 8000, "the owner hears bob");
-  const stale = (await asked(owner, bob)).knock;
+  await ui(bob, { op: "knock", code: await codeOf(owner, id), ttl: 1 });
+  // Its knock lasts a second: kept as the owner hears it, before it expires.
+  let stale = null;
+  await until(async () => (stale = (await asked(owner, bob))?.knock), 8000, "the owner hears bob");
   await until(async () => !(await asked(owner, bob)), 8000, "the owner drops bob's expired knock");
   await assert.rejects(ui(owner, { op: "accept", circle: id, knock: stale }), /no such request|does not check/);
   assert.ok(!(await ui(bob, { op: "state" })).joining.includes(id), "bob's expired waiting knock is dropped");
@@ -208,7 +255,7 @@ test("a retired key's knock is refused, and the new epoch's is accepted", async 
   const [owner, ann] = [await circleNode("owner"), await circleNode("ann", { root })];
   await mesh(owner, ann);
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
-  await ui(ann, { op: "knock", circle: id });
+  await ui(ann, { op: "knock", code: await codeOf(owner, id) });
   const asked = async () => (await circleOf(owner, id))?.requests.find((r) => r.key === ann.me);
   await until(asked, 8000, "the owner hears ann ask");
   const oldKnock = (await asked()).knock;

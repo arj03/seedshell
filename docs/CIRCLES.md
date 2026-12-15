@@ -11,8 +11,9 @@ the same signed posts.
 
 - A **circle** has one owner and a name, and is named by its **circle id**: the id of the
   owner's first post, which starts the circle's thread and commits to the owner, so nobody
-  else can start it. Its **code** is the circle id in hex, which a member gives whoever should
-  ask to join. A code lets nobody in by itself.
+  else can start it. Its **code** is the circle id and a secret the owner lists, in hex, which
+  a member gives whoever should ask to join. A code lets nobody in by itself, and the owner
+  can make a new one, which voids the old.
 - **Members are ids,** read through names: `keyOf(id, epoch?)`, `idOf(peer key)` and
   `version()`. The ids are personas, which outlive lost and stolen keys, so a circle survives
   any member rotating without anyone editing it. Everything circles hands on, and everything it
@@ -21,7 +22,8 @@ the same signed posts.
 - A **knock** is a joiner's signed request to join one circle, good for seven days. An
   **accept** is any member's post carrying a knock, which lets its joiner in. A knock accepted
   into a lane stays good as history after it expires; expiry bounds how long an unaccepted
-  knock is kept or passed on.
+  knock is kept or passed on. Every member sees every joiner who knocks while the knock is
+  fresh, accepted or not: a member has to see a knock to judge it.
 - **Ranks:** the owner's is highest, then the admins the owner names, then members. Removal is
   only from a higher rank to a lower one: admins remove members, the owner anyone. A **kick**
   puts someone out until they knock again and a member accepts. A **ban** keeps them out
@@ -77,17 +79,20 @@ All are in the circle's thread, each in its writer's lane:
 
 ```
 list     owner only: the circle's name, and the admins it names. The newest counts.
-         [3][name length u8][name utf8][admins u16][id ..]
+         [3][name length u8][name utf8][admins u16][id ..][secret 16]
 accept   any member: a knock, carried whole.      [knock]
 kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32 ..]
 ban      the same as a kick
 unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
 
-knock    [2][circle id 32][joiner id 32][epoch u32][expires u32][nonce 16], then the joiner's
-         hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 89 bytes.
-         Its id is SHA-256 of the 89 bytes. `expires` is Unix seconds, at most seven days
-         ahead when signed. A new knock has a new nonce, so a knock made after a kick is
-         not the knock the kick voided.
+knock    [2][circle id 32][joiner id 32][epoch u32][expires u32][nonce 16][proof 32],
+         then the joiner's hybrid signature at that epoch over "circles-knock-v2\0" ‖ those
+         121 bytes. Its id is SHA-256 of the 121 bytes. `expires` is Unix seconds, at most
+         seven days ahead when signed. `proof` is H("circles-code-v1\0" ‖ secret ‖ joiner
+         id). A new knock has a new nonce, so a knock made after a kick is not the knock the
+         kick voided.
+
+code     the circle id and the secret of the owner's newest list, 48 bytes, in hex
 ```
 
 - **A kick or ban names the knocks it voids**, every accepted knock of the target its author
@@ -102,6 +107,15 @@ knock    [2][circle id 32][joiner id 32][epoch u32][expires u32][nonce 16], then
 - **A knock expires.** Members keep, accept and hand on a knock only while its `expires` is
   ahead, by at most a week; a joiner drops its own once it expires, and may knock again. A
   knock accepted counts for good, so whom it let in stays in.
+- **A knock proves the code.** Members keep, accept and hand on a knock only while its proof
+  matches the secret of the owner's newest list. The owner makes a new code by listing a new
+  secret, which voids the old code and every knock waiting with it. The proof binds the
+  joiner's id, so a peer that sees a knock cannot reuse it for an id of its own. An accepted
+  knock's proof is history: a new code lets nobody out.
+- **A member keeps one knock a joiner, and at most 32 a circle.** Of two knocks of one joiner
+  it keeps the one that lasts longer; once 32 wait, a new joiner's is refused until one is
+  accepted or expires, or a new code voids them. All of that is checked before the joiner's
+  log is fetched and its signature checked.
 - **Posts need no signatures of their own.** The writer's signed root covers them. A knock is
   signed because it travels in another writer's lane, and between members.
 
@@ -139,16 +153,17 @@ In is computed from the owner outward until nothing changes. The admins are memb
 | A banned member asks again | Members see the knock marked banned, and accepting it changes nothing until the ban is lifted. |
 | A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
 | A member leaves | It kicks itself, and is out until a member accepts a new knock. As with a kick, a knock it made earlier that a member still holds, unaccepted, lets it back in if accepted. |
-| An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank. |
+| An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank; to keep them, the owner unmakes it first. |
 | The owner's key is stolen | The thief can post until the owner rotates and nodes learn of it. Once a node knows the owner's later epoch, it refuses anything new the old key signs; a close seals what was signed before. A node that has not yet learned still takes it. |
 | A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |
 | A writer signs two lanes of one length | A fork. A node keeps the one it saw first and refuses the other. |
 
 ## When a writer rotates
 
-**A rotated writer need do nothing.** What its old key signed still checks, under that
-epoch's key. Its next post in a circle starts a tree there under the new key, which closes the
-old key's tree for whoever reads it. The circle reads a writer's posts from all its trees.
+**A rotated writer need do nothing of its own.** What its old key signed still checks, under
+that epoch's key. Its new node, syncing the circle back, starts a tree there under the new key
+that closes the old key's tree where it ends, even with no post (THREADSTORE.md, Keys and
+trees), and its next post goes in that tree. The circle reads a writer's posts from all its trees.
 Once a node knows a writer is at a later epoch, it refuses a new tree, post or knock signed at
 an earlier one; what was already accepted stays good as history, bounded by the close.
 
@@ -174,7 +189,7 @@ since who is in depends on every post.
 | threadstore's `READ`, `LIST` and `OLDER` on a circle's lanes, and blobstore's `BLOBS` for their bodies | as in threadstore and blobstore | members of that circle only, judged on the key the transport authenticated |
 | a push, one-way | the circle's thread has something new | sent to that circle's members, and to whom an accept lets in |
 | a knock, one-way: `[0x20][knock]` | kept for the view by a member of the circle, when it is fresh and from its joiner or a member | sent by the joiner, and by a member asked for the knocks it holds |
-| a knock ask, one-way: `[0x21]` | the knocks held for each circle both are in, as knocks | sent to each peer linked, after catching up with it |
+| a knock ask, one-way: `[0x21][knock id 32 ..]` | the knocks held for each circle both are in, but those named, as knocks | sent to each peer linked, after catching up with it, naming the knocks held |
 
 **A node catches up by asking what it may read.** When it links to a peer, it asks which lanes
 it may read, in every context, and syncs each circle where the peer's log or a lane of it goes
@@ -187,7 +202,7 @@ a knock of its own can do.
 1. A member gives the joiner the circle's code, by whatever channel they share.
 2. The joiner's node signs a knock and sends it to every peer it is linked to, and to each it
    links to later, until it is in or the knock expires. A member keeps the knock, if it is
-   fresh and from the joiner or a member, and shows it in its view. A node linking to a peer
+   fresh, proves the code, and comes from the joiner or a member, and shows it in its view. A node linking to a peer
    asks it for the knocks it holds for circles both are in, so a knock left with a keeper
    reaches a member that comes online later. Any other peer drops it, and so does a member
    that holds the joiner in already.
@@ -280,17 +295,6 @@ it also runs the persona bundle.
   What it leaves open: a removal the target was told of can stop counting later (its author
   unmade as an admin), which the target cannot see. That is harmless: it knocks, a member that
   holds it in drops the knock, and its next sync, which members still serve it, shows it in.
-- **Knocks need bounds.** A joiner meets one member, such as a keeper, once in the week its
-  knock lasts, and the others get it from there. **Spam:** anyone holding a code can make every member keep knocks,
-  and a code can leak; so a member needs a cap per circle, and per joiner, and a rule for which
-  knocks it drops. **Ending:** a knock no one accepts expires, but a member still has no way
-  to decline one that others see, and that declining is not a ban. **Who sees what:** members
-  see every joiner who knocks while the knock is fresh, accepted or not.
-- **Codes do not expire.** A code is the circle id, so anyone holding it can knock for good.
-  A code could be the circle id plus a knock secret that members rotate with a post, so old
-  codes stop working.
-- **Removals judged by present rank.** An admin's kicks and bans count while it ranks. The
-  owner remakes them as its own when it unmakes an admin; one the owner kicks loses them,
-  which is usually what kicking an admin is for, and sometimes not.
-- **Writers of many circles.** Each circle's context has a root of its own, so a writer of
-  hundreds who wants the old key closed out after a rotation would have to sign in each.
+- **Declining a knock.** A knock no one accepts expires, but a member has no way to decline
+  one that others see, and that declining is not a ban: until it expires it waits, and takes
+  one of the circle's 32 places.

@@ -69,13 +69,15 @@ export async function keepOnce(node) {
 export const holding = (held) =>
   `holds ${held.circles.length} circle(s), ${held.members} member(s), ${held.trees} forum tree(s), ${held.posts} post(s), ${held.images} image(s)`;
 
-/** Ask to join the circles in `codes` (circle ids in hex) that this keeper is not in yet. */
+/** Ask to join the circles in `codes` (each a circle id and its secret, in hex) that this
+ *  keeper is not in yet. */
 async function ask(node, codes) {
   if (!codes.length) return;
   const { state } = dec(await node.invoke("circles", "ui", enc({ op: "state" })));
   for (const code of codes) {
-    if (state.circles.some((c) => c.id === code && c.in) || state.joining.includes(code)) continue;
-    const a = dec(await node.invoke("circles", "ui", enc({ op: "knock", circle: code })));
+    const id = code.slice(0, 64);
+    if (state.circles.some((c) => c.id === id && c.in) || state.joining.includes(id)) continue;
+    const a = dec(await node.invoke("circles", "ui", enc({ op: "knock", code })));
     if (!a.ok) throw new Error(`circles: ${a.error}`);
   }
 }
@@ -153,7 +155,7 @@ async function main() {
     const name = args[i].startsWith("--") ? args[i].slice(2) : null;
     if (name === "join" && i + 1 < args.length) {
       const code = args[++i].trim().toLowerCase();
-      if (!/^[0-9a-f]{64}$/.test(code)) usage(`${code} is not a circle's code, which is 64 hex digits`);
+      if (!/^[0-9a-f]{96}$/.test(code)) usage(`${code} is not a circle's code, which is 96 hex digits`);
       codes.push(code);
     } else if (name !== null && Object.hasOwn(flags, name) && i + 1 < args.length) flags[name] = args[++i];
     else usage(`${args[i]} is not something it takes`);

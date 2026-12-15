@@ -245,7 +245,7 @@ test("goal posts: a holder of 40 authors serves a thread, and reads no tree with
   goal("the hub of 40 takes one new post", m, 2, 4500, 1, 50);
 });
 
-test("a store refuses a state of another format", async () => {
+test("a store drops a tree kept in another format, files and all", async () => {
   const { author, A } = await longLane(10);
   for (const key of author.fs.list("forum.t.")) {
     const state = Uint8Array.from(author.fs.get(key));
@@ -253,7 +253,9 @@ test("a store refuses a state of another format", async () => {
     author.fs.put(key, state);
   }
   author.store = author.open();
-  await assert.rejects(author.store.posts(A, CTX), /another format/);
+  assert.deepEqual(await author.store.posts(A, CTX), []);
+  assert.deepEqual(author.fs.list("forum.t."), []);
+  assert.deepEqual(author.fs.list(`${treeData(A)}.`), []);
 });
 
 test("a holder of a lane's end serves it on, newest and older, with the author offline", async () => {
