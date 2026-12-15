@@ -122,21 +122,20 @@ function onEnter(field, act) {
   });
 }
 
+/** Mark `field` invalid with message `why`, shown at the field until it is next edited. */
+function refuse(field, why) {
+  field.setCustomValidity(why);
+  field.reportValidity();
+  field.addEventListener("input", () => field.setCustomValidity(""), { once: true });
+}
+
 /** Parse `field` as 32 bytes of hex: the bytes, null if empty, or undefined if invalid (in
- *  which case the field is marked invalid with message `why`, cleared on input). */
+ *  which case the field is refused with message `why`). */
 function readHex32(field, why) {
   const typed = field.value.trim().toLowerCase();
   if (typed === "") return null;
   if (HEX32_RE.test(typed)) return fromHex(typed);
-  field.setCustomValidity(why);
-  field.reportValidity();
-  return undefined;
-}
-
-/** Set up a hex-input field: clear its error on input, run `act` on Enter. */
-function hexField(field, act) {
-  field.addEventListener("input", () => field.setCustomValidity(""));
-  onEnter(field, act);
+  return refuse(field, why);
 }
 
 /** A small list-row button. */
@@ -508,7 +507,7 @@ function buildPeerRow(id) {
   const connect = iconButton("Connect", () => connectPeer(id, secret));
   const remove = iconButton("Remove peer", () => removeContact(id), "Stop being a contact: the link goes unless you share a room.");
   const state = el("span");
-  hexField(secret, () => connectPeer(id, secret));
+  onEnter(secret, () => connectPeer(id, secret));
   connect.hidden = remove.hidden = true;
   const li = el("li", { className: "peer-row" }, name, secret, connect, remove, state);
   return { li, name, secret, connect, remove, state, shown: "" };
@@ -1743,10 +1742,10 @@ function parseRelay(base) {
 // in `peers.relay`, and its origin is what a reload reconnects to.
 let connecting = null;
 
-/** Check a room name, logging an error if invalid. */
-function roomNameOk(room) {
+/** Check a room name typed in `field`, refusing the field if it is invalid. */
+function roomNameOk(room, field) {
   if (ROOM_NAME_RE.test(room)) return true;
-  shellPrint("Room name must match [A-Za-z0-9._-] (up to 128 chars).", "err");
+  refuse(field, "Room name must match [A-Za-z0-9._-] (up to 128 chars).");
   return false;
 }
 
@@ -1754,10 +1753,11 @@ function roomNameOk(room) {
  *  rooms there. A room in the URL's path is joined too. */
 async function connectRelay() {
   const base = relayUrlInput.value.trim();
-  if (!base) { shellPrint("Enter a relay URL.", "err"); return; }
+  if (!base) return refuse(relayUrlInput, "Enter a relay URL.");
   const target = parseRelay(base);
-  if (!target) { shellPrint("Relay URL must be ws://<relay key>.<secret>@host:port or wss://<relay key>.<secret>@host, as the relay prints it.", "err"); return; }
-  if (target.room && !roomNameOk(target.room)) return;
+  if (!target) return refuse(relayUrlInput, "A relay URL is ws://<relay key>.<secret>@host:port "
+    + "or wss://<relay key>.<secret>@host, as the relay prints it.");
+  if (target.room && !roomNameOk(target.room, relayUrlInput)) return;
   const relaySecret = relaySecretInput.value.trim() || null;
   const join = connecting = {};
   try {
@@ -1849,7 +1849,7 @@ function showRelay() {
  *  if needed. */
 async function joinTypedRoom() {
   const room = relayRoomInput.value.trim() || DEFAULT_ROOM;
-  if (!roomNameOk(room)) return;
+  if (!roomNameOk(room, relayRoomInput)) return;
   try {
     shellPrint(`Joining room ${friendlyRoom(room)}...`, "sys");
     await peers.joinRoom(room);
@@ -1952,7 +1952,7 @@ async function applyContactField() {
   try { await setMyContact(secret); }
   catch (err) { shellPrint(`Could not set the contact secret: ${err.message}`, "err"); }
 }
-hexField(contactInput, () => void applyContactField());
+onEnter(contactInput, () => void applyContactField());
 contactSetBtn.addEventListener("click", () => void applyContactField());
 contactNewBtn.addEventListener("click", () => {
   contactInput.value = toHex(sodium.randombytes_buf(32));
@@ -1967,9 +1967,10 @@ function addContactFromFields() {
   const typed = contactAddInput.value.trim();
   const linked = parseLink(typed).contact;
   const key = linked ? linked.key : typed.toLowerCase();
-  const refuse = (why) => { contactAddInput.setCustomValidity(why); contactAddInput.reportValidity(); };
-  if (!HEX32_RE.test(key)) return refuse("A contact is a contact link, or a key of 64 hex characters.");
-  if (key === myPkHex) return refuse("That is this node's own key.");
+  if (!HEX32_RE.test(key)) {
+    return refuse(contactAddInput, "A contact is a contact link, or a key of 64 hex characters.");
+  }
+  if (key === myPkHex) return refuse(contactAddInput, "That is this node's own key.");
   const secret = readHex32(contactAddSecretInput, "A contact secret is 64 hex characters.");
   if (secret === undefined) return;
   recontact(key, secret ?? linked?.secret ?? null);
@@ -1977,8 +1978,8 @@ function addContactFromFields() {
   shellPrint(`Contact ${key.slice(0, 8)} added.`, "sys");
 }
 contactAddBtn.addEventListener("click", addContactFromFields);
-hexField(contactAddInput, addContactFromFields);
-hexField(contactAddSecretInput, addContactFromFields);
+onEnter(contactAddInput, addContactFromFields);
+onEnter(contactAddSecretInput, addContactFromFields);
 
 // What a relay URL looks like here: the page's own host, so a phone loading the shell from a
 // desktop's LAN IP sees the right one. An HTTPS page can only use wss://, so it assumes the
