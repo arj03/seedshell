@@ -274,6 +274,8 @@ async function circleState(circle) {
   // Only knocks their joiners signed count.
   const valid = [];
   for (const a of accepts) if (await knockValid(a.k)) { valid.push(a); state.knocks.set(a.knock, a.joiner); }
+  const byAuthor = new Map();
+  for (const a of valid) (byAuthor.get(a.by) ?? byAuthor.set(a.by, []).get(a.by)).push(a);
 
   /** Who is in, with ranks `rank(id hex)`: the owner, then whoever has a knock of their own
    *  accepted by someone in (or by someone removed, if the removal kept that accept), not
@@ -286,21 +288,23 @@ async function circleState(circle) {
     const leaves = kicks.filter((k) => k.by === k.target && k.by !== o);
     const kicking = [...kicks, ...bans].filter((k) => rank(k.by) > rank(k.target));
     kicking.push(...leaves);
-    const lifts = (u, b) => u.ban === b.link && (u.by === b.by || rank(u.by) > rank(b.by));
-    const banning = bans.filter((b) => rank(b.by) > rank(b.target) && !unbans.some((u) => lifts(u, b)));
-    const unbanning = unbans.filter((u) => bans.some((b) => rank(b.by) > rank(b.target) && lifts(u, b)));
+    const banning = new Map(); // the bans that count, by the link an unban names
+    for (const b of bans) if (rank(b.by) > rank(b.target)) banning.set(b.link, b);
+    const lifts = (u, b = banning.get(u.ban)) => b && (u.by === b.by || rank(u.by) > rank(b.by));
+    const unbanning = unbans.filter((u) => lifts(u));
+    for (const u of unbanning) banning.delete(u.ban);
     const kicked = new Set([...kicking, ...unbanning].flatMap((k) => [...k.knocks]));
-    const banned = new Map(banning.map((b) => [b.target, b.link]));
-    const kept = new Set([...kicking, ...banning].flatMap((r) => [...r.keep].map((id) => r.target + id)));
-    const inn = new Set([o]);
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const a of valid) {
-        if (inn.has(a.joiner) || banned.has(a.joiner) || kicked.has(a.knock)) continue;
-        if (!inn.has(a.by) && !kept.has(a.by + a.post)) continue;
-        inn.add(a.joiner);
-        grew = true;
-      }
+    const banned = new Map([...banning.values()].map((b) => [b.target, b.link]));
+    const kept = new Set([...kicking, ...banning.values()].flatMap((r) => [...r.keep].map((id) => r.target + id)));
+    // From the owner and the kept accepts' joiners, along the accepts of whoever is let in:
+    // each accept is looked at once, however long a chain of them.
+    const open = (a) => !banned.has(a.joiner) && !kicked.has(a.knock);
+    const todo = [o, ...valid.filter((a) => open(a) && kept.has(a.by + a.post)).map((a) => a.joiner)];
+    const inn = new Set();
+    for (let x; (x = todo.pop()) !== undefined;) {
+      if (inn.has(x)) continue;
+      inn.add(x);
+      for (const a of byAuthor.get(x) ?? []) if (open(a)) todo.push(a.joiner);
     }
     return { inn, kicked, banned };
   };
