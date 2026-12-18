@@ -6,8 +6,8 @@ it holds an app to its consent row.
 
 Anything the shell installs has the same parts, and `browser/app-api.js` is the whole of
 what it and the shell agree on. Hello (`assembly/hello-app/`) is the least an app can be,
-and the one to copy. Chat (`assembly/chat-app/`) is the reference for an app with a guest
-of its own and a module. Jam (`assembly/jam-app/`) is one with no module, whose state lives
+and the one to copy. Notes (`assembly/notes-app/`) is the next step, a guest of its own that keeps data, and
+chat (`assembly/chat-app/`) the reference for an app with a guest of its own. Jam (`assembly/jam-app/`) is one with no module, whose state lives
 in its view and whose guest is little more than the room pipe. Persona, circles and forum
 ([SOCIAL](SOCIAL.md)) are apps whose guests keep data and serve one another.
 
@@ -41,9 +41,8 @@ One file beside the app's sources. Every path in it is relative to it, and only 
   "name": "Chat",
   "version": "v2",
   "description": "text + images, rooms and direct chats",
-  "guest": ["../guest-lib/net.js", "../guest-lib/context.js", "guest.js"],
-  "ui": "ui.html",
-  "modules": { "chat": "index.ts" }
+  "guest": ["guest.js"],
+  "ui": "ui.html"
 }
 ```
 
@@ -55,9 +54,9 @@ One file beside the app's sources. Every path in it is relative to it, and only 
 | `protocols` | The protocol ids the app claims. A peer's frame under one of them reaches its guest, and they are the only ids its guest may send under. The builder tells the guest them too, as `APP.protocols`, since a guest is handed its config and not its manifest's claims. Left out, the one id the label spells, which is what chat and jam claim. |
 | `services` | The local service ids the app claims: other apps on the node that require one of them call its guest. Each id has one holder on a node. May be left out. |
 | `requires` | Everything its guest reaches: `_net` (the network), `identity` (signing as this node, in its own scope), `fs` (a keyspace of its own), `timer` (one wake), or a service id another app claims. The shell grants no other host service, and the consent row shows the list. An app reaching another app's service is installed only once an app serving it is, and an app another stands on is removed only after it. Left out, `_net`. |
-| `guest` | The guest's source files, joined in order behind seedkernel's op-frame. A library two apps share is one more path. Left out, the guest is the room pipe: the three files in `assembly/guest-lib/`, which are a guest by themselves. |
+| `guest` | The guest's source files, joined in order behind seedkernel's op-frame and guest-lib's prelude (`net.js`, `base.js`, `context.js`), which the builder puts in front. A library two apps share is one more path. Left out, the guest is the room pipe (`guest-lib/room-pipe.js`). |
 | `ui` | The view, an HTML page, with any stylesheets and scripts it names. Left out for an app with nothing to show. |
-| `modules` | Pure WASM modules, by the name the guest calls each: a built `.wasm`, or an AssemblyScript entry (`.ts`), which the builder compiles. May be left out. |
+| `modules` | Pure WASM modules, by the name the guest calls each, each a built `.wasm`. May be left out. |
 
 `npm run build:apps` signs it, with every other app. The name, version,
 description and view go into the signed manifest (`guest.config.shell`), so they are
@@ -90,8 +89,10 @@ A caller the guest defines no entrypoint for is refused, so a guest never tells 
 apart: what reaches `onApp` came from an app on this node, and what reaches `onPeer` from a
 peer. An install is refused when the guest cannot serve what its manifest claims: `onPeer`
 for its protocols, `onApp` or `onHost` for its services, and `onHost` for the timer.
-`assembly/guest-lib/context.js` defines `onHost` and `onPeer` for any guest that names
-it, so a guest is written as what it does with each caller:
+The builder puts guest-lib's prelude in front of every app's guest: `net.js` (`netSend`,
+`toHex`, `fromHex`, `concat`, `EMPTY`), `base.js` (integers as bytes, `Reader`, `fs`,
+`sha256`, `toJson`, `fromJson`, `answerView`) and `context.js`, which defines `onHost` and
+`onPeer`, so a guest is written as what it does with each caller:
 
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: render bytes, or EMPTY
@@ -256,8 +257,7 @@ Rooms and peers are named by id in hex, as the context names them.
 ## 4. Modules: pure compute, optional
 
 A pure WASM transform the guest calls by name, with no I/O and no authority. Its ABI is
-seedkernel's ([BUNDLE §4](https://github.com/arj03/seedkernel/blob/main/docs/BUNDLE.md#4-the-wasm-module-abi)); chat's module
-asks for a larger scratch region than the default, for images.
+seedkernel's ([BUNDLE §4](https://github.com/arj03/seedkernel/blob/main/docs/BUNDLE.md#4-the-wasm-module-abi)). No app here has one.
 
 ## Building it
 
@@ -269,8 +269,7 @@ directory:
 npm run build:apps -- assembly/my-app      # → bundle/<its label>.skb
 ```
 
-A module named by its AssemblyScript entry is compiled on the way, in memory, so there is
-no compiler config to write and no step to run first. There is no in-browser signing: anyone
+There is no in-browser signing: anyone
 installing a custom app builds their own `.skb`. Admission trust is purely "did I
 consent to install this bundle", never "did I sign it as myself".
 
@@ -279,7 +278,7 @@ consent to install this bundle", never "did I sign it as myself".
 Text and images, written to a room or to one peer. All of it is in `assembly/chat-app/`.
 
 **A frame** is `[type u8][body …]`, the same bytes on the wire, from the view to the
-guest, and into the module. The shell never reads one.
+guest. The shell never reads one.
 
 | `type` | Body |
 | --- | --- |
@@ -293,7 +292,7 @@ several rooms at once, so a room message names its room.
 the view, it sends to the linked members of the frame's room, or to the one peer a direct
 frame names. A peer's it draws only if it is for this node: a room frame from a member of
 that room, or a direct one addressed to this node. A frame of a type it
-does not speak is not drawn. And either way it has the module draw the frame, and answers
+does not speak is not drawn. And either way it draws the frame, and answers
 what was drawn: a peer's frame as a render, and the view's own as the answer to the call
 that sent it, which is the local echo.
 
@@ -301,7 +300,7 @@ that sent it, which is the local echo.
 
 ```
 [0][context JSON]                       the node's context, passed on for the view
-[type u8][pkLen u8][pk …][body …]       a frame as the module drew it
+[type u8][pkLen u8][pk …][body …]       a frame as the guest drew it
 ```
 
 A sender's nick is not in a frame or a render. It is the names app's, and the view reads

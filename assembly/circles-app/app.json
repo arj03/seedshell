@@ -8,8 +8,7 @@
   "services": ["circles"],
   "requires": ["_net", "identity", "fs", "persona"],
   "guest": [
-    "../guest-lib/net.js", "../guest-lib/base.js", "../guest-lib/persona-names.js",
-    "../threadstore/threadstore.js", "../blobstore/blobs.js", "../guest-lib/context.js",
+    "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../blobstore/blobs.js",
     "guest.js"
   ],
   "ui": "ui.html"

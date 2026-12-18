@@ -13,11 +13,11 @@
 //                 default: none
 //   requires      what its guest may reach: `_net`, `identity`, `fs`, `timer`, or a service
 //                 id another app claims; default: ["_net"]
-//   guest         guest source files, concatenated in order after seedkernel's op-frame.
-//                 Default: the room pipe (assembly/guest-lib)
+//   guest         guest source files, concatenated in order after seedkernel's op-frame
+//                 and guest-lib's `PRELUDE`. Default: the room pipe (assembly/guest-lib)
 //   ui            its view, an HTML page; omit for no UI. Linked CSS/JS is inlined
 //                 (`readView`)
-//   modules       pure wasm modules by name; `.ts` entries are compiled with AssemblyScript
+//   modules       pure wasm modules by name, each a built `.wasm`
 //   boot          true for a shell boot bundle, loaded by pin rather than installed
 
 import { readFileSync } from "node:fs";
@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { isHostService } from "seedkernel-wasm/bundle";
 import { NET_PROTO, appFacts } from "../browser/app-api.js";
 
-/** Allowed labels. The label names the version file, so it must be filename-safe. */
+/** Allowed labels. The label names the bundle file, so it must be filename-safe. */
 const APP_LABEL = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Read as LF: these bytes are signed, and must not depend on the checkout's line endings. */
@@ -37,22 +37,9 @@ const lf = (path) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 const GUEST_LIB = join(dirname(fileURLToPath(import.meta.url)), "../assembly/guest-lib");
 export const guestLib = (name) => lf(join(GUEST_LIB, name));
 
-/** The guest for an app that names none: the room pipe. */
-const PIPE_GUEST = ["net.js", "context.js", "room-pipe.js"];
-
-/** AssemblyScript flags. Output stays in memory; only the signed bytes matter. */
-const ASC_FLAGS = ["--optimizeLevel", "3", "--shrinkLevel", "2", "--noAssert", "--exportRuntime", "--maximumMemory", "256"];
-
-/** A module's wasm: a `.wasm` file as-is, or a `.ts` AssemblyScript entry compiled. */
-async function moduleWasm(path) {
-  if (!path.endsWith(".ts")) return new Uint8Array(readFileSync(path));
-  const { main } = await import("assemblyscript/asc");
-  let wasm = null;
-  const { error, stderr } = await main([path, "--outFile", "module.wasm", ...ASC_FLAGS],
-    { writeFile: (name, contents) => { if (name.endsWith(".wasm")) wasm = contents; } });
-  if (error || !wasm) throw new Error(`${path} did not compile:\n${stderr.toString()}`);
-  return new Uint8Array(wasm);
-}
+/** What every app's guest stands on, in front of its own files: the network, bytes and fs,
+ *  then the node's context and the entrypoints. A boot bundle's guest is its files alone. */
+const PRELUDE = ["net.js", "base.js", "context.js"];
 
 /** The view at `rel` as one self-contained page. A view runs from a blob: URL with nothing
  *  beside it to fetch, so stylesheets (`<link rel="stylesheet">`) and scripts (`<script src>`)
@@ -88,8 +75,10 @@ export async function readAppSource(appDir, guestOpFraming) {
   if (app.guest !== undefined && (!Array.isArray(app.guest) || app.guest.length === 0))
     throw new Error(`${appDir}/app.json: "guest" must list the guest's source files, or be left out for the room pipe`);
   const protocols = app.protocols ?? [app.app];
-  const modules = [];
-  for (const [name, rel] of Object.entries(app.modules ?? {})) modules.push({ name, wasm: await moduleWasm(join(appDir, rel)) });
+  const modules = Object.entries(app.modules ?? {})
+    .map(([name, rel]) => ({ name, wasm: new Uint8Array(readFileSync(join(appDir, rel))) }));
+  const guest = [...(app.boot ? [] : PRELUDE.map(guestLib)),
+    ...(app.guest ? app.guest.map(text) : [guestLib("room-pipe.js")])];
 
   const source = {
     boot: app.boot === true,
@@ -97,7 +86,7 @@ export async function readAppSource(appDir, guestOpFraming) {
     protocols,
     ...(app.services ? { services: app.services } : {}),
     modules,
-    guestSource: [guestOpFraming(), ...(app.guest ? app.guest.map(text) : PIPE_GUEST.map(guestLib))].join("\n"),
+    guestSource: [guestOpFraming(), ...guest].join("\n"),
     guestRequires: app.requires ?? [NET_PROTO],
     guestConfig: {
       // The guest receives its config (`APP`) but not the manifest, so repeat the claims here.

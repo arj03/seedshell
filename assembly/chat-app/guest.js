@@ -1,9 +1,9 @@
 // Chat's guest: rooms and direct chats, text and images. It holds the chat wire protocol's
 // vocabulary and the whole of what chat does with a frame: decide whether a peer's is for
-// this node, send its own to the peers it is for, and have the app's module draw it.
+// this node, send its own to the peers it is for, and draw it for the view.
 //
-// app.json names two libraries in front of it: guest-lib/net.js, the way onto the network,
-// and guest-lib/context.js, the node's context, the rooms a guest reads out of it, and the
+// The builder puts guest-lib's prelude in front of it: net.js, the way onto the network,
+// base.js, and context.js, the node's context, the rooms a guest reads out of it, and the
 // entrypoint that tells its two callers apart (`guest.peer`, `guest.view`).
 
 /** The wire protocol every chat app speaks (§12.10), the one id the app claims, which its
@@ -12,14 +12,10 @@
  *  frame says only which protocol it is. */
 const CHAT = "chat";
 
-/** This app's module, by its name in app.json `modules`: a pure transform from
- *  `[sender 32][frame]` to the render bytes the view draws (index.ts). */
-const MODULE = "chat";
-
-/** A chat frame is `[type u8][body]`, the same bytes on the wire, from the view and into
- *  the module. A room frame's body starts with the room's 32-byte id on the relay, and a
- *  direct one's with the key of the peer it is for. There is no frame for a name: what a
- *  peer calls itself is the shell's, and reaches a view in the node's context. */
+/** A chat frame is `[type u8][body]`, the same bytes on the wire and from the view. A room
+ *  frame's body starts with the room's 32-byte id on the relay, and a direct one's with
+ *  the key of the peer it is for. There is no frame for a name: what a peer calls itself
+ *  is the shell's, and reaches a view in the node's context. */
 const DIRECT_TEXT = 3;   // [to 32][utf-8 text]
 const DIRECT_IMAGE = 4;  // [to 32][jpeg]
 const ROOM_TEXT = 5;     // [room 32][utf-8 text]
@@ -51,23 +47,19 @@ function audienceOf(frame) {
   return isDirect(frame[0]) ? [headOf(frame)] : linkedIn(headOf(frame));
 }
 
-/** Have the module draw `frame` as `sender`'s. A peer's frame and this node's own echo go
- *  the same way, so the view cannot tell them apart but by the key. */
-function render(sender, frame) {
-  const input = new Uint8Array(32 + frame.length);
-  input.set(sender, 0);
-  input.set(frame, 32);
-  return host.call(MODULE, input);
-}
+/** Draw `frame` as `sender`'s: `[type u8][pk_len u8][pk …][body …]`, the frame with its
+ *  sender after the type. A peer's frame and this node's own echo go the same way, so the
+ *  view cannot tell them apart but by the key. */
+const render = (sender, frame) =>
+  concat([[frame[0], sender.length], sender, frame.subarray(1)]);
 
 /** A PEER's frame is drawn when it is for this node, which a frame of a type chat does not
  *  speak never is. The render bytes ARE the answer. */
 guest.peer = (caller, frame) => (isForMe(toHex(caller), frame) ? render(caller, frame) : EMPTY);
 
 /** A frame from this app's own VIEW is sent to the peers it is for, fire-and-forget, and
- *  then drawn here as this node's own: the local echo, by the same module a peer's frame
- *  goes to, and the answer to the view's call. A peer that cannot be reached is not
- *  reached, and the rest still are. */
+ *  then drawn here as this node's own: the local echo, drawn as a peer's frame is, and the
+ *  answer to the view's call. A peer that cannot be reached is not, and the rest still are. */
 guest.view = async (frame) => {
   if (frame.length < 33 || !(isRoom(frame[0]) || isDirect(frame[0]))) return EMPTY;
   await Promise.all(audienceOf(frame).map((p) => netSend(fromHex(p), CHAT, frame).catch(() => {})));

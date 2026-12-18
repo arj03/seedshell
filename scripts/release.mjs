@@ -2,7 +2,7 @@
 // HEAD as v<package.json version> and opens a draft GitHub release carrying the page as a
 // zip and the apps as their own .skb files, for review and publish.
 //
-// The bundles are signed here by chat-author.key, so there is no workflow: a release is
+// The bundles are signed here by author.key, so there is no workflow: a release is
 // cut by the author. It refuses unless this tree and the sibling seedkernel and seedrelay
 // it vendors from are clean, and the smoke test, the apps' tests and the browser test pass.
 // The notes name the seedkernel and seedrelay it was built with, and the author the bundles

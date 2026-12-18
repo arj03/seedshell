@@ -4,7 +4,6 @@
   "name": "Chat",
   "version": "v2",
   "description": "text + images, rooms and direct chats",
-  "guest": ["../guest-lib/net.js", "../guest-lib/context.js", "guest.js"],
-  "ui": "ui.html",
-  "modules": { "chat": "index.ts" }
+  "guest": ["guest.js"],
+  "ui": "ui.html"
 }

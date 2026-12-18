@@ -13,12 +13,12 @@ calling slot's own scope (§12.2): a root circles signs verifies in circles alon
 threadstore is carried by every such app: `assembly/threadstore/threadstore.js`, signed as it
 is. Its posts name their bodies by hash, and the bodies are blobs, which blobstore
 (`assembly/blobstore/blobs.js`) keeps, fetches and serves. An app names both in its
-`app.json`, as it names guest-lib's files, so every app on them signs the same bytes:
+`app.json`, after guest-lib's prelude, which the builder puts in front, so every app on
+them signs the same bytes:
 
 ```json
 "guest": [
-  "../guest-lib/net.js", "../guest-lib/base.js", "../guest-lib/persona-names.js",
-  "../threadstore/threadstore.js", "../blobstore/blobs.js", "../guest-lib/context.js",
+  "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../blobstore/blobs.js",
   "guest.js"
 ]
 ```

@@ -33,8 +33,7 @@ const CHAT_TYPE_ROOM_TEXT    = 0x05;
 const CHAT_TYPE_ROOM_IMAGE   = 0x06;
 
 // A picture is sent as a JPEG that fits this many pixels on its longer side and this many
-// bytes. What bounds the bytes is the chat module, which stages a frame and its render in
-// 256 KB (index.ts `SCRATCH_SIZE`); the transport's own frame cap is far above that.
+// bytes, which goes to every member of a room; the transport's own frame cap is far above.
 const IMAGE_MAX_SIDE     = 1280;
 const IMAGE_MIN_SIDE     = 320;
 const IMAGE_TARGET_BYTES = 200 * 1024;

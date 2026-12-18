@@ -360,7 +360,7 @@ try {
 const parse = (r) => ({ type: r[0], from: toHex(r.slice(2, 34)), body: r.slice(34) });
 
 // 5b. the upgrade: a later build of chat replaces it under the same label on both shells,
-//     with no change to the shell — a new guest, module and view, driven through the same
+//     with no change to the shell — a new guest and view, driven through the same
 //     two ops. The author's own next version installs as it is, as shell.js
 //     `applyAppBundle` does for one dropped over an app already installed.
 try {

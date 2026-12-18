@@ -1,0 +1,7 @@
+{
+  "app": "notes",
+  "api": 3,
+  "requires": ["_net", "fs"],
+  "guest": ["guest.js"],
+  "ui": "ui.html"
+}

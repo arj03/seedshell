@@ -15,6 +15,7 @@ does not change. The apps here:
 | **Chat** | Text and images, in rooms and in direct chats. |
 | **Jam** | A room's chat with emoji reactions, and a playlist the room keeps and plays together: FLAC and Ogg Vorbis files streamed from peer to peer as they are. |
 | **Hello** | The least an app can be, an `app.json` and a page, and the one to copy. |
+| **Notes** | The step after hello: a guest of its own that keeps each room's notes. |
 | **Radio** | A jam room member with no page, run from a console with a directory of music behind it. |
 | **Persona** | A name that outlives keys: made from a recovery phrase and restored with it by a linked peer or keeper that holds its history, with a nick and a small picture, which is what the shell and every app call it. It serves the `names` the other apps read. |
 | **Circles** | Shared members, joined only by asking, with Matrix's knock, kick, ban and ranks. Other apps on the node ask it who is in. |
@@ -68,10 +69,9 @@ that order, `persona.skb` first: an app is installed only once the apps it needs
 | `npm run package` | Writes the current build to `release/`: the page as `seedshell-<version>.zip`, and each app a page installs as its own `.skb`. |
 | `npm run release` | Builds from clean checkouts, runs every test, packages, tags `v<version>` and opens a draft GitHub release. |
 
-The first build mints the author key `chat-author.key`, and a `<app>-author.version` file
-per app. **Back them up together.** Bundles signed under a new key are a different author,
-so peers can no longer upgrade in one click from your earlier ones, and a lost version
-file restarts the count at 1.
+The first build mints the author key `author.key`. **Back it up.** Bundles signed under a
+new key are a different author, so peers can no longer upgrade in one click from your
+earlier ones.
 
 ## Deploying
 
@@ -254,8 +254,8 @@ Copy `assembly/hello-app/`, give the copy its own label in `app.json`, and run
 
 Every directory under `assembly/` with an `app.json` is signed into `bundle/<app>.skb`.
 Hello names no guest, so it gets the room pipe, and its view talks to the room through
-one object, `app`: `onContext`, `cast`, `onFrame`, `ready()`. Chat is the reference for an
-app with a guest and a module of its own. [APPS](docs/APPS.md) has the whole contract.
+one object, `app`: `onContext`, `cast`, `onFrame`, `ready()`. Notes is the next step, a guest
+that keeps data, and chat the reference for an app with a guest of its own. [APPS](docs/APPS.md) has the whole contract.
 
 ## The radio
 

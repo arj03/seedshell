@@ -21,8 +21,5 @@
   "dependencies": {
     "seedkernel-wasm": "file:../seedkernel/WASM",
     "seedrelay": "file:../seedrelay"
-  },
-  "devDependencies": {
-    "assemblyscript": "0.28.21"
   }
 }

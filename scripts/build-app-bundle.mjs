@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { loadCrypto } from "seedkernel-wasm";
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { readAppSource } from "./app-source.mjs";
-import { authorKeys, nextVersion, saveVersion } from "./author.mjs";
+import { authorKeys } from "./author.mjs";
 import { toHex } from "../browser/app-api.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -52,8 +52,6 @@ export const ${label.toUpperCase()}_APP = ${JSON.stringify(label)};
 
 const sodium = await loadCrypto();
 
-// Key and version counts live in scripts/author.mjs. The shell doesn't gate installs on
-// versions (it uses consent, §12.4), but we keep a true count rather than restart at 1.
 const keys = authorKeys(sodium);
 mkdirSync(join(root, "bundle"), { recursive: true });
 
@@ -64,9 +62,10 @@ for (const dir of appDirs) {
   if (built.has(source.app))
     throw new Error(`${dir} and ${built.get(source.app)} are both the app "${source.app}": give one another label in its app.json`);
   built.set(source.app, dir);
-  const version = nextVersion(source.app);
+  // The runtime's freshness store keys on (author, app) and takes only a higher version,
+  // which the build's time always is.
+  const version = Date.now();
   const { blob, manifest, author } = authorBundle(sodium, keys, { ...source, version });
-  saveVersion(source.app, version);
   const out = `bundle/${source.app}.skb`;
   writeFileSync(join(root, out), blob);
   if (source.boot) writeFileSync(join(root, "browser", `${source.app}-bundle.js`), bootModule(source.app, blob, author));
@@ -75,5 +74,5 @@ for (const dir of appDirs) {
   // manifests are signed by both halves.
   if (built.size === 1) console.log(`  author ${toHex(author)} (hybrid 0x02)`);
   const { name, version: label } = manifest.guest.config.shell;
-  console.log(`  wrote ${out} (app ${manifest.app} v${manifest.version}, ${[name, label].filter(Boolean).join(" ")})`);
+  console.log(`  wrote ${out} (app ${manifest.app}, ${[name, label].filter(Boolean).join(" ")})`);
 }
