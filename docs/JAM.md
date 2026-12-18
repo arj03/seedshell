@@ -1,7 +1,7 @@
 # seedshell: jam and the radio
 
 How jam keeps a room's chat and playlist, and moves its audio, and how the radio keeps a
-jam room from a node with no page. The [README](../README.md#the-radio) says how to start one.
+jam room from a node with no page. [The radio](#the-radio) says how to start one.
 
 ## Jam
 
