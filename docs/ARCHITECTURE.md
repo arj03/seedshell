@@ -28,10 +28,9 @@ treats peers, who are not asked, as strangers.
 - Another app's local service, by the id that app claims (`services`): it calls that app's
   guest, which is told the caller's id and decides what to answer.
 
-Every other seedkernel host service is refused: `link` would make the app the network, and
-`host` would hand the loader a new host. Which names are host services is seedkernel's to
-say (`isHostService`), so a service it gains later is refused until the shell grants it,
-never read as another app's.
+Every other seedkernel host service is refused: `link` would make the app the network. Which
+names are host services is seedkernel's to say (`isHostService`), so a service it gains
+later is refused until the shell grants it, never read as another app's.
 
 Its view is part of the app and is granted nothing of its own. Every app with a `shell`
 entry is also told the context: this node's rooms (with the ids that join them), the linked

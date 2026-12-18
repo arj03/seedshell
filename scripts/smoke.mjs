@@ -611,7 +611,6 @@ try {
   assert(!refused(manifest({ requires: [], protocols: [] })), "an app that reaches and serves nothing is harmless");
   assert(facts(manifest()).ui === null, "an app may have no view");
   assert(refused(manifest({ requires: [NET_PROTO, "link"] })), "an app reaching for sockets is refused");
-  assert(refused(manifest({ requires: [NET_PROTO, "host"] })), "an app staging a new host is refused");
   const reaching = facts(manifest({ requires: [NET_PROTO, "piles", "seedstore"] }));
   assert(reaching.requires.includes("piles") && reaching.requires.includes("seedstore"),
     "an app reaching other apps' services is accepted, and its row names them");

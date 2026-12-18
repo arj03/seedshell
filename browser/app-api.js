@@ -38,8 +38,7 @@ export const NET_PROTO = "_net";
 
 /** The host services an app may list in `manifest.guest.requires`, and the transport's
  *  `_net`, with the words its consent row uses. Any other host service is refused: `link`
- *  would let it be the network, and `host` would hand the loader a new host. Every other name
- *  is a service another app claims (`appFacts`).
+ *  would let it be the network. Every other name is a service another app claims (`appFacts`).
  *
  *  `identity` signs only in the app's own scope, its label (seedkernel §12.2): a signature
  *  it makes verifies as that app's and nothing else's, never as a handshake or as another
