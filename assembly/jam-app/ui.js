@@ -63,7 +63,6 @@ const ICON = {
   react: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zm0 2a7 7 0 110 14 7 7 0 010-14zM9 9.2a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm6 0a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zm-6.6 4.6c.7 1.6 2 2.5 3.6 2.5s2.9-.9 3.6-2.5l-1.4-.6c-.5 1-1.2 1.6-2.2 1.6s-1.7-.6-2.2-1.6z"/></svg>',
 };
 
-const $ = (id) => document.getElementById(id);
 const main = $("main"), tabs = $("tabs"), logs = $("logs"), emptyNote = $("empty");
 const roomSelect = $("room"), hereLabel = $("here"), meLabel = $("me");
 const form = $("form"), msgInput = $("msg"), emojiBtn = $("emoji");
@@ -97,7 +96,6 @@ const saving = new Set();
 /** Whether this node plays what its room is playing. */
 let listening = false;
 
-const short = (id) => id.slice(0, 8);
 const nameOf = app.nameOf;
 const hueOf = (id) => parseInt(id.slice(0, 4), 16) % 360;
 function fmtTime(s) {
@@ -108,11 +106,9 @@ function fmtTime(s) {
 }
 
 function toast(text) {
-  const el = document.createElement("div");
-  el.className = "toast";
-  el.textContent = text;
-  toasts.appendChild(el);
-  setTimeout(() => el.remove(), 6000);
+  const note = el("div", { className: "toast", textContent: text });
+  toasts.append(note);
+  setTimeout(() => note.remove(), 6000);
 }
 
 // ── how much of a track is here ─────────────────────────────────────────
@@ -424,9 +420,8 @@ async function save(t) {
   // Taken now: a track removed while the head is read lets go of its blocks.
   const parts = [t.head, ...t.blocks].map((b) => store.get(b));
   if (flac) parts[0] = flacFileHead(new Uint8Array(await parts[0].arrayBuffer()), t.starts[t.blocks.length]);
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob(parts, { type: flac ? "audio/flac" : "audio/ogg" }));
-  link.download = `${t.title}.${flac ? "flac" : "ogg"}`;
+  const file = new Blob(parts, { type: flac ? "audio/flac" : "audio/ogg" });
+  const link = el("a", { href: URL.createObjectURL(file), download: `${t.title}.${flac ? "flac" : "ogg"}` });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
@@ -610,10 +605,7 @@ function syncAudio() {
 
 // ── drawing ─────────────────────────────────────────────────────────────
 function button(cls, label, html, onClick) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = cls;
-  b.title = label;
+  const b = el("button", { type: "button", className: cls, title: label });
   b.setAttribute("aria-label", label);
   if (html) b.innerHTML = html;
   b.addEventListener("click", onClick);
@@ -622,20 +614,17 @@ function button(cls, label, html, onClick) {
 
 /** The reactions on `target`: one chip an emoji, with how many, lit if one is ours. */
 function chips(room, target) {
-  const row = document.createElement("div");
-  row.className = "chips";
+  const row = el("div", { className: "chips" });
   for (const [emoji, byPeer] of room.reacts.get(target) ?? []) {
     const who = [...byPeer].filter(([, r]) => r.on).map(([id]) => id);
     if (who.length === 0) continue;
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = `chip${who.includes(me) ? " mine" : ""}`;
-    chip.title = who.map(nameOf).join(", ");
+    const chip = el("button", {
+      type: "button",
+      className: who.includes(me) ? "chip mine" : "chip",
+      title: who.map(nameOf).join(", "),
+    }, emoji, el("b", { textContent: who.length }));
     chip.addEventListener("click", () => react(room, target, emoji));
-    const count = document.createElement("b");
-    count.textContent = who.length;
-    chip.append(emoji, count);
-    row.appendChild(chip);
+    row.append(chip);
   }
   return row;
 }
@@ -643,9 +632,9 @@ function chips(room, target) {
 const atBottom = () => logs.scrollHeight - logs.scrollTop - logs.clientHeight < 40;
 
 /** Put a line in a room's log where its clock says it goes. Nearly always the end. */
-function place(room, el, n, key) {
-  el.dataset.n = n;
-  el.dataset.key = key;
+function place(room, line, n, key) {
+  line.dataset.n = n;
+  line.dataset.key = key;
   let before = null;
   for (let c = room.log.lastElementChild; c; c = c.previousElementSibling) {
     const cn = Number(c.dataset.n);
@@ -653,49 +642,37 @@ function place(room, el, n, key) {
     before = c;
   }
   const stick = room === active && atBottom();
-  room.log.insertBefore(el, before);
-  room.els.set(key, el);
+  room.log.insertBefore(line, before);
+  room.els.set(key, line);
   if (stick) logs.scrollTop = logs.scrollHeight;
 }
 
 function whoSpan(id) {
-  const who = document.createElement("span");
-  who.className = "who";
+  const who = el("span", { className: "who", textContent: nameOf(id) });
   who.dataset.who = id;
   who.style.color = `hsl(${hueOf(id)} 70% 72%)`;
-  who.textContent = nameOf(id);
   return who;
 }
 
 function drawMessage(room, m) {
-  const el = document.createElement("div");
-  el.className = "msg";
   // A message of nothing but a few emoji is drawn large.
-  if (m.text.length <= 12 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(m.text) && /\p{Extended_Pictographic}/u.test(m.text)) el.classList.add("big");
-  const head = document.createElement("div");
-  head.className = "msg-head";
-  head.appendChild(whoSpan(m.by));
+  const big = m.text.length <= 12 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(m.text) && /\p{Extended_Pictographic}/u.test(m.text);
+  const head = el("div", { className: "msg-head" }, whoSpan(m.by));
   if (m.at > 0) {
-    const when = document.createElement("span");
-    when.className = "when";
-    when.textContent = new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    head.appendChild(when);
+    const when = new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    head.append(el("span", { className: "when", textContent: when }));
   }
-  const text = document.createElement("div");
-  text.className = "msg-text";
-  text.textContent = m.text;
+  const text = el("div", { className: "msg-text", textContent: m.text });
   const reactBtn = button("react icon ghost", "React", ICON.react, () => openPicker(reactBtn, (emoji) => react(room, m.key, emoji)));
-  el.append(head, text, chips(room, m.key), reactBtn);
-  place(room, el, m.n, m.key);
+  const line = el("div", { className: big ? "msg big" : "msg" },
+    head, text, chips(room, m.key), reactBtn);
+  place(room, line, m.n, m.key);
 }
 
 function drawAdded(room, t) {
-  const el = document.createElement("div");
-  el.className = "event";
-  const title = document.createElement("b");
-  title.textContent = t.title;
-  el.append("♪ ", whoSpan(t.by), " added ", title);
-  place(room, el, t.n, `t:${t.id}`);
+  const line = el("div", { className: "event" },
+    "♪ ", whoSpan(t.by), " added ", el("b", { textContent: t.title }));
+  place(room, line, t.n, `t:${t.id}`);
 }
 
 /** Draw what a merge changed. `from` is the peer whose document it was, for the chat tab's
@@ -740,6 +717,10 @@ function trackState(room, t, held) {
   return saving.has(t) ? `downloading… ${part}` : "";
 }
 
+/** What a row says, of a track or a title: its name over the line `sub`, then `more`. */
+const rowText = (name, sub, ...more) => el("div", { className: "t-main" },
+  el("div", { className: "t-title", textContent: name }), sub, ...more);
+
 function drawList() {
   const room = active;
   listEl.replaceChildren();
@@ -751,59 +732,35 @@ function drawList() {
     listCount.textContent = `${order.length} track${order.length === 1 ? "" : "s"} · ${fmtTime(order.reduce((s, t) => s + t.dur, 0))}`;
   }
   order.forEach((t, i) => {
-    const li = document.createElement("li");
-    li.className = "track";
-    li.dataset.id = t.id;
-    const startBtn = button("start icon ghost", `Play ${t.title}`, "", () => start(room, t.id));
-    const mainEl = document.createElement("div");
-    mainEl.className = "t-main";
-    const title = document.createElement("div");
-    title.className = "t-title";
-    title.textContent = t.title;
-    const sub = document.createElement("div");
-    sub.className = "t-sub";
-    const reacts = chips(room, `t:${t.id}`);
-    mainEl.append(title, sub, reacts);
-    const acts = document.createElement("div");
-    acts.className = "t-acts";
+    const play = button("start icon ghost", `Play ${t.title}`, "", () => start(room, t.id));
     const reactBtn = button("icon ghost", "React", ICON.react, () => openPicker(reactBtn, (emoji) => react(room, `t:${t.id}`, emoji)));
     const up = button("icon ghost", "Move up", ICON.up, () => move(room, t, -1));
     const down = button("icon ghost", "Move down", ICON.down, () => move(room, t, 1));
     up.disabled = i === 0;
     down.disabled = i === order.length - 1;
-    acts.append(reactBtn, up, down, button("icon ghost", "Download", ICON.save, () => download(room, t)),
+    const sub = el("div", { className: "t-sub" });
+    const reacts = chips(room, `t:${t.id}`);
+    const acts = el("div", { className: "t-acts" }, reactBtn, up, down,
+      button("icon ghost", "Download", ICON.save, () => download(room, t)),
       button("icon ghost", "Remove", ICON.remove, () => removeTrack(room, t)));
-    const fill = document.createElement("div");
-    fill.className = "t-fill";
-    li.append(startBtn, mainEl, acts, fill);
-    listEl.appendChild(li);
-    rows.push({ t, li, play: startBtn, sub, fill, chips: reacts, shown: "" });
+    const fill = el("div", { className: "t-fill" });
+    const li = el("li", { className: "track" }, play, rowText(t.title, sub, reacts), acts, fill);
+    li.dataset.id = t.id;
+    listEl.append(li);
+    rows.push({ t, li, play, sub, fill, chips: reacts, shown: "" });
   });
   // What is on its way into the list: a file being read in, and a title a library was
   // asked for.
   const coming = (name, says) => {
-    const li = document.createElement("li");
-    li.className = "track away";
-    const mainEl = document.createElement("div");
-    mainEl.className = "t-main";
-    const title = document.createElement("div");
-    title.className = "t-title";
-    title.textContent = name;
-    const sub = document.createElement("div");
-    sub.className = "t-sub";
-    sub.textContent = says;
-    mainEl.append(title, sub);
-    li.appendChild(mainEl);
-    listEl.appendChild(li);
+    const sub = el("div", { className: "t-sub", textContent: says });
+    listEl.append(el("li", { className: "track away" }, rowText(name, sub)));
     return sub;
   };
   for (const up of uploads) if (up.room === room) up.sub = coming(up.name, "");
   for (const p of picks.values()) if (p.room === room) coming(leafOf(p.path), `${nameOf(p.peer)} is adding it…`);
   if (listEl.childElementCount === 0) {
-    const li = document.createElement("li");
-    li.className = "none note";
-    li.textContent = "No music yet. Add some, or drop audio files here: everyone in the room gets the list, and can play it.";
-    listEl.appendChild(li);
+    const text = "No music yet. Add some, or drop audio files here: everyone in the room gets the list, and can play it.";
+    listEl.append(el("li", { className: "none note", textContent: text }));
   }
   drawStates();
 }
@@ -1061,10 +1018,7 @@ function libraryLeft() {
 
 /** A line of a library's list that is not a title: what it says, or a button. */
 function libraryLine(cls, ...what) {
-  const li = document.createElement("li");
-  li.className = cls;
-  li.append(...what);
-  libList.appendChild(li);
+  libList.append(el("li", { className: cls }, ...what));
 }
 
 /** Draw the open library: what is around its titles (`drawLibraryHead`), and the titles. */
@@ -1076,25 +1030,13 @@ function drawLibrary() {
   const coming = new Set([...picks.values()].filter((p) => p.room === room && p.peer === peer).map((p) => p.path));
   for (const title of titles) {
     const name = leafOf(title.path), waited = coming.has(title.path);
-    const li = document.createElement("li");
-    li.className = `track${waited ? " away" : ""}`;
-    const startBtn = button("start icon ghost", `Play ${name}`, ICON.play, () => pickTitle(title, true));
-    const mainEl = document.createElement("div");
-    mainEl.className = "t-main";
-    const head = document.createElement("div");
-    head.className = "t-title";
-    head.textContent = name;
-    const sub = document.createElement("div");
-    sub.className = "t-sub";
-    sub.textContent = [folderOf(title.path), fmtSize(title.size), waited ? "adding…" : ""].filter(Boolean).join(" · ");
-    mainEl.append(head, sub);
-    const acts = document.createElement("div");
-    acts.className = "t-acts";
-    const addToList = button("icon ghost", `Add ${name} to the list`, ICON.add, () => pickTitle(title, false));
-    startBtn.disabled = addToList.disabled = waited;
-    acts.appendChild(addToList);
-    li.append(startBtn, mainEl, acts);
-    libList.appendChild(li);
+    const play = button("start icon ghost", `Play ${name}`, ICON.play, () => pickTitle(title, true));
+    const add = button("icon ghost", `Add ${name} to the list`, ICON.add, () => pickTitle(title, false));
+    play.disabled = add.disabled = waited;
+    const says = [folderOf(title.path), fmtSize(title.size), waited ? "adding…" : ""];
+    const sub = el("div", { className: "t-sub", textContent: says.filter(Boolean).join(" · ") });
+    libList.append(el("li", { className: waited ? "track away" : "track" },
+      play, rowText(name, sub), el("div", { className: "t-acts" }, add)));
   }
   if (total === null) libraryLine("none note", "Asking…");
   else if (titles.length === 0) libraryLine("none note", q === "" ? "This library is empty." : "Nothing in this library matches.");
@@ -1128,9 +1070,7 @@ function drawLibraryHead() {
 // ── the emoji picker ────────────────────────────────────────────────────
 let picked = null;
 for (const emoji of EMOJI) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.textContent = emoji;
+  const b = el("button", { type: "button", textContent: emoji });
   b.addEventListener("click", () => {
     const done = picked;
     closePicker();
@@ -1190,9 +1130,8 @@ function onContext(ctx) {
   for (const room of joined) {
     room.aim = null;        // where this node asks from while it waits to start: { v, at, known } (`aimOf`)
     room.els = new Map();   // what is drawn in the log, by key
-    room.log = document.createElement("div");
-    room.log.hidden = true;
-    logs.appendChild(room.log);
+    room.log = el("div", { hidden: true });
+    logs.append(room.log);
   }
   for (const room of left) {
     for (const t of room.tracks.values()) quiet(t);

@@ -992,5 +992,5 @@ const Threadstore = (() => {
       names };
   }
 
-  return { open, DOMAIN_ROOT };
+  return { open };
 })();

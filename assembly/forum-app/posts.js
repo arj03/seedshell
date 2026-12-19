@@ -2,7 +2,7 @@
 // together. A post names its body by hash; the body is a blob of the space (blobstore), held
 // for good while the post is, and fetched with the posts that name it (sync.js).
 
-const REPLY = 0, EDIT = 1, DELETE = 2, START = 5;   // the app's kinds; 0-6 are filterable by the mask
+const REPLY = 0, EDIT = 1, DELETE = 2, START = 5;   // the kinds of post
 
 // ---- bodies --------------------------------------------------------------------------------
 

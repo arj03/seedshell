@@ -31,10 +31,14 @@ function byAuthor(lanes, out = new Map()) {
  *  random: null when there is none to ask for. */
 async function proves(peer, ctx) {
   const me = (await store.names.self()).id;
-  const mine = (await bodiesHeld(ctx, await store.posts(me, ctx))).filter((p) => p.body && p.body.length);
-  if (!mine.length) return null;
-  const p = mine[Math.floor(Math.random() * mine.length)];
-  return (await blobs.ask(peer, ctx, [p.bodyHash])).size === 1;
+  const mine = (await store.posts(me, ctx)).filter((p) => p.blen);
+  // A deleted post's body is dropped, so from a random post on, the first whose is held.
+  const from = Math.floor(Math.random() * mine.length);
+  for (const { bodyHash } of [...mine.slice(from), ...mine.slice(0, from)]) {
+    if (!(await blobs.get(ctx, bodyHash))) continue;
+    return (await blobs.ask(peer, ctx, [bodyHash])).size === 1;
+  }
+  return null;
 }
 
 /** Ask the linked members of the space what they hold of it, and keep their answers. */

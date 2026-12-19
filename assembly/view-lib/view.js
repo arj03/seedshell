@@ -1,4 +1,4 @@
-// What the views of chat, persona, circles and forum share, put in front of each view's own
+// What the views of chat, jam, persona, circles and forum share, put in front of each view's own
 // script, after app.js (which gives `app`): the DOM helpers, the notice line a view shows
 // errors in, pictures made small enough to send, and a persona's picture.
 const $ = (id) => document.getElementById(id);

@@ -109,7 +109,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 // The relay. It answers a page only from an origin it allows, and its defaults are the
 // usual local ports, so this one is told the port the page was just given.
 const relayPort = await freePort();
-const relayProc = spawn(process.execPath, [relayPath, "--port", String(relayPort), "--allow-origin", origin], { stdio: ["ignore", "pipe", "ignore"] });
+// STUN on ports the system picks, so a relay already running here is no trouble.
+const relayProc = spawn(process.execPath, [relayPath, "--port", String(relayPort), "--stun", "0", "--allow-origin", origin], { stdio: ["ignore", "pipe", "ignore"] });
 const procs = [relayProc];
 // Its URL names its key, new each run, which the banner prints.
 const relayUrl = await new Promise((resolve) => {
