@@ -49,9 +49,10 @@ npm run serve        # in another terminal: http://localhost:3000/shell.html
 ```
 
 Open the page in two browsers (a browser is one node: another profile, or a private window,
-is a second), join the same room on the **Network** tab in both, and drop `bundle/chat.skb`
-(or `jam.skb`, or `hello.skb`) on the **Apps** tab of each. Persona, circles and forum go in
-that order, `persona.skb` first: an app is installed only once the apps it needs are.
+is a second). On the **Network** tab of each, paste the URL the relay printed, press
+**Connect** and join the same room; then drop `bundle/chat.skb` (or `jam.skb`, or `hello.skb`)
+on the **Apps** tab of each. Persona, circles and forum go in that order, `persona.skb` first:
+an app is installed only once the apps it needs are.
 
 | Script | What it does |
 | --- | --- |
@@ -186,7 +187,7 @@ that keeps data, and chat the reference for an app with a guest of its own. [APP
 - **`npm run smoke` can't find the boot bundle.** Run `npm run build` first.
 - **`npm run e2e` finds no browser.** Set `E2E_BROWSER` to the path of Chrome, Edge or
   Chromium.
-- **Peers never appear.** Both tabs need the same relay URL and the same room.
+- **Peers never appear.** Both browsers need the same relay URL and the same room.
 - **The relay reads as unreachable, but it is running.** The URL lacks the relay's secret,
   or has an old one: paste the whole URL the relay printed.
 - **A contact shows `no answer`.** It is offline, on another relay, or wants a contact

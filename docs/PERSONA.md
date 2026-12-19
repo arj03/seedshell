@@ -234,7 +234,7 @@ In the bundle's own `fs` scope:
 | --- | --- |
 | `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
 | `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
-| `t.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
+| `t.`, `tl.`, `tc.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
 | `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
 
 A `hold.` receipt is written each time the view asks who keeps this node's persona: every

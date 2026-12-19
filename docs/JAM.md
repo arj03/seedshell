@@ -156,18 +156,18 @@ npm run radio -- <music directory> --relay <ws://<relay key>.<secret>@host:port>
 ```
 
 The room is `global` unless named, as a tab of the shell's is by default. The relay's
-address names its key, as the relay prints it when it starts. It needs Node 22 or later, whose WebSocket it dials the
-relay with.
+address names its key and secret, as the relay prints it when it starts. It needs Node 22 or
+later, whose WebSocket it dials the relay with.
 
 **The headless shell** (`node/shell.mjs`) is the page less what only a person at one has a
 use for. It holds the node's identity, the relay, its rooms and who is in them,
 and the links to them, and hosts one app; it has no contacts, takes no offers and holds no
 calls. The app is a signed bundle like any other, admitted because whoever started the
-node named it, and its guest is driven through the same two ops as a page's. Where a view
-would stand is a *head*: plain script the shell runs, with the same door to the guest a
-view is given (`app.call`, `app.cast`, `app.tell`, `app.onFrame`, `app.onContext`). A head
-is the node's own program and is not confined. It reaches what it is handed beside the
-door, which is how the radio's comes by a directory.
+node named it, and its guest is driven through the same ops as a page's. Where a view would
+stand is a *head*: plain script the shell runs, with the same door to the guest a view is
+given (`app.call`, `app.cast`, `app.tell`, `app.onFrame`, `app.onContext`). A head is the
+node's own program and is not confined. It reaches what it is handed beside the door, which is
+how the radio's comes by a directory.
 
 **The radio app** (`assembly/radio-app/`) is a bundle of its own, under its own label,
 which claims `jam` and whose guest is the room pipe, as jam's is: it speaks jam's protocol, and on a

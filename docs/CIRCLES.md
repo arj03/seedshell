@@ -230,8 +230,8 @@ other member online.
 
 ## Storage
 
-In the app's own `fs` scope, beside threadstore's keys (`t.`, `d.`) for the lanes and
-blobstore's (`x.`, `xc.`, `xu.`) for their bodies:
+In the app's own `fs` scope, beside threadstore's keys (`t.`, `tl.`, `tc.`, `d.`) for the
+lanes and blobstore's (`x.`, `xc.`, `xu.`) for their bodies:
 
 | Key | |
 | --- | --- |

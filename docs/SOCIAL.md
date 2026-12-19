@@ -1,9 +1,9 @@
 # Persona, circles and forum: using them, and how they are built
 
-How to use persona, circles and forum and run a keeper; then how they are put together, the
-encodings their design documents ([PERSONA](PERSONA.md), [CIRCLES](CIRCLES.md),
-[FORUM](FORUM.md)) left open, and where the implementation departs from the designs. The
-designs say why; this says how. Section numbers (§) are seedkernel's.
+How to use persona, circles and forum and run a keeper; then how they are put together, and
+the encodings their design documents ([PERSONA](PERSONA.md), [CIRCLES](CIRCLES.md),
+[FORUM](FORUM.md)) left open. The designs say why; this says how. Section numbers (§) are
+seedkernel's.
 
 ## Using them
 
@@ -99,19 +99,19 @@ them signs the same bytes:
 ```
 
 They are plain JavaScript over the host's `crypto/sha256`, `identity` and `fs`. Their helpers
-are guest-lib's: `base.js` (integers as bytes, a reader, the app's fs, SHA-256, JSON) and
-`net.js` (`netSend`, `toHex`, `fromHex`, `concat`), behind seedkernel's prelude
+are the prelude's: `browser/bytes.js` (`toHex`, `fromHex`, `concat`) and guest-lib's `base.js`
+(integers as bytes, a reader, the app's fs, SHA-256), behind seedkernel's op-frame
 (`utf8Encode`). [THREADSTORE](THREADSTORE.md) has threadstore's rules, formats, storage and
 interface, and [BLOBSTORE](BLOBSTORE.md) blobstore's. Their tests run them in-process
 (`test/guest-harness.mjs`), beside each in `assembly/`.
-An app answers a peer's frame with blobstore first, which leaves alone a frame not its own,
-then threadstore.
+An app hands each the peers' frames that name it (The wire).
 
 `names` answers who signs: `personaNames()` (`guest-lib/persona-names.js`) asks the persona
 app in JSON, so persona must be installed beside an app on threadstore. A root names its key by the
-persona's epoch, and a later epoch is a later key. Its `idOf`, `keys` and `version` are for
-the apps; threadstore itself asks only `self`, `keyOf` and `after`. Every node is a persona:
-one booted from a phrase, or else a persona of its own key (The bundles).
+persona's epoch, and a later epoch is a later key. Its `idOf`, `keys`, `version` and
+`profiles` are for the apps; threadstore itself asks only `self`, `keyOf`, `admit` and
+`after`. Every node is a persona: one booted from a phrase, or else a persona of its own key
+(The bundles).
 
 ## The wire
 
@@ -129,7 +129,7 @@ app that answer and not the call.
 Every frame under an app's protocol is a message (`toJson`) whose key names the part it is
 for, so the parts share the protocol knowing nothing of each other but their names:
 `{ threadstore: frame }` carries threadstore's READ, LIST, OLDER and the one-way PUSH
-(THREADSTORE.md, Sync), and `{ blobs: frame }` blobstore's BLOBS, for bodies and images
+(THREADSTORE.md, Requests), and `{ blobs: frame }` blobstore's BLOBS, for bodies and images
 alike (BLOBSTORE.md). Each app routes them in its `guest.peer`, and the drivers send by the
 `send` it gives them (`sendAs`). Circles adds two messages of its own:
 
@@ -182,13 +182,13 @@ kept as the proof. One with the same body is the same record signed again (signi
 randomized), as a node whose storage was cleared signs its record before it links, and the copy held stands.
 One persona's records are taken one answer at a time, since several peers may answer at
 once. Its
-service (`onApp`) answers `keyOf`, `idOf`, `fetch`, `keys` and `version`. The shell hands it
-the note its view kept with the boot seed at `onHost` (`boot`), once after install and before
-the context, and it answers where the node stands: current, waiting for the log, rotated
-away, or refused, with the reason. The note is empty when the node's key is its own, and the
-guest then signs record 0 of a persona of that key, so it never makes one it must drop.
-Every entrypoint defers, so two nodes asking each other at once do not each hold their realm
-and wait out the deadline.
+service (`onApp`) answers `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version` and `profiles`.
+The shell hands it the note its view kept with the boot seed at `onHost` (`boot`), once after
+install and before the context, and it answers where the node stands: current, waiting for the
+log, rotated away, or refused, with the reason. The note is empty when the node's key is its
+own, and the guest then signs record 0 of a persona of that key, so it never makes one it must
+drop. Every entrypoint defers, so two nodes asking each other at once do not each hold their
+realm and wait out the deadline.
 
 A persona's **profile**, its nick and picture, is a threadstore tree under `profiles`, its body
 a blob; the newest counts, by epoch and then time. A node takes the profile trees of its own
@@ -251,9 +251,9 @@ first post; one with only some of their threads, or only a lane's end, is no cop
 one body of them, picked at random, as a blob (`proves`), so a holder that says it keeps the posts and
 has dropped them is caught. A receipt goes after 30 days, or once its member leaves the
 circle. Persona's `copies` does the same for this node's persona: `ask` for its last record
-and `PROFILES` for its profile, receipts under `hold.<peer>`, for 30 days. Both ask every
-linked peer at once. A receipt is what a witness has seen, not proof it is the newest: no node
-can show that no later rotation exists, only the latest valid log it holds.
+and `LIST` for its profile, receipts under `hold.<peer>`, for 30 days. Both ask every linked
+peer at once. A receipt is what a witness has seen, not proof it is the newest: no node can
+show that no later rotation exists, only the latest valid log it holds.
 
 **The shell knows nothing of personas.** A persona's key at an epoch is the node key, which
 only the embedder sets, when it stands the node up, and only the page's crypto derives a key
@@ -311,7 +311,7 @@ it holds when that changes:
 | App | `keep` |
 | --- | --- |
 | Circles | Syncs every circle a linked peer lets it read where a lane differs from what it holds (`LIST`), asks peers for fresh knocks they hold for shared circles, and takes a circle it was let into, as every node does on meeting a peer. Answers the state the view draws, whose members the script hands on. |
-| Persona | `{ op: "keep", ids }`: asks every linked peer for the newer records of each persona in `ids`, every member of every circle, so the keeper can serve logs to a member recovering on a new device. |
+| Persona | `{ op: "keep", ids }`: asks every linked peer for the newer records of each persona in `ids`, every member of every circle, and for what is new of their profiles, so the keeper can serve both to a member recovering on a new device. |
 | Forum | Marks the node a keeper, syncs the whole of every circle space from then on (not ten newest threads), and catches up on each. Room spaces are skipped, on `keep`, on a push and on meeting a peer: a room is only where the keeper meets members. Answers what it holds of each space: the members' trees, one per author and key, the posts in them, and the images. |
 
 **Joining** is the keeper's own, as anyone's: its operator starts it with a circle's code
@@ -319,9 +319,9 @@ it holds when that changes:
 member lets it in from the circles view. The knock is kept on disk with the rest, so a
 restart goes on asking. Nobody can put a keeper in a circle it was not started to ask for.
 Once in, members tell it of what they write, as any member, and it syncs it, and catches up
-from those it meets. Its reads name every tree it holds, 41 bytes each, and then only the lanes
-its logs show to be behind, so they do not grow with the lanes it keeps (THREADSTORE.md,
-Sync).
+from those it meets. Its reads name every tree it holds, 44 bytes each, and then only the
+lanes its logs show to be behind, so they do not grow with the lanes it keeps (THREADSTORE.md,
+Requests).
 
 **A member's way back** is its own doing, with nothing pushed to it, and needs a surviving
 witness: a linked peer or keeper that holds the lanes. A node that lost what it held (its
@@ -335,12 +335,6 @@ offers the circle's space, and opening it syncs from the keeper every thread thi
 wrote in, so it can write on, and the newest as ever. Any member linked could answer the
 same; the keeper is the one that always is. The keeper does the same for itself on a fresh
 directory: its `keep` asks too.
-
-## Departures from the designs
-
-- **No trivial names.** The designs offer a key's hash as an id for nodes without personas.
-  Here every node is a persona, one of its own key when it was booted from no phrase, so
-  there is one kind of id and one service answers for all of them.
 
 ## Open questions
 

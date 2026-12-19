@@ -72,11 +72,12 @@ is installed and runs, but the shell never calls it and it has no view.
   start of its author's key.
 
 So install apps from authors you trust, as you would an extension, and remove one you no
-longer do. Removing an app drops its claims and stops it, and its stored keys stay under
-its label for whatever is installed there next. **Peers are strangers.** What a peer sends
-is attributed to the key the channel authenticated and is nothing more: the receiving guest
-decides what to draw, and an offer is verified, bounded and installed only by a click. A
-nick is whatever the names app says: how far it holds a peer to it is that app's.
+longer do. Removing an app drops its claims, stops it and deletes what it kept. Its label
+stays its author's, so another author's bundle there still asks first. **Peers are
+strangers.** What a peer sends is attributed to the key the channel authenticated and is
+nothing more: the receiving guest decides what to draw, and an offer is verified, bounded and
+installed only by a click. A nick is whatever the names app says: how far it holds a peer to
+it is that app's.
 
 ## Calls
 
@@ -126,7 +127,7 @@ peers' own authenticated link, so no relay or room member sees SDP or candidates
 | `node/keeper.mjs` | The keeper, a storage box for circles: the headless shell running persona, circles and forum with no head, on a directory, under a key file, joining the circles it is started to ask for and calling each app's `keep` now and then. See [Keeper mode](SOCIAL.md#keeper-mode). |
 | `browser/bytes.js` | Bytes joined, as hex, and in JSON (`toJson`, `fromJson`): one copy, which the page and Node import, and the builder puts in front of every guest and view. |
 | `assembly/guest-lib/net.js` | Guest source the builder puts in front of every guest, with `base.js` and `context.js` after it (the boot bundle names it alone): the transport's `send` op. |
-| `assembly/guest-lib/context.js` | Guest source for a guest that lives in the node's context: the shell's ops by name, the context kept (`context`, with the rooms and linked peers a guest decides with), passed on to the view as `{ type: "context" }`, the view's calls and the guest's renders read and written as an object or bytes, and the entrypoints, which tell a peer's frame from the shell's ops so a guest is written as what it does with each (`guest.peer`, `guest.view`, `guest.context`, `guest.boot`, `guest.names`), and defer every one when the guest waits on peers (`guest.defer`). In front of every app's guest. |
+| `assembly/guest-lib/context.js` | Guest source for a guest that lives in the node's context: the shell's ops by name, the context kept (`context`, with the rooms and linked peers a guest decides with), passed on to the view as `{ type: "context" }`, the view's calls and the guest's renders read and written as objects, and the entrypoints, which tell a peer's frame from the shell's ops so a guest is written as what it does with each (`guest.peer`, `guest.view`, `guest.context`, `guest.boot`, `guest.names`), and defer every one when the guest waits on peers (`guest.defer`). In front of every app's guest. |
 | `assembly/guest-lib/base.js` | Guest source for a guest that keeps data: integers as bytes, a reader, the app's fs, SHA-256, the messages of an app's peers, and the answer to a view's call. In front of every app's guest, and threadstore's and blobstore's tests. |
 | `assembly/guest-lib/persona-names.js` | Who signs, for an app on threadstore: the persona service, asked in JSON. Circles and forum use it. |
 | `assembly/guest-lib/room-pipe.js` | A guest, whole: a pipe scoped to a room, for an app whose state lives in its view. What the view casts goes to the room's linked members, what it tells goes to one of them, and a peer's frame is passed on only from a member of the room it names. An app that needs no more names no guest, and is given this one, as hello, jam and the radio are. |
@@ -137,9 +138,10 @@ peers' own authenticated link, so no relay or room member sees SDP or candidates
 | `scripts/build-app-bundle.mjs` | The offline bundle author: signs every app directory under `assembly/`, or the ones it is named, into `bundle/<app>.skb` under `author.key`, each at the build's time as its version, which the runtime's freshness mark only lets rise. A boot bundle is also written beside the page as a module (`browser/<app>-bundle.js`). |
 | `scripts/author.mjs` | The author key, which the builder signs with: its first run mints it. |
 | `scripts/vendor.mjs` | Copies seedkernel's built host (`build-min`: `host/` + `services/`) into `browser/vendor/seedkernel/`, plus seedkernel's host blob without its script (`build/host-web.skb`: the QuickJS realm engine and the host's crypto) and seedrelay's room client (`rooms.mjs`). Refuses a stale seedkernel build. |
-| `scripts/smoke.mjs` | Headless regression test: boots two shells over the transport bundle's channel seam, round-trips messages through the real chat app and the shell's two ops, replaces it in place with a later build, round-trips a page notice, a call signal and an offer through the shell app, each under its own claim, carries a frame and a block of audio through jam's guest, a cast and a tell through hello, whose guest is the room pipe and nothing else, and puts the radio's bundle where jam stood on one shell, to hear the other's jam. |
+| `scripts/smoke.mjs` | Headless regression test: boots two shells over the transport bundle's channel seam, round-trips messages through the real chat app and the shell's ops, replaces it in place with a later build, round-trips a page notice, a call signal and an offer through the shell app, each under its own claim, carries a frame and a block of audio through jam's guest, a cast and a tell through hello, whose guest is the room pipe and nothing else, and puts the radio's bundle where jam stood on one shell, to hear the other's jam. |
 | `scripts/e2e.mjs` | Browser regression test, for what the smoke test cannot reach: the page and the apps' views. Serves `browser/`, starts the `seedrelay` dependency, and drives two tabs of a headless Chrome, Edge or Chromium over the DevTools pipe: install by drop, rooms, peers named by key with no names app, an offer, messages, an app replaced in place by a bundle dropped over it, a direct message, a call that reaches its peer only once accepted, with a microphone muted and a camera turned off and on again, and one turned down, removing an app, and a reload. Then hello beside chat, a line from one tab shown in the other, and removed. Then jam beside chat: a message and a reaction, a FLAC file added in one tab, downloaded in the other and streamed to it, a seek, the list moving on, a peer held to an uplink slower than its track plays, the list reordered and trimmed, a reload that gets the room and its music back from the other tab, and a tab left alone in the room. Then what a view may not do: each app's view tries a request, a socket, a peer connection and a script in a frame of its own, against a server that must hear nothing, then a script that names a file on the page's own server, and asks for a contact the node has never met. Then one tab removes the other as its peer and hangs up, and the other still hears of it; adds it again by its contact link, which adds it back; and removes it again. Last the radio, started on a directory the test fills: a tab finds its library, searches it, has titles put in the list and plays one, fetched from the radio, and after a reload gets the room back from the radio alone. When the radio goes, its tracks cannot be played and the room passes over them, and a radio started again on the same directory serves them again. The FLAC files it writes itself. It adds no Ogg Vorbis file, which only an encoder can make. Then a third tab boots as the node hello's seed gives, and back. Then persona, circles and forum in two more browsers with a keeper: a persona made from its phrase and booted, a nick, a circle joined by asking, threads in the room and the circle edited and deleted, who keeps them, a reload, and what each tab cleared got back from the other tab and from the keeper alone. |
 | `test/` | `node --test` tests (`npm test`) of persona, circles and forum in real seedkernel hosts, and the keeper with members on a real relay. `nodes.mjs` stands nodes up and links them, for these tests and the smoke test; `guest-harness.mjs` runs threadstore and blobstore in-process for their tests in `assembly/`; `persona-seed.mjs` is the Persona view's phrase code in Node. |
+| `scripts/bench-threadstore.mjs` | What threadstore's publishing, serving and taking cost, in host calls, as a lane and the number of authors grow. Run by hand, before and after a change to threadstore. |
 | `scripts/clean.mjs` | Deletes `browser/vendor/` when a rebuild isn't taking. |
 | `scripts/package.mjs` | Writes the current build to `release/`: the page as `seedshell-<version>.zip`, and each app a page installs as its own `.skb`. |
 | `scripts/release.mjs` | Cuts a release: refuses unless this checkout and its siblings are clean, builds, runs every test, packages, tags `v<version>` and opens a draft GitHub release. |
@@ -156,6 +158,7 @@ reads none of it. Nothing is read out of a module, so an app needs none.
 | `bundle/` | Signed bundles: `chat.skb`, `circles.skb`, `forum.skb`, `hello.skb`, `jam.skb`, `notes.skb`, `persona.skb`, `radio.skb`, `shell.skb`. |
 | `browser/vendor/` | The vendored runtime the page loads. |
 | `browser/shell-bundle.js` | The boot bundle embedded as a JS module, since the page is served from `browser/` and `bundle/` is not. |
+| `release/` | What `npm run package` writes: the page as a zip, and the apps. |
 | `author.key` | The author signing key, minted on the first build. |
 | `radio.key`, `keeper.key` | A radio's and a keeper's node key, minted the first time one is started, so it is the same peer the next time. |
 | `keeper-data/` | What a keeper keeps, unless `--dir` names another directory. |
@@ -178,7 +181,7 @@ What each one is and does is seedkernel's to document, in its
 
 | Import | Used for |
 | --- | --- |
-| `seedkernel-wasm` | `loadCrypto`, in the bundle builders, the radio and the smoke test |
+| `seedkernel-wasm` | `loadCrypto`, in the bundle builder, the radio, the keeper and the tests |
 | `seedkernel-wasm/platform-web` | `browserPlatform`, the page's platform over the host blob |
 | `seedkernel-wasm/platform` | `platformHost`, the host the page's node is stood up by |
 | `seedkernel-wasm/host-web.skb` | The host blob without its script, vendored beside the page and read by the smoke test |
@@ -191,16 +194,16 @@ What each one is and does is seedkernel's to document, in its
 | `seedkernel-wasm/op-frame` | `writeOp` and `OpArgs`, for calls into an app's guest and into the transport |
 | `seedkernel-wasm/fs-idb`, `seedkernel-wasm/fs-memory` | The page's store: files in IndexedDB, their names and sizes held in memory and their bytes read when asked for, or memory alone where the browser keeps nothing |
 | `seedkernel-wasm/subkeys` | `deriveNodeKey` and `deriveHybridKey`: the node booted from a seed an app gave, and the public keys a view asks of seeds |
-| `seedkernel-wasm/transport-bundle` | `transportBundleBytes`, in the smoke and browser tests |
+| `seedkernel-wasm/transport-bundle` | `transportBundleBytes`, in the headless shell, and the smoke and browser tests |
 
 What the shell builds on them:
 
 - **It drives the shipped transport by its ops**, through `Shell.call` on `_net`: `relay` to
-  register, `contact` for this node's contact secret, `secrets` for its rooms' secrets, `addr`
-  for each peer it links to, `dial` to call one and hear whether it linked, `forget` for
-  one it drops, and `ice` for the STUN a call's own connections ask. It follows the relay and its
-  links through `onStatus`. The relay is seedrelay, which the shell meets rooms on with
-  seedrelay's own room client.
+  register, `tell` for what its room client says to the relay, `contact` for this node's
+  contact secret, `secrets` for its rooms' secrets, `addr` for each peer it links to, `dial`
+  to call one and hear whether it linked, `forget` for one it drops, and `ice` for the STUN a
+  call's own connections ask. It follows the relay and its links through `onStatus`. The relay
+  is seedrelay, which the shell meets rooms on with seedrelay's own room client.
 - **Its own claims are pinned.** `offer/v1`, `shell/v1` and `call/v1` belong to the shell
   boot bundle, which `admit` allows only from the author and app the page was built with. Every other bundle goes through the consent gate.
 - **Both directions cross an app's guest.** A peer's frame reaches the page as the app

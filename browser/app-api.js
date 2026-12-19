@@ -54,8 +54,9 @@ export const APP_GRANTS = {
 
 /** The shell's ops into an app's guest, sent by name with seedkernel's op-frame:
  *
- *    ctx   the node's context as UTF-8 JSON (`contextJson`). Sent after install, whenever it
- *          changes, and when the view says it is ready. The answer is render bytes, or empty.
+ *    ctx   the node's context as UTF-8 JSON (`contextJson`). Sent after install and whenever
+ *          it changes. The answer is render bytes, or empty, the last kept for a view that is
+ *          not ready yet.
  *    ui    opaque bytes from the app's view (its `call`). The answer goes back to that call.
  *    boot  how this node booted: the note this app left with the seed it was booted from
  *          (`boot`, below), or empty when its key is the node's own or another app's seed

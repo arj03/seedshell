@@ -2,7 +2,7 @@
 //
 //   seedshell-<version>.zip   browser/ as built, the page and its vendored runtime, under
 //                             seedshell/: unzip it on any static web server.
-//   chat.skb, jam.skb, hello.skb, persona.skb, circles.skb, forum.skb
+//   chat.skb, jam.skb, hello.skb, notes.skb, persona.skb, circles.skb, forum.skb
 //                             the apps, each a signed bundle to drop on the Apps tab.
 //
 // The radio and the keeper are left out: they run from a checkout (npm run radio, npm run
@@ -17,7 +17,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const browser = join(root, "browser");
 const out = join(root, "release");
-export const APPS = ["chat", "jam", "hello", "persona", "circles", "forum"];
+export const APPS = ["chat", "jam", "hello", "notes", "persona", "circles", "forum"];
 
 for (const need of ["browser/vendor", "browser/shell-bundle.js", ...APPS.map((a) => `bundle/${a}.skb`)]) {
   if (!existsSync(join(root, need))) throw new Error(`${need} is missing; run npm run build first`);

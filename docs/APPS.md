@@ -27,7 +27,7 @@ room holds is the view's to keep.
 To start another app, copy `assembly/hello-app/` beside it, give the copy a label of its
 own (`app`), and run `npm run build`. Every directory under `assembly/` with an
 `app.json` is signed into `bundle/<app>.skb`, the file to drop on the **Apps** tab of two
-tabs in one room. The rest of this section is what those files stand on, for an app that
+browsers in one room. The rest of this page is what those files stand on, for an app that
 needs more.
 
 ## 1. `app.json`: what the bundle is
@@ -77,7 +77,7 @@ things and reads none of the answers. Each answer goes to the view, to the peer 
 | Caller | Entrypoint | Sent | Its answer |
 | --- | --- | --- | --- |
 | A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | To a request, the **reply**, for that peer alone. To a one-way frame, **render bytes**, for the view. |
-| The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, when the context changes, and when the view says it is ready. | Render bytes too. |
+| The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, and when the context changes. | Render bytes too. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
 | The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view), or an empty one when the node's key is its own or another app's seed gave it. So an app knows from its first op whose key it holds. | Once after each install, before the context. | Render bytes. |
 | The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick }`: what it calls this node and each peer it can name. The shell puts them in the context (`nick`, `nicks`). |
@@ -124,9 +124,9 @@ since it says nothing. To send, a guest calls `_net` (`netSend` in
 `assembly/guest-lib/net.js`); to draw, it answers the view, or calls its own module by
 name.
 
-`assembly/guest-lib/room-pipe.js` sets both, and is a guest whole. On the wire a message is
-`{ room, msg }` under the app's first protocol. The pipe reads the room, and `msg`, an
-object, is the view's:
+`assembly/guest-lib/room-pipe.js` is a guest whole, and sets `guest.peer` and `guest.view`. On
+the wire a message is `{ room, msg }` under the app's first protocol. The pipe reads the room,
+and `msg`, an object, is the view's:
 
 | What the view asks (`ui`) | |
 | --- | --- |
@@ -185,7 +185,7 @@ several files: a `<link rel="stylesheet" href="ui.css">` or a `<script src="ui.j
 naming a file by its path from the page is replaced by that file's text when the bundle is
 built (`readView` in `scripts/app-source.mjs`), so the page opens in a browser as it stands
 and travels as one. Nothing else can be named: there is no file beside a view once it is
-running. Chat's view is three files and the view library, and jam's has a second script
+running. Chat's view is three files and the view library, and jam's has two more scripts
 beside its own.
 
 The shell loads it into an iframe sandboxed `allow-scripts allow-forms
@@ -233,7 +233,7 @@ shell only via `postMessage`:
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| view → shell | `{ type: "ready" }` | Sent once on load. The shell tells the guest the context, hands the view that answer, then flushes any renders queued while it loaded. |
+| view → shell | `{ type: "ready" }` | Sent once on load. The shell hands the view its guest's last answer to the context, once there is one, then flushes any renders queued while it loaded. |
 | view → shell | `{ type: "call", id: integer, bytes: Uint8Array }` | Bytes for the app's own guest (its `ui` op). The shell does not read them. `id` is the view's to choose, and comes back on the answer. |
 | shell → view | `{ type: "answer", id, payload: Uint8Array }` | What the guest answered that call, which may be nothing. Every call is answered: one whose guest failed gets `{ type: "answer", id, error: string }` instead. |
 | shell → view | `{ type: "render", payload: Uint8Array }` | Render bytes the app's guest answered: to a peer's frame, or to the context. The shell does not read them: they are a message of view-lib's and guest-lib's (The guest). |
@@ -257,6 +257,7 @@ object, with `toHex`, `fromHex`, `concat`, `toJson` and `fromJson` (`browser/byt
 | `app.call(msg)` | An object for the guest. A promise of its answer, or null for none, rejected if the guest failed. |
 | `app.on(type, fn)` | `fn(msg)` for each render `{ type, ... }` of that type. |
 | `app.onContext(fn)` | `fn(ctx)` for the context. |
+| `app.nameOf(key)` | What a peer, or this node, is called in the last context: its nick, or the start of its key. |
 | `app.onBoot(fn)` | `fn(note)` for the note this app kept with the seed the node booted from, as bytes. At once if it has come already. |
 | `app.onShown(fn)` | `fn()` each time the view is in front again. |
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open. |
@@ -304,7 +305,7 @@ several rooms at once, so a room message names its room.
 **The guest** (`chat-app/guest.js`) does three things with a frame. Its own, from
 the view, it sends to the linked members of the room, or to the one peer. A peer's it
 draws only if it is for this node: a room frame from a member of that room, or a direct one
-addressed to this node. A frame of a type it does not speak is not drawn. And either way it
+addressed to this node. A frame with neither text nor an image is not drawn. And either way it
 draws the frame, and answers what was drawn: a peer's frame as a render, and the view's own
 as the answer to the call that sent it, which is the local echo.
 
