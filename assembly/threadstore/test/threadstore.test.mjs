@@ -1,6 +1,6 @@
 // threadstore between nodes: the goal posts it is held to, then its behaviours.
 //
-//   node --test threadstore/test/threadstore.test.mjs
+//   node --test assembly/threadstore/test/threadstore.test.mjs
 //
 // The goal posts are limits on round trips, bytes received and root signatures checked, over a
 // world of the shape the first prototype measured (commit cf51054): three authors with 704, 403

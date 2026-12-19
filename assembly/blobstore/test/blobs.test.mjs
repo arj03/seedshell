@@ -1,7 +1,7 @@
 // blobstore between nodes: bytes named by their hash, kept for a context, served to its
 // readers, fetched from peers, and held for good or in a cache.
 //
-//   node --test blobstore/test/blobs.test.mjs
+//   node --test assembly/blobstore/test/blobs.test.mjs
 //
 // The nodes run the driver over seedkernel's own fs and identity handlers
 // (test/guest-harness.mjs), beside threadstore's, under one protocol, as an app runs them.

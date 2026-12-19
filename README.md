@@ -55,19 +55,12 @@ that order, `persona.skb` first: an app is installed only once the apps it needs
 
 | Script | What it does |
 | --- | --- |
-| `npm run build` | Signs every app under `assembly/` into `bundle/<app>.skb`, and the shell's boot bundle, then vendors the runtime. |
-| `npm run build:apps` | Signs the apps only. `npm run build:apps -- assembly/jam-app` signs just one. |
-| `npm run vendor` | Copies the built seedkernel host, its host blob and seedrelay's room client into `browser/vendor/`. |
-| `npm run relay` | Starts a seedrelay on port 8080, with STUN on UDP 3478 and 3479. |
-| `npm run serve` | Re-vendors, then serves `browser/` on port 3000 with caching off. |
+| `npm run build` | Signs the apps into `bundle/`, and vendors the runtime. Run it after a change to an app, or to seedkernel. |
 | `npm run radio -- <dir>` | Starts a [radio](docs/JAM.md#the-radio) on a directory of music. |
 | `npm run keeper -- …` | Starts a [keeper](docs/SOCIAL.md#keeper-mode) for circles. |
-| `npm run smoke` | Headless test: two shells, the real apps, an upgrade in place, offers and call signals. Run it after every seedkernel update. |
-| `npm test` | Threadstore's and blobstore's rules and goal posts, persona, circles and forum in real seedkernel hosts, and a keeper with members on a real relay. Run it after a change to those apps' guests. |
-| `npm run e2e` | The page in a real headless Chrome, Edge or Chromium, tabs and a relay, the radio and a keeper. Run it after a change to the shell or an app's view. |
-| `npm run clean` | Deletes `browser/vendor/`. |
-| `npm run package` | Writes the current build to `release/`: the page as `seedshell-<version>.zip`, and each app a page installs as its own `.skb`. |
-| `npm run release` | Builds from clean checkouts, runs every test, packages, tags `v<version>` and opens a draft GitHub release. |
+| `npm run smoke`, `npm test`, `npm run e2e` | The tests: two shells and the real apps with no page, the apps' guests and a keeper, and the page in a real Chrome or Edge. |
+
+The rest are in `package.json`, and [ARCHITECTURE](docs/ARCHITECTURE.md) says what each is.
 
 The first build mints the author key `author.key`. **Back it up.** Bundles signed under a
 new key are a different author, so peers can no longer upgrade in one click from your
@@ -118,8 +111,8 @@ keyspace of its own, a timer, or another app's service), read off its signed man
 bundle reaching for the node's sockets or host is refused, and so is one reaching another
 app's service until an app serving it is installed; an app another stands on is not removed
 until that one is. **Open** puts an app's view in
-front; a bundle that only serves other apps has none. A node holds six apps beside the shell's own two bundles. What an app
-stores lasts until the tab is reloaded.
+front; a bundle that only serves other apps has none. A node holds six apps beside the
+shell's own two bundles.
 
 **Offers.** Peers hand each other bundles. An offer shows the same row, is verified
 against its author's signature, and installs on one click. It waits only as long as the
@@ -142,8 +135,8 @@ shares no room with you must present it, and a wrong one is refused silently. **
 share in the URL fragment, which browsers never send.
 
 **Relay secrets.** A relay takes only nodes that hold its secret, which the URL it prints
-carries: `ws://<relay key>.<secret>@host:port`. Paste the whole URL, or put the secret in
-**Relay secret**. Get it from whoever runs the relay. The relay forwards only ciphertext.
+carries: `ws://<relay key>.<secret>@host:port`. Get the whole URL from whoever runs the
+relay. The relay forwards only ciphertext.
 
 **Calls.** The call bar on the **App** tab is the shell's: **Start call** rings the
 conversation open in the app (a room's linked members, or one peer), and the bar names
@@ -194,8 +187,8 @@ that keeps data, and chat the reference for an app with a guest of its own. [APP
 - **`npm run e2e` finds no browser.** Set `E2E_BROWSER` to the path of Chrome, Edge or
   Chromium.
 - **Peers never appear.** Both tabs need the same relay URL and the same room.
-- **The relay reads as unreachable, but it is running.** It is private: enter its secret
-  in **Relay secret**.
+- **The relay reads as unreachable, but it is running.** The URL lacks the relay's secret,
+  or has an old one: paste the whole URL the relay printed.
 - **A contact shows `no answer`.** It is offline, on another relay, or wants a contact
   secret this node didn't present. Enter its secret on its row and **Connect**.
 - **A dropped `.skb` is refused, or an offer never shows.** The notice says why, and the

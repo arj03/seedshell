@@ -3,7 +3,7 @@
 // is made honestly, by reading one thread and not another: a reader cannot tell it from one
 // that withholds.
 //
-//   node --test threadstore/test/core.test.mjs
+//   node --test assembly/threadstore/test/core.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { network, node, hex, sha } from "../../../test/guest-harness.mjs";
