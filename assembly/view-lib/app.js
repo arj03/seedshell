@@ -25,10 +25,9 @@
 //
 // The view side of guest-lib/room-pipe.js:
 //
-//   app.cast(room, ...parts)       send a frame, the parts joined, to every linked member
-//                                  of a room
-//   app.tell(room, to, ...parts)   send a frame to one member
-//   app.onFrame(fn)                fn(from, room, body): a frame from a member of `room`
+//   app.cast(room, msg)            send an object to every linked member of a room
+//   app.tell(room, to, msg)        send one to one member
+//   app.onFrame(fn)                fn(from, room, msg): one from a member of `room`
 //
 // Rooms and peers are identified by id in hex, as in the context. Between the view and the
 // guest a message is an object, as JSON in which any value may be bytes (`toJson`, as
@@ -144,8 +143,8 @@ const app = (() => {
     boot: (seed, note = new Uint8Array(0)) =>
       post({ type: "boot", seed: seed === null ? null : bytesOf(seed), note: bytesOf(note) }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.
-    cast: (room, ...parts) => { call({ room, body: concat(...parts) }).catch(() => {}); },
-    tell: (room, to, ...parts) => { call({ room, to, body: concat(...parts) }).catch(() => {}); },
-    onFrame: (fn) => { heard.types.set("frame", (m) => fn(m.from, m.room, m.body)); },
+    cast: (room, msg) => { call({ room, msg }).catch(() => {}); },
+    tell: (room, to, msg) => { call({ room, to, msg }).catch(() => {}); },
+    onFrame: (fn) => { heard.types.set("frame", (m) => fn(m.from, m.room, m.msg)); },
   };
 })();

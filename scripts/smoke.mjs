@@ -451,12 +451,11 @@ try {
 } catch (err) { fail("page to page end-to-end", err); }
 
 // 7. the jam app: a second app beside chat, under its own label and its own protocol, with
-//    no module at all. Its guest is the room pipe (assembly/guest-lib/room-pipe.js) and one
-//    thing more, a name for the blocks of audio passing through it: a frame its view casts
-//    reaches the room's members, one it tells reaches one of them, and a block is drawn
-//    under the hash the RECEIVING guest gave it.
-/** A frame the pipe passed to a view, as it was on the wire: [room 32][body]. */
-const wire = (r) => toHex(concat(fromHex(r.room), r.body));
+//    no module and no guest of its own: the builder gives it the room pipe
+//    (assembly/guest-lib/room-pipe.js), so what its view casts reaches the room's members,
+//    and what it tells reaches one of them, audio as bytes.
+/** A message the pipe passed on, or was handed: its room and what it says. */
+const wire = (r) => JSON.stringify([r.room, r.msg]);
 let jamA = null;   // A's handle into its jam app's guest
 try {
   const jam = authorBundle(sodium, authorA, { ...await readAppSource(appDir("jam-app"), guestOpFraming), version: 1 });
@@ -480,33 +479,26 @@ try {
   assert(fromGuest(told).me === peerA, "jam's guest hands its view the context");
   await jamB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
-  const DOC = 1, BLOCK = 4;   // two of jam's frame types
   // Cast into the room B is not in, then into the one it is: one link carries both in
   // order, so the first render B sees says the first was not passed on.
-  await ui(jamA, { room: STRAY, body: concat([DOC], utf8('{"msgs":[]}')) });
-  const doc = { room: ROOM, body: concat([DOC], utf8('{"hello":true}')) };
+  await ui(jamA, { room: STRAY, msg: { doc: { msgs: [] } } });
+  const doc = { room: ROOM, msg: { doc: { hello: true } } };
   const castAnswer = await ui(jamA, doc);
   assert(castAnswer.length === 0, "a cast answers nothing: the view has already applied what it sent");
-  await until(() => jamRenders.length >= 1, 4000, "jam's frame");
+  await until(() => jamRenders.length >= 1, 4000, "jam's message");
   const first = fromGuest(jamRenders[0]);
   assert(first.type === "frame" && first.from === peerA && wire(first) === wire(doc),
-    "a peer's frame is passed to the view with its sender in front, and one for a room B is not in is not");
+    "a peer's message is passed to the view with its sender, and one for a room B is not in is not");
 
   // A block of the size the view cuts audio into, told to one member.
   const block = Uint8Array.from({ length: 128 * 1024 }, (_, i) => (i * 31 + (i >> 8)) & 255);
-  const id = toHex(sodium.sha256(block));
-  await ui(jamA, { room: ROOM, to: peerB, body: concat([BLOCK], block) });
+  await ui(jamA, { room: ROOM, to: peerB, msg: { block } });
   await until(() => jamRenders.length >= 2, 4000, "jam's block");
-  // Bytes reach the view as bytes, after the JSON that names them: body [4][id 32][block].
   const raw = jamRenders[1], got = fromGuest(raw);
-  assert(raw.length - got.body.length < 512, "a block crosses to the view as raw bytes, never as text");
-  assert(got.from === peerA && got.room === ROOM && got.body[0] === BLOCK, "a block is drawn with its sender and room");
-  assert(toHex(got.body.slice(1, 33)) === id, "a block is named by the SHA-256 of its bytes, by the guest that received it");
-  assert(toHex(got.body.slice(33)) === toHex(block), "a 128 KB block arrives whole");
-  // The same name from the sender's own guest, which is how a track's block list is made.
-  const named = fromGuest(await ui(jamA, { hash: block }));
-  assert(toHex(named.id) === id, "a view's hash ask is answered with the block's id");
-  ok(`jam: cast and tell scoped to a room, and a ${block.length / 1024} KB block named by its hash at both ends`);
+  assert(raw.length - block.length < 512, "a block crosses to the view as raw bytes, never as text");
+  assert(got.from === peerA && got.room === ROOM, "a block comes with its sender and room");
+  assert(toHex(got.msg.block) === toHex(block), "a 128 KB block arrives whole");
+  ok(`jam: cast and tell scoped to a room, and a ${block.length / 1024} KB block across as bytes`);
 } catch (err) { fail("jam app", err); }
 
 // 7b. the room pipe on its own: the hello app (assembly/hello-app), whose state lives in its
@@ -530,25 +522,26 @@ try {
   await pipeB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
   // Cast into the room B is not in, then into the one it is, as for jam above.
-  await ui(pipeA, { room: STRAY, body: utf8("not for B") });
-  const cast = { room: ROOM, body: utf8("to the room") };
+  await ui(pipeA, { room: STRAY, msg: { text: "not for B" } });
+  // One that would pass for the shell's context, if a message were not kept apart.
+  const cast = { room: ROOM, msg: { type: "context", text: "to the room" } };
   assert((await ui(pipeA, cast)).length === 0, "a cast answers nothing");
   // A tell into a room A is not in is not sent at all; one to a member of a room arrives.
   const NOWHERE = toHex(new Uint8Array(32).fill(7));
-  await ui(pipeA, { room: NOWHERE, to: peerB, body: utf8("no such room") });
-  const tell = { room: ROOM, to: peerB, body: utf8("to one member") };
+  await ui(pipeA, { room: NOWHERE, to: peerB, msg: { text: "no such room" } });
+  const tell = { room: ROOM, to: peerB, msg: { text: "to one member" } };
   await ui(pipeA, tell);
-  await until(() => pipeRenders.length >= 2, 4000, "the pipe's frames");
-  const frames = pipeRenders.map(fromGuest).map((r) => ({ from: r.from, frame: wire(r) }));
-  assert(pipeRenders.length === 2 && frames.every((f) => f.from === peerA),
-    "a peer's frame is passed to the view with its sender in front, and only from a member of its room");
-  assert(frames[0].frame === wire(cast) && frames[1].frame === wire(tell), "a cast and a tell arrive byte for byte, under the app's own protocol");
+  await until(() => pipeRenders.length >= 2, 4000, "the pipe's messages");
+  const heard = pipeRenders.map(fromGuest);
+  assert(heard.length === 2 && heard.every((r) => r.type === "frame" && r.from === peerA),
+    "a peer's message is passed to the view with its sender, only from a member of its room, and as nothing else");
+  assert(wire(heard[0]) === wire(cast) && wire(heard[1]) === wire(tell), "a cast and a tell arrive as sent, under the app's own protocol");
   ok("hello, an app.json and a page: the room pipe is its guest, with cast and tell scoped to a room");
 } catch (err) { fail("the room pipe on its own", err); }
 
 // 7c. the radio app (assembly/radio-app): another bundle, under another label, that claims
 //     the protocol jam claims. It has no view, since what stands in front of its guest is a
-//     program on a node with no page (node/shell.mjs), and its guest is jam's own. A claim
+//     program on a node with no page (node/shell.mjs), and its guest is the pipe too. A claim
 //     has one holder, so on B it stands where jam stood, and what A's jam casts reaches it:
 //     two apps, one protocol.
 try {
@@ -571,15 +564,12 @@ try {
   });
   assert(B.resolve(JAM_PROTO) === radio.manifest.app, "the radio holds jam's claim once it stands in jam's place");
   await radioB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
-  const doc = { room: ROOM, body: concat([1], utf8('{"hello":true}')) };
+  const doc = { room: ROOM, msg: { doc: { hello: true } } };
   await ui(jamA, doc);
   await until(() => radioHeard.length >= 1, 4000, "the radio's frame");
   const heard = fromGuest(radioHeard[0]);
   assert(heard.from === peerA && wire(heard) === wire(doc),
     "what jam casts reaches the radio's guest, and is passed to whatever is in front of it");
-  const block = utf8("a block, whichever app names it");
-  const named = async (app) => toHex(fromGuest(await ui(app, { hash: block })).id);
-  assert((await named(radioB)) === (await named(jamA)), "the radio names a block as jam does");
   ok("the radio app: another bundle, with no view, takes jam's claim and speaks its protocol");
 } catch (err) { fail("radio app", err); }
 

@@ -6,9 +6,10 @@ it holds an app to its consent row.
 
 Anything the shell installs has the same parts, and `browser/app-api.js` is the whole of
 what it and the shell agree on. Hello (`assembly/hello-app/`) is the least an app can be,
-and the one to copy. Notes (`assembly/notes-app/`) is the next step, a guest of its own that keeps data, and
-chat (`assembly/chat-app/`) the reference for an app with a guest of its own. Jam (`assembly/jam-app/`) is one with no module, whose state lives
-in its view and whose guest is little more than the room pipe. Persona, circles and forum
+and the one to copy. Notes (`assembly/notes-app/`) is the next step, a guest of its own that
+keeps data, and chat (`assembly/chat-app/`) the reference for an app with a guest of its own.
+Jam (`assembly/jam-app/`) is one whose state lives in its view, and whose guest is the room
+pipe, as hello's is. Persona, circles and forum
 ([SOCIAL](SOCIAL.md)) are apps whose guests keep data and serve one another.
 
 Hello is an `app.json` and a page:
@@ -122,23 +123,22 @@ since it says nothing. To send, a guest calls `_net` (`netSend` in
 `assembly/guest-lib/net.js`); to draw, it answers the view, or calls its own module by
 name.
 
-`assembly/guest-lib/room-pipe.js` sets both, and is a guest whole. A frame on the wire is
-`[room 32][body]` under the app's first protocol, and the pipe reads the room and never
-the body:
+`assembly/guest-lib/room-pipe.js` sets both, and is a guest whole. On the wire a message is
+`{ room, msg }` under the app's first protocol. The pipe reads the room, and `msg`, an
+object, is the view's:
 
 | What the view asks (`ui`) | |
 | --- | --- |
-| `{ room, body }` cast | The frame goes to every linked member of the room. |
-| `{ room, to, body }` tell | The frame goes to one member of the room. |
+| `{ room, msg }` cast | It goes to every linked member of the room. |
+| `{ room, to, msg }` tell | It goes to one member of the room. |
 
 | What it renders | |
 | --- | --- |
 | `{ type: "context", ... }` | The node's context (`context.js`). |
-| `{ type: "frame", from, room, body }` | A peer's frame, passed on only if its sender is a member of the room it names. |
+| `{ type: "frame", from, room, msg }` | A peer's message, passed on only if its sender is a member of the room it names. It stays in `msg`, so a peer can send nothing that passes for another render. |
 
 An app that needs more than the pipe lists a guest file of its own behind it and sets
-`guest.peer` or `guest.view` again, handing the rest to `pipePeer` and `pipeView`. Jam's
-does: it hashes a block of audio on its way in, and answers one more ask.
+`guest.peer` or `guest.view` again, handing the rest to the pipe's.
 
 A peer's frame is a request or a one-way frame, as its sender sent it (`netSend` with or
 without `reply`). The answer to a request is the reply: it goes back to the asking peer,
@@ -146,8 +146,7 @@ and the view never sees it. The answer to a one-way frame reaches nobody else, s
 hands it to the view as render bytes (seedkernel's `onInbound` says which it was). So an app
 asks a peer with a request and gets the answer back in the same call, and tells its view of
 a peer's news by answering a one-way frame. Asking its own guest is another matter: what a
-guest answers the `ui` op goes back to the call the view made, which is how jam's view
-learns what a block is called.
+guest answers the `ui` op goes back to the call the view made.
 
 The **context** is UTF-8 JSON, with every key and room id in lowercase hex and every list
 in order, so the same context is always the same bytes. A guest reads it with the op-frame
@@ -263,9 +262,9 @@ object, with `toHex`, `fromHex` and `concat` beside it:
 | `app.contact(peer)` | Make a peer a contact. |
 | `app.keysOf(seeds)` | A promise of the public node keys those seeds give. |
 | `app.boot(seed, note)` | Ask to restart the browser as the node `seed` gives, or with `null` as its own key. |
-| `app.cast(room, ...parts)` | With the room pipe: a frame to every linked member of a room. |
-| `app.tell(room, to, ...parts)` | With the room pipe: a frame to one member of it. |
-| `app.onFrame(fn)` | With the room pipe: `fn(from, room, body)` for a peer's frame, its `{ type: "frame" }` render. |
+| `app.cast(room, msg)` | With the room pipe: an object to every linked member of a room. |
+| `app.tell(room, to, msg)` | With the room pipe: an object to one member of it. |
+| `app.onFrame(fn)` | With the room pipe: `fn(from, room, msg)` for a peer's message, its `{ type: "frame" }` render. |
 
 Rooms and peers are named by id in hex, as the context names them.
 

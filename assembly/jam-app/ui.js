@@ -5,13 +5,11 @@
 // with nothing to show for it. This file is what a person sees and hears of one, and what
 // only a listener does: fetching the audio the room is playing, and sounding it.
 //
-// With the shell (browser/app-api.js) and with this app's guest, through view-lib/app.js,
-// which the page names first. Beside what room.js asks of the guest:
+// With the shell (browser/app-api.js), through view-lib/app.js, which the page names first.
+// Beside what room.js does with it:
 //   app.ready()                    this view is listening
 //   app.conv({ room })             the room open, which a call is then with
 //   app.onContext                  the node's context
-//   app.onFrame                    a peer's frame, from someone in its room; a block comes
-//                                  as [4][id 32][bytes], under the id our guest gave it
 //
 // PLAYING is the room's, and listening is each node's own. `play` says which track, from
 // where, and whether it is running. A node that has tuned in asks for the piece the room
@@ -21,8 +19,8 @@
 // starts once what it holds, and what is still arriving, will carry it through.
 //
 // A LIBRARY is a member's, and this view is how a person looks through one: it asks for the
-// titles that match what was typed (FIND), shows the ones it is told of (FOUND), and asks
-// for one to be put in the room's list (PICK), to be played like any other track.
+// titles that match what was typed (`find`), shows the ones it is told of (`found`), and asks
+// for one to be put in the room's list (`pick`), to be played like any other track.
 /** How far ahead of where it is sounding a node keeps its track decoded, in seconds. */
 const AHEAD_S = 8;
 /** The least of its track a node holds ahead of the room before it starts sounding, in
@@ -347,12 +345,14 @@ function pump() {
     asks.set(peer, [...(asks.get(peer) ?? []), id]);
     free--;
   }
-  for (const [peer, ids] of asks) app.tell(room.id, peer, [WANT], fromHex(ids.join("")));
+  for (const [peer, want] of asks) app.tell(room.id, peer, { want });
 }
 
-/** A block a peer sent, named by our own guest. Kept if a track in a room here lists it,
- *  which is every block this node asks for. */
-function onBlock(from, id, bytes) {
+/** A block a peer sent, filed under the hash of its bytes rather than what it was asked for
+ *  as. Kept if a track in a room here lists it, which is every block this node asks for. */
+async function onBlock(_, from, bytes) {
+  if (!(bytes instanceof Uint8Array)) return;
+  const id = await hashOf(bytes);
   if (store.has(id) || ![...rooms.values()].some((room) => room.blocks.has(id))) return;
   const w = pending.get(id);
   pending.delete(id);
@@ -373,7 +373,7 @@ function onBlock(from, id, bytes) {
     for (const t of room.tracks.values()) {
       if (t.blocks && !t.gone && !t.told && (w ? t === w.t : t.head === id || t.blocks.includes(id)) && whole(t)) {
         t.told = true;
-        castDoc(room, { have: [t.id] });
+        app.cast(room.id, { doc: { have: [t.id] } });
       }
     }
   }
@@ -385,8 +385,8 @@ function onBlock(from, id, bytes) {
 }
 
 /** A peer does not have blocks it was asked for: it is not a holder of those tracks. */
-function onNack(room, from, ids) {
-  for (const id of ids) {
+function onLacks(room, from, ids) {
+  for (const id of listOf(ids, MAX.blocks)) {
     const w = pending.get(id);
     if (!w || w.peer !== from) continue;
     pending.delete(id);
@@ -958,7 +958,7 @@ function openRoom(room) {
 // A member with more music than a list is for says how many titles it has (`library`,
 // room.js), and the list's Library button opens it in the list's place: a field to type
 // in, and the titles that match what is typed, each to be played now or put at the list's
-// end. Either is asked of the member whose library it is (PICK), which adds the track
+// end. Either is asked of the member whose library it is (`pick`), which adds the track
 // itself: this node hears of it as it does of any track, and knows it by the id it chose.
 
 /** The library open, or null: whose it is, what was typed, and the titles heard so far of
@@ -980,7 +980,7 @@ const folderOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
 /** Ask the open library for the titles that match what was typed, from the `from`th on. */
 function askLibrary(from) {
-  tellJson(shelf.room, shelf.peer, FIND, { q: shelf.q, from });
+  app.tell(shelf.room.id, shelf.peer, { find: { q: shelf.q, from } });
 }
 
 function openLibrary(room, peer) {
@@ -999,7 +999,7 @@ function closeLibrary() {
  *  library's, for what is typed now, and goes on from the titles already here. An answer
  *  that adds none is the end of them, whatever it says of how many there are. */
 function onFound(room, from, found) {
-  if (!shelf || shelf.room !== room || shelf.peer !== from || !found) return;
+  if (!shelf || shelf.room !== room || shelf.peer !== from) return;
   if (found.q !== shelf.q || found.from !== shelf.titles.length) return;
   const had = shelf.titles.length;
   for (const t of listOf(found.titles, 200)) {
@@ -1017,7 +1017,7 @@ function pickTitle(title, play) {
   if (play) tuneIn();
   const id = randomHex(8);
   picks.set(id, { room, peer, path: title.path, play });
-  tellJson(room, peer, PICK, { path: title.path, id });
+  app.tell(room.id, peer, { pick: { path: title.path, id } });
   drawSoon();
 }
 
@@ -1033,7 +1033,7 @@ function onPicked(room, id) {
 
 /** A library did not add a title it was asked for, and says why. */
 function onMiss(room, from, miss) {
-  const p = miss ? picks.get(miss.id) : undefined;
+  const p = picks.get(miss.id);
   if (!p || p.room !== room || p.peer !== from) return;
   picks.delete(miss.id);
   const why = typeof miss.why === "string" && miss.why !== "" ? miss.why.slice(0, 200) : "its library could not add it";
@@ -1213,23 +1213,11 @@ function onContext(ctx) {
   pump();
 }
 
-/** A peer's frame, from a member of the room it names: [type u8][body]. What every member
- *  answers is room.js's. A listener is also told that a block is not to be had, and what
- *  a library holds. */
-function onFrame(from, id, frame) {
-  const room = rooms.get(id);
-  if (!room || frame.length < 1) return;
-  const body = frame.subarray(1);
-  if (frame[0] === BLOCK && body.length >= 32) {
-    onBlock(from, toHex(body.subarray(0, 32)), body.subarray(32));
-  } else if (frame[0] === NACK) onNack(room, from, idsOf(body));
-  else if (frame[0] === FOUND) onFound(room, from, jsonOf(body));
-  else if (frame[0] === MISS) onMiss(room, from, jsonOf(body));
-  else memberFrame(room, from, frame);
-}
+// What a listener hears beside what every member does (room.js): a block, that one is not to
+// be had, and what a library says.
+Object.assign(hears, { block: onBlock, lacks: onLacks, found: onFound, miss: onMiss });
 
 app.onContext(onContext);
-app.onFrame(onFrame);
 
 // ── what the user does ──────────────────────────────────────────────────
 form.addEventListener("submit", (e) => {

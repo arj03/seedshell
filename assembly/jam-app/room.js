@@ -5,21 +5,21 @@
 //
 // Plain script, put behind formats.js and the door to the app's own guest, which a view is
 // given by assembly/view-lib/app.js and a head by node/shell.mjs:
-//   app.cast(room, ...)            a frame to every linked member of a room
-//   app.tell(room, to, ...)        a frame to one member of it
-//   app.call({ hash: bytes })      what a block of these bytes is called, answered { id }
-// The guest is guest-lib/room-pipe.js, and what jam's guest.js adds to it.
+//   app.cast(room, msg)            a message to every linked member of a room
+//   app.tell(room, to, msg)        a message to one member of it
+//   app.onFrame                    a peer's, from someone in its room
+// The guest is the room pipe, guest-lib/room-pipe.js.
 //
-// A FRAME names its room, which is the pipe's to read, and then is [type u8][body]. One
-// carries what the room agrees on, three move audio, and four are about a library:
-//   1 DOC    JSON, a part of the room's state (below), or all of it
-//   2 WANT   block ids, 32 bytes each: send me these
-//   3 NACK   block ids: I do not have these
-//   4 BLOCK  the bytes of one block
-//   5 FIND   JSON { q, from }: the titles in your library that match these words
-//   6 FOUND  JSON { q, from, total, titles: [{ path, size }] }: these, of that many
-//   7 PICK   JSON { path, id }: put this title in the room's list, as the track `id`
-//   8 MISS   JSON { id, why }: it was not put there, and why
+// A MESSAGE is an object whose key says what it is. One carries what the room agrees on,
+// three move audio, and four are about a library:
+//   { doc }                        a part of the room's state (below), or all of it
+//   { want: [id] }                 send me these blocks
+//   { lacks: [id] }                I do not have these
+//   { block: bytes }               one block
+//   { find: { q, from } }          the titles in your library that match these words
+//   { found: { q, from, total, titles: [{ path, size }] } }    these, of that many
+//   { pick: { path, id } }         put this title in the room's list, as the track `id`
+//   { miss: { id, why } }          it was not put there, and why
 //
 // THE ROOM'S STATE is one document, and every change to it is a smaller document of the
 // same shape, merged the same way whoever it comes from and however often:
@@ -46,16 +46,15 @@
 // a block, named by the SHA-256 of its bytes. A track lists its blocks, how many samples
 // each holds (`lens`), the block every piece is decoded behind (`head`), and for Ogg Vorbis
 // how much of the piece before goes in front of each when it is decoded (`pre`). So a block
-// needs no trust in who sent it: our guest hashes what arrives, and one that is not the
+// needs no trust in who sent it: what arrives is hashed here, and one that is not the
 // block asked for is not kept. Whoever added a track serves it from the file on disk, and
 // everyone who has fetched a track serves it too.
 //
 // A LIBRARY is more music than a list is for: files a node has and no room has heard of,
 // each a title, named by its path among them. A member asks a node what its library holds
-// (FIND), a page at a time, and picks a title out of it (PICK). The node that has the file
+// (`find`), a page at a time, and picks a title out of it (`pick`). The node that has the file
 // cuts it as any added file is cut, and puts it in the room's list as a track of its own,
 // under the id the picker chose, which is how the picker knows it when it comes.
-const DOC = 1, WANT = 2, NACK = 3, BLOCK = 4, FIND = 5, FOUND = 6, PICK = 7, MISS = 8;
 
 /** The largest file taken. */
 const MAX_FILE_BYTES = 512 * 1024 * 1024;
@@ -70,22 +69,9 @@ const DOC_CHARS = 200000;
 const MAX = { msgs: 300, text: 2000, tracks: 500, blocks: 4096, title: 160, emoji: 24, emojis: 40, path: 1024 };
 
 // ── bytes ───────────────────────────────────────────────────────────────
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-/** Block ids as they ride in a WANT or a NACK, back to hex. */
-function idsOf(body) {
-  const out = [];
-  for (let o = 0; o + 32 <= body.length; o += 32) out.push(toHex(body.subarray(o, o + 32)));
-  return out;
-}
 const randomHex = (bytes) => toHex(crypto.getRandomValues(new Uint8Array(bytes)));
-/** What a frame that rides as JSON says, or null for one that says nothing readable. */
-function jsonOf(body) {
-  try {
-    const said = JSON.parse(dec.decode(body));
-    return said && typeof said === "object" ? said : null;
-  } catch { return null; }
-}
+/** What a block of `bytes` is called: their SHA-256, in hex. */
+const hashOf = async (bytes) => toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 
 // What a peer sends is read as what it claims to be only once it has that shape.
 const isHex = (v, bytes) => typeof v === "string" && v.length === bytes * 2 && /^[0-9a-f]*$/.test(v);
@@ -100,16 +86,6 @@ const leafOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]+$
 function fmtSize(n) {
   return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 }
-
-// ── our guest ───────────────────────────────────────────────────────────
-const castDoc = (room, doc) => app.cast(room.id, [DOC], enc.encode(JSON.stringify(doc)));
-/** Tell one member what rides as JSON: a document, or a word about a library. */
-const tellJson = (room, to, type, said) => app.tell(room.id, to, [type], enc.encode(JSON.stringify(said)));
-const tellDoc = (room, to, doc) => tellJson(room, to, DOC, doc);
-
-/** What a block of `bytes` is called. Our guest's to say, so the program in front of it and
- *  the guest never name one block two ways. */
-const hashOf = (bytes) => app.call({ hash: bytes }).then((a) => toHex(a.id));
 
 // ── who, and where ──────────────────────────────────────────────────────
 // All of it the shell's, heard in the context: this node's key and nick, who is linked, and
@@ -351,7 +327,7 @@ function stateDocs(room) {
 /** Make a change of this node's own: here first, then to the room. */
 function apply(room, doc) {
   jam.changed(room, merge(room, doc));
-  castDoc(room, doc);
+  app.cast(room.id, { doc });
 }
 
 /** A peer's document. What it says of the room is merged; what it says of itself is kept
@@ -374,7 +350,7 @@ function onDoc(room, from, doc) {
   }
   jam.changed(room, changed, from);
   if (doc.hello === true) {
-    for (const d of stateDocs(room)) tellDoc(room, from, d);
+    for (const d of stateDocs(room)) app.tell(room.id, from, { doc: d });
     // It runs this app after all, so it is worth asking again.
     if (peer && !peer.synced) { peer.tries = 0; greet(room); }
   }
@@ -388,7 +364,7 @@ function greet(room) {
     if (peer.synced || peer.tries >= HELLO_TRIES || now - peer.asked < HELLO_RETRY_MS) continue;
     peer.asked = now;
     peer.tries++;
-    tellDoc(room, id, { hello: true });
+    app.tell(room.id, id, { doc: { hello: true } });
   }
 }
 
@@ -474,8 +450,7 @@ async function cutFile(file, { progress = () => {}, proves = async () => {} } = 
   if (ix.cuts.length > MAX.blocks) throw new Error("it is too long");
   await proves(ix);
   const head = { id: await hashOf(ix.head), part: new Blob([ix.head]) };
-  // Several pieces at once, each read and named in its own place, so one waits on no other's
-  // round trip to the guest.
+  // Several pieces at once, each read and named in its own place, so one waits on no other.
   const pieces = new Array(ix.cuts.length);
   let next = 0, done = 0;
   const nameNext = async () => {
@@ -518,15 +493,15 @@ async function addTrack(room, id, file, name, how) {
 /** Send a member the blocks it asked for, of the ones a track in this room lists: all read
  *  at once, and sent in the order asked. */
 async function serve(room, from, ids) {
-  const asked = ids.slice(0, 16);
+  const asked = listOf(ids, 16);
   const read = await Promise.all(asked.map(async (id) => {
     const blob = room.blocks.has(id) ? store.get(id) : undefined;
     try { return blob ? new Uint8Array(await blob.arrayBuffer()) : null; }
     catch { return null; }   // its file can no longer be read
   }));
   const lacking = asked.filter((id, i) => !read[i]);
-  for (const bytes of read) if (bytes) app.tell(room.id, from, [BLOCK], bytes);
-  if (lacking.length > 0) app.tell(room.id, from, [NACK], fromHex(lacking.join("")));
+  for (const block of read) if (block) app.tell(room.id, from, { block });
+  if (lacking.length > 0) app.tell(room.id, from, { lacks: lacking });
 }
 
 // ── what the shell hands us ─────────────────────────────────────────────
@@ -569,13 +544,11 @@ function memberContext(ctx) {
   return { joined, left };
 }
 
-/** A peer's frame of a kind every member answers: a part of the room's state, or a want.
- *  The rest are for whatever is in front: a view fetches audio and asks a library, and a
- *  node with a library answers for it. */
-function memberFrame(room, from, frame) {
-  const body = frame.subarray(1);
-  if (frame[0] === DOC) {
-    const doc = jsonOf(body);
-    if (doc) onDoc(room, from, doc);
-  } else if (frame[0] === WANT) void serve(room, from, idsOf(body));
-}
+/** What is done with a peer's message, by its key: fn(room, from, what it says). Every member
+ *  answers these two. The program in front adds its own: a view fetches audio and asks a
+ *  library, and a node with a library answers for it. */
+const hears = { doc: onDoc, want: serve };
+app.onFrame((from, id, msg) => {
+  const room = rooms.get(id);
+  for (const key in hears) if (room && msg[key] != null) void hears[key](room, from, msg[key]);
+});

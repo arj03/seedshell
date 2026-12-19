@@ -6,14 +6,14 @@
 // is that member's to serve, and theirs who have played it.
 //
 // What it adds is its LIBRARY: every title it was handed, of which a room has heard only
-// how many there are. A member asks which match what someone typed (FIND) and is told a
-// page of them (FOUND), and asks for one to be put in its room's list (PICK). The radio
+// how many there are. A member asks which match what someone typed (`find`) and is told a
+// page of them (`found`), and asks for one to be put in its room's list (`pick`). The radio
 // cuts that file as jam's view cuts one a person adds, and adds the track as its own,
-// under the id the picker chose; one it cannot add it says so of (MISS).
+// under the id the picker chose; one it cannot add it says so of (`miss`).
 //
 // Plain script, the head of radio-app's bundle, which has no view: a headless shell
 // (node/shell.mjs) runs it behind jam-app/formats.js and jam-app/room.js, with the door to
-// the bundle's guest, which is jam's, and with the one thing the radio is handed:
+// the bundle's guest, the room pipe as jam's is, and with the one thing the radio is handed:
 //
 //   music.titles()     the library, [{ path, size }]: each title by its path in it
 //   music.open(path)   that title's file: its `size`, and any `slice(start, end)` of it,
@@ -31,7 +31,7 @@
 // Peers are strangers. A path a peer names is looked up among the titles and never opened
 // as it stands, and the titles waiting to be cut are few, since cutting one reads all of it.
 
-/** How many titles one FOUND carries. */
+/** How many titles one `found` carries. */
 const PAGE = 50;
 /** The titles that may be waiting to be cut at once. A pick past that is turned down. */
 const MAX_WAITING = 32;
@@ -56,10 +56,10 @@ function onFind(room, from, ask) {
   const start = isCount(ask.from) ? ask.from : 0;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const found = words.length === 0 ? titles : titles.filter((t) => words.every((word) => t.lower.includes(word)));
-  tellJson(room, from, FOUND, {
+  app.tell(room.id, from, { found: {
     q, from: start, total: found.length,
     titles: found.slice(start, start + PAGE).map(({ path, size }) => ({ path, size })),
-  });
+  } });
 }
 
 /** A member asks for a title in its room's list, as the track `id`. Titles are cut one at
@@ -68,7 +68,7 @@ let cutting = Promise.resolve();
 let waiting = 0;
 function onPick(room, from, ask) {
   if (!isHex(ask.id, 8) || typeof ask.path !== "string") return;
-  const miss = (why) => tellJson(room, from, MISS, { id: ask.id, why });
+  const miss = (why) => app.tell(room.id, from, { miss: { id: ask.id, why } });
   const title = byPath.get(ask.path);
   if (!title) { miss("it is not in this library"); return; }
   if (room.tracks.has(ask.id)) return;   // asked for twice
@@ -103,7 +103,7 @@ function reclaim(room, t) {
   store.set(t.head, block(t.head, (c) => c.head));
   t.blocks.forEach((id, i) => store.set(id, block(id, (c) => c.pieces[i])));
   say(room, `holds ${t.title} again, from ${title.path}`);
-  castDoc(room, { have: [t.id] });
+  app.cast(room.id, { doc: { have: [t.id] } });
 }
 
 /** What a person watching the radio is told of a room: what was added, and what is on. A
@@ -125,15 +125,8 @@ app.onContext((ctx) => {
   for (const room of left) say(room, "the radio has left this room");
 });
 
-/** A peer's frame, from a member of the room it names. What any member answers is
- *  room.js's; the two a library answers are here. */
-app.onFrame((from, id, frame) => {
-  const room = rooms.get(id);
-  if (!room || frame.length < 1) return;
-  if (frame[0] !== FIND && frame[0] !== PICK) { memberFrame(room, from, frame); return; }
-  const ask = jsonOf(frame.subarray(1));
-  if (ask) (frame[0] === FIND ? onFind : onPick)(room, from, ask);
-});
+// What a library answers, beside what every member does (room.js).
+Object.assign(hears, { find: onFind, pick: onPick });
 
 // What only time changes: a peer that never answered, and a track that ran out.
 setInterval(() => {
@@ -155,7 +148,7 @@ music.titles().then((found) => {
   jam.library = titles.length;
   console.log(`the library holds ${titles.length} title${titles.length === 1 ? "" : "s"}`);
   for (const room of rooms.values()) {
-    castDoc(room, { library: jam.library });
+    app.cast(room.id, { doc: { library: jam.library } });
     for (const t of room.tracks.values()) if (t.blocks && !whole(t)) reclaim(room, t);
   }
 }, (err) => console.log(`the library could not be read: ${err.message}`));

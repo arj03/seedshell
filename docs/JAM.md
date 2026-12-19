@@ -10,27 +10,25 @@ together. It follows [seedstore](https://github.com/arj03/seedstore)'s split int
 planes: small frames that say what the room agrees on, and blocks of audio that are named
 by their hash and so need no trust in whoever sent them.
 
-**A frame** is the room pipe's, `[room 32][type u8][body]`, under the protocol id `jam`.
+**A message** is the room pipe's, under the protocol id `jam`: an object whose key says what
+it is, in which a value may be bytes.
 
-| `type` | Body | For |
-| --- | --- | --- |
-| `1` DOC | JSON | A part of the room's state, or all of it |
-| `2` WANT | block ids, 32 bytes each | Send me these blocks |
-| `3` NACK | block ids | I do not have these |
-| `4` BLOCK | the bytes of one block | A block that was asked for |
-| `5` FIND | JSON `{ q, from }` | The titles in your library that match these words |
-| `6` FOUND | JSON `{ q, from, total, titles }` | These, of that many |
-| `7` PICK | JSON `{ path, id }` | Put this title in the room's list, as the track `id` |
-| `8` MISS | JSON `{ id, why }` | It was not put there, and why |
+| Message | For |
+| --- | --- |
+| `{ doc }` | A part of the room's state, or all of it |
+| `{ want: [id] }` | Send me these blocks |
+| `{ lacks: [id] }` | I do not have these |
+| `{ block: bytes }` | A block that was asked for |
+| `{ find: { q, from } }` | The titles in your library that match these words |
+| `{ found: { q, from, total, titles } }` | These, of that many |
+| `{ pick: { path, id } }` | Put this title in the room's list, as the track `id` |
+| `{ miss: { id, why } }` | It was not put there, and why |
 
-**The guest** is the room pipe (`guest-lib/room-pipe.js`), which reads the room of every
-frame: one its view *casts* goes to the linked members of the frame's room, one it *tells*
-goes to a single member, and a peer's frame is passed to the view only if its sender is a
-member of that room. `jam-app/guest.js` adds what a block is called. A BLOCK is hashed
-on the way in, so the body it passes on (`[4][id 32][bytes]`) carries the id this
-node's own guest gave those bytes, never the one the sender claimed. The view also asks it
-to name the blocks of a file being added (`{ hash: bytes }`, answered `{ id }`), so the two
-never name a block two ways.
+**The guest** is the room pipe (`guest-lib/room-pipe.js`), and nothing more: what the view
+*casts* goes to the linked members of a room, what it *tells* goes to one of them, and a
+peer's message is passed to the view only if its sender is a member of the room it names. A
+block is hashed by whoever gets it (`hashOf`, `room.js`), and filed under that, never under
+the id it was asked for by.
 
 **A member** of a room is `jam-app/room.js`: what the room agrees on, who else is jamming
 there, and the audio this node holds for it, with nothing drawn or sounded. The view
@@ -120,11 +118,11 @@ it yet, so that the others have its opening by the time it sounds.
 **A library** is more music than a list is for: files a member has that no room has heard
 of, each a *title*, named by its path among them. A member that has one says how many
 titles it holds, and the list's **Library** button opens it in the list's place. What is
-typed there is asked of that member (FIND), which answers a page of the titles whose path
-holds every word (FOUND). Playing one, or adding it to the list, is asked of it too (PICK),
+typed there is asked of that member (`find`), which answers a page of the titles whose path
+holds every word (`found`). Playing one, or adding it to the list, is asked of it too (`pick`),
 with an id the asker chose: the member that has the file cuts it as any added file is cut,
 and adds the track to the room's list as its own, under that id, which is how the asker
-knows it when it comes. One it cannot add it says so of (MISS). Jam's view asks a library
+knows it when it comes. One it cannot add it says so of (`miss`). Jam's view asks a library
 and has none; the radio has one. The radio keeps nothing between runs, so for a track in
 the list it does not hold it takes a title of the size the track says its file was, and
 holds the track again at once. The file is cut when its audio is first asked for, and a
@@ -172,7 +170,7 @@ is the node's own program and is not confined. It reaches what it is handed besi
 door, which is how the radio's comes by a directory.
 
 **The radio app** (`assembly/radio-app/`) is a bundle of its own, under its own label,
-which claims `jam` and whose guest is jam's: it speaks jam's protocol as jam does, and on a
+which claims `jam` and whose guest is the room pipe, as jam's is: it speaks jam's protocol, and on a
 node it stands where jam would, since a claim has one holder. It has no view and no
 module. Its head (`head.js`) runs behind jam's `formats.js` and `room.js`, so it keeps a
 room the way a tab does: it answers a newcomer with the room's state, serves the audio it

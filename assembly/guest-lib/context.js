@@ -59,8 +59,7 @@ function linkedIn(room) {
  *  guest that waits for a peer's reply holds no queue meanwhile, and the peer's own request
  *  of this node gets in. An app that also serves other apps sets it in its `onApp` too.
  *
- *  Later files in an app's `guest` list can override or wrap these, as jam's does with
- *  room-pipe.js's. */
+ *  Later files in an app's `guest` list can override or wrap these. */
 const guest = {
   peer: () => null,
   view: () => null,

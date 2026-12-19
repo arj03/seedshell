@@ -2,8 +2,7 @@
   "app": "radio",
   "api": 3,
   "name": "Radio",
-  "version": "v1",
+  "version": "v2",
   "description": "a jam room's library: a directory of music, for the room to play",
-  "protocols": ["jam"],
-  "guest": ["../guest-lib/room-pipe.js", "../jam-app/guest.js"]
+  "protocols": ["jam"]
 }

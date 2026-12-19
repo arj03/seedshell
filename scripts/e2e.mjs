@@ -437,16 +437,16 @@ const jamAddFlac = (tab, name, seconds, rate = 44100) => jamPick(tab, name, `(${
  *  with 0 let it go again. This is the one place the test reaches inside a view, because
  *  nothing outside one can make a peer slow: it puts in place of the view's `app.tell`
  *  (assembly/view-lib/app.js) one that sends each block only when those before it have had
- *  their time on the wire. Jam tells a block as its type and then its bytes. */
+ *  their time on the wire. */
 const jamUplink = (tab, rate) => jam(tab, `(() => {
   const script = document.createElement("script");
   script.textContent = ${JSON.stringify(`(() => {
-    if (typeof app?.tell !== "function" || typeof BLOCK !== "number") throw new Error("jam's view has no tell to hold back");
+    if (typeof app?.tell !== "function" || typeof hears?.block !== "function") throw new Error("jam's view has no tell to hold back");
     const send = window.tellAtFullSpeed ??= app.tell;
     let line = Promise.resolve();
-    app.tell = ${rate} === 0 ? send : (room, to, type, body) => {
-      if (type[0] !== BLOCK) return send(room, to, type, body);
-      line = line.then(() => new Promise((sent) => setTimeout(sent, (body.length / ${rate}) * 1000))).then(() => send(room, to, type, body));
+    app.tell = ${rate} === 0 ? send : (room, to, msg) => {
+      if (!msg.block) return send(room, to, msg);
+      line = line.then(() => new Promise((sent) => setTimeout(sent, (msg.block.length / ${rate}) * 1000))).then(() => send(room, to, msg));
     };
     document.documentElement.dataset.uplink = "${rate}";
   })();`)};
@@ -833,7 +833,7 @@ try {
   //     with a view of its own, in the shell that until now hosted only chat
   for (const tab of [A, B]) {
     await drop(tab, "jam.skb");
-    await waitFor(`${tab.name}: jam installs beside chat`, async () => (await appShown(tab)) === "Jam v1" && (await frameCount(tab)) === 2);
+    await waitFor(`${tab.name}: jam installs beside chat`, async () => (await appShown(tab)) === "Jam v2" && (await frameCount(tab)) === 2);
     await page(tab, click("tab-app"));
   }
   const jamRow = await page(A, text("app-list"));
@@ -953,7 +953,7 @@ try {
   //     it added. It gets the chat, the reactions and the list back from B, and the music
   //     too: B fetched the track to play it, so B now serves it
   await clearKept(A, "Jam");
-  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v1");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2");
   await waitFor("A: the room's chat, reactions and list come back from B", async () => (await jamList(A)) === "second"
     && /shall we jam\?/.test(await jam(A, text("logs"))) && (await jam(A, chip)) === "👍1", 30000);
   await jamTrack(A, "second", "Play");
@@ -1097,7 +1097,7 @@ try {
   //     them from A, and so does the music the radio added. A track whose file was a tab's
   //     is gone with what the tab kept
   await clearKept(A, "Jam");
-  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v1");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2");
   await waitFor("A: the room's chat, reactions and list come back from the radio", async () =>
     (await jamList(A)) === "second | 02 Closing | 01 Opening" && /shall we jam\?/.test(await jam(A, text("logs"))) && (await jam(A, chip)) === "👍1", 30000);
   await waitFor("A: a track a tab added is nobody's to serve once the tabs are gone", async () =>
@@ -1135,7 +1135,7 @@ try {
   await waitFor("the radio holds the tracks it added again, from the same files", async () =>
     /holds 01 Opening again/.test(radioSaid.join("")) && /holds 02 Closing again/.test(radioSaid.join("")), 30000);
   await clearKept(A, "Jam");
-  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v1");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2");
   await waitFor("A: the list comes back from the radio", async () => (await jamList(A)) === "02 Closing | 01 Opening | second", 30000);
   await waitFor("A: what the radio added can be started again, and what nobody has cannot", async () =>
     (await jamPlayable(A, "01 Opening")) && !(await jamPlayable(A, "second")));

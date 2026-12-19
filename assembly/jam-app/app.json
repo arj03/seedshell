@@ -2,8 +2,7 @@
   "app": "jam",
   "api": 3,
   "name": "Jam",
-  "version": "v1",
+  "version": "v2",
   "description": "chat, emoji reactions and a playlist a room keeps and plays together",
-  "guest": ["../guest-lib/room-pipe.js", "guest.js"],
   "ui": "ui.html"
 }

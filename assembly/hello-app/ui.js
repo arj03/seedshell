@@ -2,7 +2,6 @@
 // guest, so its guest is the room pipe (assembly/guest-lib/room-pipe.js): what this view
 // casts reaches the linked members of a room, and a peer's frame reaches it only from a
 // member of the room it names. What a room has said is the view's to keep: here, shown.
-const enc = new TextEncoder(), dec = new TextDecoder();
 const log = document.getElementById("log");
 const form = document.getElementById("form");
 const msg = document.getElementById("msg");
@@ -19,12 +18,12 @@ app.onContext((c) => {
   ctx = c;
   msg.placeholder = ctx.rooms[0] ? `Say something to #${ctx.rooms[0].name}` : "Join a room on the Network tab";
 });
-app.onFrame((from, room, body) => show(room, from, dec.decode(body)));
+app.onFrame((from, room, msg) => show(room, from, msg.text));
 form.addEventListener("submit", (e) => {
   e.preventDefault();
   const room = ctx?.rooms[0]?.id;   // the first room this node is in
   if (!room || !msg.value) return;
-  app.cast(room, enc.encode(msg.value));
+  app.cast(room, { text: msg.value });
   show(room, ctx.me, msg.value);
   msg.value = "";
 });
