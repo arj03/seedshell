@@ -176,7 +176,7 @@ peer's nick out of the last one.
 
 The context does not say when another app's service has something new. The shell hides the
 views not in front and never loads one again, so a view that shows what other apps serve
-reads it again when it is shown (`onShown`, view-lib/view.js), as forum's overview does.
+reads it again when the shell says it is shown (`app.onShown`), as forum's overview does.
 
 ## 3. The view: `ui.html`
 
@@ -237,6 +237,7 @@ shell only via `postMessage`:
 | view → shell | `{ type: "call", id: integer, bytes: Uint8Array }` | Bytes for the app's own guest (its `ui` op). The shell does not read them. `id` is the view's to choose, and comes back on the answer. |
 | shell → view | `{ type: "answer", id, payload: Uint8Array }` | What the guest answered that call, which may be nothing. Every call is answered: one whose guest failed gets `{ type: "answer", id, error: string }` instead. |
 | shell → view | `{ type: "render", payload: Uint8Array }` | Render bytes the app's guest answered: to a peer's frame, or to the context. The shell does not read them: they are a message of view-lib's and guest-lib's (The guest). |
+| shell → view | `{ type: "shown" }` | The view is in front again: the App tab was opened with it as the active app. The shell hides a view and never loads it again, so this is all it hears of it. |
 | view → shell | `{ type: "conv", room?: hex, to?: hex }` | The conversation now open, a room or one peer, or neither for none. A call started from the shell is with it; an app that never says calls every linked peer. |
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
@@ -257,6 +258,7 @@ object, with `toHex`, `fromHex` and `concat` beside it:
 | `app.on(type, fn)` | `fn(msg)` for each render `{ type, ... }` of that type. |
 | `app.onContext(fn)` | `fn(ctx)` for the context. |
 | `app.onBoot(fn)` | `fn(note)` for the note this app kept with the seed the node booted from, as bytes. At once if it has come already. |
+| `app.onShown(fn)` | `fn()` each time the view is in front again. |
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open. |
 | `app.contact(peer)` | Make a peer a contact. |
 | `app.keysOf(seeds)` | A promise of the public node keys those seeds give. |

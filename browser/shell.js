@@ -88,6 +88,8 @@ function showTab(name) {
   }
   // Clear the tab's unread dot.
   tabs[name].btn.classList.remove("unread");
+  // Its view was only hidden, and is not loaded again: it is told that it is shown.
+  if (name === "app") appPanel.querySelector(".app-frame:not(.hidden)")?.contentWindow.postMessage({ type: "shown" }, "*");
 }
 for (const [k, t] of Object.entries(tabs)) {
   t.btn.addEventListener("click", () => showTab(k));

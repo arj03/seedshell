@@ -11,11 +11,6 @@ const el = (tag, props = {}, ...kids) => {
 const short = (h, n = 8) => (h ? h.slice(0, n) : "?");
 const notice = (text) => { $("notice").textContent = text ?? ""; };
 const run = (fn) => fn().catch((e) => notice(String(e.message || e)));
-/** Call `fn` each time the view is shown: the shell hides the views not in front, and never
- *  loads one again. */
-const onShown = (fn) => new IntersectionObserver((seen) => {
-  if (seen.at(-1).isIntersecting) fn();
-}).observe(document.body);
 /** Put `text` on the clipboard, from a click. A sandboxed view has no clipboard API, but it
  *  may still copy a selection. */
 function copyText(text) {

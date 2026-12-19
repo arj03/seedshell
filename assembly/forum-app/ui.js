@@ -515,7 +515,7 @@ $("reply").addEventListener("submit", (e) => {
 // guest has just taken, and whenever the view is shown. An open thread is left as it is.
 const refresh = () => { if (ctx && atOverview()) run(showThreads); };
 app.onContext((c) => { ctx = c; refresh(); });
-onShown(refresh);
+app.onShown(refresh);
 // A member's push changed a space, which the guest has taken.
 app.on("changed", (m) => {
   if (m.space !== space) return;

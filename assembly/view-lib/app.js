@@ -11,6 +11,7 @@
 //   app.onContext(fn)              fn(ctx): the node's context
 //   app.onBoot(fn)                 fn(note): the note this app kept with the seed the node
 //                                  booted from, as bytes; at once if already heard
+//   app.onShown(fn)                fn(): the view is in front again, after the shell hid it
 //   app.conv({ room } | { to })    which conversation is open (ids in hex), or none; calls
 //                                  started from the shell's call bar go there
 //   app.contact(peer)              ask the shell to make a known peer a contact
@@ -70,7 +71,7 @@ const app = (() => {
   const read = (b) => (b.length === 0 ? null : fromJson(b));
 
   /** Listeners: renders by their type. */
-  const heard = { types: new Map(), context: null, boot: null };
+  const heard = { types: new Map(), context: null, boot: null, shown: null };
   /** The last context, for `nameOf`. */
   let ctx = null;
   /** The boot note, once heard. It says how the node is now, not what just happened, so a
@@ -113,6 +114,7 @@ const app = (() => {
       else waiting.reject(new Error(String(msg.error ?? "the shell derived no keys")));
       return;
     }
+    if (msg.type === "shown") heard.shown?.();
     if (msg.type !== "render") return;
     const m = read(bytesOf(msg.payload));
     if (m?.type === "context") {
@@ -130,6 +132,7 @@ const app = (() => {
     on: (type, fn) => { heard.types.set(type, fn); },
     onContext: (fn) => { heard.context = fn; },
     onBoot: (fn) => { heard.boot = fn; if (bootNote) fn(bootNote); },
+    onShown: (fn) => { heard.shown = fn; },
     conv: (open = {}) => post({ type: "conv", room: open.room, to: open.to }),
     contact: (peer) => post({ type: "contact", peer }),
     nameOf: (key) => (key === ctx?.me ? ctx.nick : ctx?.nicks[key]) || key.slice(0, 8),

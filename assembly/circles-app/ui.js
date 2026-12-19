@@ -170,5 +170,5 @@ $("refresh").addEventListener("click", () => ask({ op: "refresh" }));
 app.onContext((c) => { ctx = c; ask({ op: "state" }); });
 app.on("state", (s) => run(() => show(s)));
 // A nick or a picture may have been set in Persona meanwhile.
-onShown(() => { if (ctx) ask({ op: "state" }); });
+app.onShown(() => { if (ctx) ask({ op: "state" }); });
 app.ready();
