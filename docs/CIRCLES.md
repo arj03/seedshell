@@ -154,19 +154,18 @@ In is computed from the owner outward until nothing changes. The admins are memb
 | A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
 | A member leaves | It kicks itself, and is out until a member accepts a new knock. As with a kick, a knock it made earlier that a member still holds, unaccepted, lets it back in if accepted. |
 | An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank; to keep them, the owner unmakes it first. |
-| The owner's key is stolen | The thief can post until the owner rotates and nodes learn of it. Once a node knows the owner's later epoch, it refuses anything new the old key signs; a close seals what was signed before. A node that has not yet learned still takes it. |
+| The owner's key is stolen | The thief can post until the owner rotates and nodes learn of it. Once a node knows the owner's later epoch, it refuses anything new the old key signs, and what the owner leaves out of what it signed before no longer counts. A node that has not yet learned still takes it. |
 | A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |
 | A writer signs two lanes of one length | A fork. A node keeps the one it saw first and refuses the other. |
 
 ## When a writer rotates
 
-**A rotated writer need do nothing of its own.** What its old key signed still checks, under
-that epoch's key. Its new node, syncing the circle back, starts a tree there under the new key
-that closes the old key's tree where it ends, even with no post (THREADSTORE.md, Keys and
-trees), and its next post goes in that tree. The circle reads a writer's posts from all its trees.
-Once a node knows a writer is at a later epoch, it refuses a new tree, post or knock signed at
-an earlier one; what was already accepted stays good as history, bounded by the close. A
-restored writer closes nothing until its user confirms what was found (PERSONA.md, Rotating).
+**A rotated writer need do nothing of its own.** Its new node, syncing the circle back, starts a
+tree there under the new key, with every post of the writer's signed again, even with no new
+one (THREADSTORE.md, Keys and trees), and its next post goes in that tree. Once a node knows a
+writer is at a later epoch, it refuses a new tree, post or knock signed at an earlier one. A
+restored writer signs nothing until its user confirms what was found (PERSONA.md, Rotating),
+and what they leave out then, a thief's, no longer counts: someone let in by it is out.
 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
 syncs a circle before it writes in it.
@@ -231,7 +230,7 @@ other member online.
 
 ## Storage
 
-In the app's own `fs` scope, beside threadstore's keys (`t.`, `tl.`, `tc.`, `d.`) for the
+In the app's own `fs` scope, beside threadstore's keys (`t.`, `tl.`, `d.`) for the
 lanes and blobstore's (`x.`, `xc.`, `xu.`) for their bodies:
 
 | Key | |

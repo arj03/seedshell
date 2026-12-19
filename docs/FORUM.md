@@ -136,7 +136,7 @@ authenticated.
 
 ## Storage
 
-In the app's own `fs` scope, beside threadstore's keys (`t.`, `tl.`, `tc.`, `d.`) and
+In the app's own `fs` scope, beside threadstore's keys (`t.`, `tl.`, `d.`) and
 blobstore's (`x.`, `xc.`, `xu.`):
 
 | Key | |

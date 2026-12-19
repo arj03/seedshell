@@ -208,18 +208,23 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
   await until(async () => (await status(again)).profile?.nick === "annie", 8000, "the profile back from the peer");
   assert.deepEqual((await status(again)).profile.picture, JPEG);
 
+  // Whoever has the old device takes another nick.
+  await setProfile(again, "mallory");
+  await until(async () => (await names(b))[a.me] === "mallory", 8000, "the thief's nick");
+
   // A new device moves the persona to the next epoch: it gets the profile back and signs it
-  // again with the new key, which the peer then names.
+  // again with the new key, but for the one left out, and the peer then names that key.
   const fresh = await personaNode("fresh", root, 1);
   await link(fresh, b);
   await fresh.context();
   assert.equal((await status(fresh)).state, "current");
   // It signs nothing until its user, shown what was found and who has the same, confirms it.
   const { profile, latest: [found] } = await status(fresh);
-  assert.deepEqual([profile.nick, profile.epoch, found.app], ["annie", 0, "persona"]);
+  assert.deepEqual([profile.nick, profile.epoch, found.app], ["mallory", 0, "persona"]);
+  assert.deepEqual([found.posts.length, found.whole], [3, true]);
   assert.deepEqual(found.peers, [{ peer: b.me, nick: "bob", theirs: found.mine }]);
   assert.match((await setProfile(fresh, "too soon")).error, /confirm your latest posts/);
-  const confirmed = fromJson(await fresh.ui("persona", toJson({ op: "confirm" })));
+  const confirmed = fromJson(await fresh.ui("persona", toJson({ op: "confirm", leftOut: [found.posts[2].id] })));
   assert.deepEqual([confirmed.ok, confirmed.latest], [true, null]);
   await until(async () => (await status(fresh)).profile?.epoch === 1, 8000, "the profile signed again at epoch 1");
   assert.equal((await status(fresh)).profile.nick, "annie");

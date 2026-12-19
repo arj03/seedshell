@@ -63,8 +63,8 @@ way a log's items make its top (THREADSTORE.md, The model). That Merkle root is 
                                       the circle's state, 32 bytes
 ```
 
-- **Every tree of a member counts,** one an earlier key signed too, which stays where it was
-  closed. A member who has written nothing has no tree, and no row.
+- **Every tree of a member that counts is in it:** one, but for a key that could not start over
+  (THREADSTORE.md). A member who has written nothing has no tree, and no row.
 - **Members converge on it.** Who is in follows from the lanes by a fixed rule (CIRCLES.md),
   so members who hold the same lanes work out the same members, and the same state.
 - **A fork comes to light by itself.** An author can show two groups two histories only until

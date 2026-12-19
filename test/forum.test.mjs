@@ -299,8 +299,11 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Moving", text: "New laptop soon." });
   await until(async () => (await titles(bob, roomSpace)).includes("Moving"), 8000, "bob reads ann");
 
-  // Ann's laptop is lost. Her phrase boots a new one at epoch 1, which rotates the persona
-  // and gets her forum tree back from Bob before it writes.
+  // Ann's laptop is stolen, and the thief writes as her. Her phrase boots a new one at epoch
+  // 1, which rotates the persona and gets her forum tree back from Bob before it writes.
+  await forum(ann, { op: "reply", space: roomSpace, thread, text: "Send money." });
+  await forum(ann, { op: "start", space: roomSpace, title: "Spam", text: "Buy." });
+  await until(async () => (await titles(bob, roomSpace)).includes("Spam"), 8000, "bob reads the thief");
   const fresh = await full("ann-new", root, 1);
   await link(fresh, bob);
   const room = { id: ROOM, name: "town", members: [fresh.me, bob.me] };
@@ -311,19 +314,22 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   await new Promise((r) => setTimeout(r, 300));
   const again = await forum(fresh, { op: "spaces" });
   assert.equal(again.me, annId);
-  // It may read, and writes once its user confirms what was found: the post, and Bob has it.
+  // It may read, and writes once its user confirms what was found, that Bob has too: the post,
+  // and the thief's two, which they leave out.
   const reply = () =>
     forum(fresh, { op: "reply", space: roomSpace, thread, text: "Got it. Same me." });
   await assert.rejects(reply(), /confirm your latest posts in the Persona app/);
   const { latest } = dec(await fresh.ui("persona", enc({ op: "status" })));
   const found = latest.find((l) => l.app === "forum");
   const [post] = (await forum(fresh, { op: "thread", space: roomSpace, thread })).posts;
-  assert.equal(found.at, post.time);
+  assert.deepEqual([found.posts.length, found.posts[0].time], [3, post.time]);
   assert.deepEqual(found.peers.map((p) => [p.peer, p.theirs]), [[bob.me, found.mine]]);
-  await fresh.ui("persona", enc({ op: "confirm" }));
+  await fresh.ui("persona", enc({ op: "confirm", leftOut: found.posts.slice(1).map((p) => p.id) }));
   await reply();
-  await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the new device's post");
-  const posts = (await forum(bob, { op: "thread", space: roomSpace, thread })).posts;
+  const read = async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts;
+  await until(async () => (await read()).at(-1).text === "Got it. Same me.", 8000, "bob gets the new device's post");
+  const posts = await read();
+  assert.deepEqual(await titles(bob, roomSpace), ["Moving"], "and the thief's thread is gone");
   assert.deepEqual(posts.map((p) => p.author), [annId, annId], "both posts are the persona's");
 });
 

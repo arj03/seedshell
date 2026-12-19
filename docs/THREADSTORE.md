@@ -48,49 +48,52 @@ update has no time, so threads are in order of age within one tree's log, and on
 Where keys come from, and how and why they change, is not threadstore's. A root names its key
 with `ref`, 4 bytes that mean nothing here, and threadstore asks the application's `names`:
 
-- `self()`: this node's author, and the `ref` and public key it signs with, and `held`, why
-  it may not sign yet, if it may not;
-- `compared({ context, peer, theirs, mine, at })`: told, while `held`, how many updates a peer
-  has of this author's trees, how many are here, and when the newest post here was;
+- `self()`: this node's author, and the `ref` and public key it signs with; `held`, why it may
+  not sign yet, if it may not; and `leftOut`, the ids in hex of the posts under an earlier key
+  that the author does not take as theirs;
+- `compared({ context, peer, theirs, mine, at, posts, whole })`: told, while `held`, how many
+  updates a peer has of this author's trees, how many are here, and when the newest post here
+  was; and of the trees of earlier keys, the `posts` here, `{ id, time }` in the order they
+  were signed, and whether they are all those have;
 - `keyOf(author, ref, peer)`: that public key, or none, with the peer that sent the root, in
   case it has to be asked;
 - `admit(author, ref, peer)`: whether `ref` is the author's current epoch, to refuse a retired
   key's new roots, with the peer that sent the root if the author's log has to be asked of it;
 - `after(author, a, b)`: whether key `a` came after key `b`. It is asked about roots only.
 
-**A new key starts a new tree** beside the old ones; nothing a key signed is replaced by what
-another signs. A new tree's root may **close** one earlier tree of the same author: it names
-that tree's key and the count and top it ended at, and every later root of the new tree says
-the same. The author's node closes the latest tree it holds under an earlier key. A reader
-that holds the close takes no root of the closed tree but the one it closed at, from anyone:
-not one past it, nor one before it that the reader does not hold already, which a thief could
-sign from where the reader's copy ends. So **a stolen old key can add nothing** once its
-owner's new tree is known, and what it signed before stays good. A root may close only a
-key that `after` puts before its own, so an old key cannot close a new one.
+**A new key starts over.** Its tree in a context begins with every post the author takes as
+theirs from the keys before, signed again, and from then on no earlier key's tree counts
+there. The posts go in as they are: a post's id has the author in it and not the key, so
+replies, edits and bodies still go by it. Every reader that takes the new tree lets go of the
+earlier ones, and takes and serves them no more; what it kept of them stays on disk, unread.
+It costs a reader the author's posts in that context once more, 141 bytes each, without their
+bodies.
+
+**The author may leave posts out then,** those a thief signed, and they go for everyone who
+takes the new tree, one who had them too. Only a new key can do this, and only once: the first
+root of its tree says that it starts over, and every later one must say the same.
+
+**It waits until the old posts are all here,** each log and lane to its end, as the author's
+device gets them back from its peers: one it did not have would go for everyone. Where some
+are missing, the author writes in a new tree beside the old ones, which those who have them
+keep. But where they left a post out it starts over with what is here, so the application
+should say when some are missing (`compared`).
 
 **A retired key makes no new state.** The driver asks `names.admit(author, root.ref, peer)`
 before taking a new root: once a reader knows an author's later epoch, it refuses a new root at
-an earlier ref, even before a close names it and in a context the later key never writes in. A
-reader that is the author itself may take its own old-epoch trees back to recover them;
-otherwise old-epoch data is taken as history only at the count and top a later key's close
-names, the seal of what the new key inherits.
-
-**An author seals what it takes back.** After each sync, a node that holds its own tree under
-an earlier key in a context, and none under its current key, starts one with no posts, whose
-root closes the old tree where it ends. So a context the author never writes in again still
-has its old history sealed, and a reader new to it takes that history from anyone.
+an earlier ref, also in a context the later key has not started over in. So **a stolen old key
+can add nothing**. A reader that is the author itself may take its own old-epoch trees back, to
+start over with them.
 
 **A restored author is held first.** It has only what the peers it meets have, and the first
-may be behind: sealed there, or written on from there, the later posts would be lost. So
-while `self()` says `held`, nothing is signed, neither a post nor a seal, and what is synced
-is compared with each peer's `LIST`. The next sync once it is not held seals the old tree.
+may be behind: started over there, or written on from there, the later posts would be lost. So
+while `self()` says `held`, nothing is signed, and what is synced is compared with each peer's
+`LIST`. The next sync once it is not held starts over.
 
-**A seal vouches only for what the new key has seen.** Posts the old key made that no peer
-the new node synced from held are past the close: a reader that holds them keeps them, and a
-reader new to them never takes them. That is the price of refusing a stolen key. Nothing
-proves when the old key signed, so a post past the close may be a thief's, made after the
-move; a seal moved on to take it would vouch for whatever a peer served. A planned move,
-synced from the old device, leaves nothing past it.
+**A new key vouches only for what it has seen.** Posts the old key made that no peer the new
+node synced from had, nor its logs showed, are gone once it starts over. That is the price of
+refusing a stolen key: nothing proves when the old key signed, so such a post may be a
+thief's, made after the move. A planned move, synced from the old device, leaves none.
 
 ## What a peer can be trusted for
 
@@ -115,7 +118,7 @@ All integers are big-endian, and H is SHA-256.
 | Update | `thread 32 \| lane count u32 \| lane top 32`, 68 bytes. |
 | Log tree | An update's leaf is `H(0x00 ‖ update)`, and a post's is its id, a hash of all of it already; a branch is `H(0x01 ‖ left ‖ right)`, whose 65 bytes hashed are not an id's 173. The left branch of n leaves has the largest power of two below n. |
 | Peaks, top | The peaks of n items are the roots of the full subtrees for the 1 bits of n, largest first. The top folds them from the right: `H(0x01 ‖ peak ‖ top of those after)`. |
-| Root | `author 32 \| ref u32 \| count u32 \| top 32 \| closes: ref u32, count u32, top 32`, 112 bytes, then the 3,373-byte hybrid signature. A closed count of 0 closes nothing. |
+| Root | `author 32 \| ref u32 \| count u32 \| top 32 \| over u8 \| unused 39`, 112 bytes, then the 3,373-byte hybrid signature. `over` is 1 in a tree that starts over, and 0 in any other. |
 | What a root signs | `"threadstore-root-v6\0" ‖ context length u8 ‖ context ‖ the root's 112 bytes`, under `identity/sign-hybrid`, which puts the app's scope in front. |
 
 - **A parent** is a link, `author ‖ post id`: what a reply answers. It is how a thread's
@@ -142,7 +145,7 @@ is paged back with OLDER.
 ## Taking
 
 1. **A root** newer than the one held is checked: the signature under the key `keyOf` gives
-   for its `ref`, and its close, as under Keys and trees.
+   for its `ref`, and whether it may start over, as under Keys and trees.
 2. **The log moves on its own,** and only from where it ends: the updates sent must start at
    the end held, bring at least one update until the log reaches the root's count, and make
    the root's top. A newer root is taken whatever lanes come with it.
@@ -158,9 +161,8 @@ is paged back with OLDER.
 | Longer | taken if its log extends the one held, else it is a **rewrite**, refused |
 | Same count | the tops match, or it is a **fork**, refused |
 | Shorter | brings nothing |
-| Of a closed tree, other than where a later key closed it | refused |
-| Closing other than the roots held close | refused |
-| A first root, closing a later key's tree | refused |
+| Of a key before one that started over | brings nothing |
+| Starting over where the roots held do not, or the other way | refused |
 
 A lane is **behind** where the log held shows a later update of its thread: the reader knows
 the count to reach, and any holder may bring it there. `lanes()` gives `start`, `end`, `count`
@@ -171,7 +173,7 @@ the count to reach, and any holder may bring it there. `lanes()` gives `start`, 
 **A node that keeps** a context (`keeps(context)`) wants every log from 0, and that is all it
 is: it takes a log or lane only from 0, from anyone, and always asks for the logs, since it
 takes a lane only under a log it holds from 0. It reads back what it lacks with OLDER, and
-keeps every tree, closed ones too. **Complete** is worked out, never a condition for taking:
+keeps every tree that counts. **Complete** is worked out, never a condition for taking:
 each log starts at 0, and each thread in it has its lane from 0 to its latest update. Of a
 tree it has all of, a keeper says only how far the log goes, then asks for the lanes the log
 shows to have changed: two round trips, the first the same size for 10 lanes as for 200.
@@ -207,9 +209,7 @@ stands for each of that author's trees not named on its own.
   a sync of "all" gets the root with the log and not again with the lanes. A log or lane the
   asker holds none of comes whole, or as its last `tail` items. The asker also names itself
   with ref `0xffffffff`, so its own logs come too, whole where it holds none. A first read of
-  a thread is one round trip, and a lane held and not asked about stays where it is. A tree
-  whose root closes another comes before the others, so the asker holds the close before the
-  closed tree's root comes, and takes the history the close seals in the same read.
+  a thread is one round trip, and a lane held and not asked about stays where it is.
 - **A peer leaves a tree out** when its root is behind the asker's, when its copy of the log
   begins after the asker's ends, or when it has nothing asked for. It sends a lane only when
   it holds it to its update.
@@ -241,12 +241,11 @@ where its tree's log starts past that, its path.
 | `t.<author>.<ref>.<context, or _>` | a tree: `[format u8]`, 2; the signed root; its log; `[checked u32]`; `[n u32]` n × lane, those its last write changed. Written last: it commits the write. |
 | `tl.<tag>.<thread>` | a lane, once a later write of its tree is saved |
 | `d.<tag>.log.<first>`, `d.<tag>.<thread>.<first>` | a chunk of the tree's log or of a lane, from item `first`, u32 in hex: each item followed by the nodes it completes |
-| `tc.<tag>` | `[count u32][top 32]`: where a later key closed this tree |
 
 A tree's **tag** is the first 16 bytes of `H(author ‖ ref u32 ‖ context)`, so that a chunk's
-key, 108 characters, can be a file's name on every backend. Only trees are under `t.`, lanes under
-`tl.` and closes under `tc.`, so listing them reads no chunk's name, and an application
-keeps its own keys beside them under any other prefix.
+key, 108 characters, can be a file's name on every backend. Only trees are under `t.` and lanes
+under `tl.`, so listing them reads no chunk's name, and an application keeps its own keys
+beside them under any other prefix.
 
 **A write is committed by one record,** its tree's: the root, where the log goes, and the
 lanes the write changed, whatever their number. The next write of the tree first copies those
@@ -270,9 +269,9 @@ the log.
 
 **Each tree's head is kept in memory:** its root's count, where its log starts and ends and how
 far it is checked, and each lane's start, end, update and count, about 60 B a lane, read the
-first time the lane is asked about. A start reads every tree's record, lists the lanes and reads the
-closes, and each record written updates its head. A sync names what it holds, and a peer finds
-what it has to send, from the heads alone: a tree is read only when it is sent or taken, so a
+first time the lane is asked about. A start reads every tree's
+record and lists the lanes, and each record written updates its head. A sync names what it holds, and
+a peer finds what it has to send, from the heads alone: a tree is read only when it is sent or taken, so a
 tree with nothing new costs nothing, however many are held. A tree not held is never looked
 for, and a log's updates, to list its threads or find the lanes behind it, are read from its
 head without its record.

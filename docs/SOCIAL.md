@@ -46,6 +46,11 @@ this your latest?**: it shows when your newest post in each app was, and which p
 same. You can read meanwhile, but write nothing until you say yes. If a newer post is missing,
 link to a peer that has it first: what you wrote after the ones shown may otherwise be lost.
 
+**When a device is stolen,** move the persona to another, as above, with **Move it to this
+device**. **Is this your latest?** then also lists your posts in each app, the last first, as
+the app and the time. Untick those you did not write. They are gone for everyone who learns of
+your new key, and the thief can write no more as you. You can only do it then.
+
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under
 **Join a circle** and **Ask to join**; their request reaches the members they are linked to,

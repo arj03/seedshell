@@ -32,7 +32,12 @@
     <h2>Is this your latest?</h2>
     <p>This persona was restored, so your posts came from the peers linked since. These are the
       newest found:</p>
+    <p id="latest-pick">Untick any you did not write, as someone with your old device may have:
+      they are gone for everyone who learns of your new key. They are in the order they were
+      signed, the last first, as whoever writes a post sets its time. If some are not here yet,
+      link to a peer that has them first, or they go too. You can only do this now.</p>
     <ul id="latest-list" class="copies-list"></ul>
+    <button id="latest-older" class="small">Show older</button>
     <p id="latest-none">None yet: link to someone who has them.</p>
     <div class="inline">
       <button id="confirm" class="primary">Yes, this is my latest</button>
@@ -102,9 +107,10 @@
         <button id="move">Move it to this device</button>
       </div>
       <p class="muted"><b>Use it here again</b> if this browser had it and forgot it: the same key
-        as before. <b>Move it to this device</b> if it lives on another one now: this device gets
-        the persona's next key, and the other device's key stops counting. Either way the
-        browser restarts as the persona, after the shell asks you to confirm.</p>
+        as before. <b>Move it to this device</b> if it lives on another one now, or someone may
+        have its key: this device gets the persona's next key, and the other device's key stops
+        counting. Either way the browser restarts as the persona, after the shell asks you to
+        confirm.</p>
     </div>
   </section>
 

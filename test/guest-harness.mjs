@@ -146,3 +146,24 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
   net.add(self);
   return self;
 }
+
+/** Crash `n` at its `dies`th write to threadstore's keys: that write and every one after fail,
+ *  and `n.died` says whether it came to that. Answers the restart: the store opened afresh. */
+export function crashAt(n, dies) {
+  let writes = 0;
+  n.died = false;
+  for (const op of ["put", "append", "delete"]) {
+    const real = n.fs[op].bind(n.fs);
+    n.fs[op] = (key, value) => {
+      if (/^forum\.(t|tl|d)\./.test(key) && ++writes >= dies) {
+        n.died = true;
+        throw new Error("crash");
+      }
+      return real(key, value);
+    };
+  }
+  return () => {
+    for (const op of ["put", "append", "delete"]) delete n.fs[op];
+    n.store = n.open();
+  };
+}

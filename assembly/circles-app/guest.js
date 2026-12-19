@@ -73,7 +73,7 @@ const store = Threadstore.open({
 const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
-// Threadstore keeps under t., tl., tc. and d., blobstore under x., xc. and xu.; beside them:
+// Threadstore keeps under t., tl. and d., blobstore under x., xc. and xu.; beside them:
 //   c.<circle>          the circle's owner id: a circle this node is in, or was
 //   j.<circle>          this node's own knock, while it waits to be accepted
 //   k.<circle>.<knock>  a knock a peer sent, [joiner's key 32][knock], while it waits
@@ -386,7 +386,7 @@ async function listedBy(peer) {
     const h = toHex(l.context);
     if (!held.has(h)) held.set(h, await endsHeld(l.context));
     const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
-    // A tree not held is more, though empty: a later key's that only seals an earlier one.
+    // A tree not held is more, though empty: a new key's that started over with nothing.
     out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? -1));
   }
   return out;
@@ -402,7 +402,7 @@ async function sync(peers, only = null) {
     const of = only ? new Map([[toHex(only), true]]) : await listedBy(p);
     for (const [h, more] of of) {
       const circle = fromHex(h);
-      // With nothing more to take, no peer is asked, but a tree of an old key is still closed.
+      // With nothing more to take, no peer is asked, but a new key still starts over.
       const came = (await store.sync(more ? [p] : [], circle, "all")).changed.length > 0;
       const bodies = await fetchBodies(circle, [p]);
       if (!came && !bodies) continue;

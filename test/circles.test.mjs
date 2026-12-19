@@ -166,26 +166,33 @@ test("a member's new device: the service's version moves, and it hands out the n
   assert.ok((await keysIn(owner, id)).retired.includes(ann.me), "the old key is retired");
 });
 
-test("an owner's new device seals its old lane, so a newcomer still reads the circle", async () => {
+test("an owner's new device takes back what a thief did, and a newcomer reads the circle", async () => {
   const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(11)), 1000);
   const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
   await mesh(owner, ann);
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
   await letIn(ann, id, owner);
 
+  // Whoever has the owner's device makes Ann an admin.
+  await ui(owner, { op: "admin", circle: id, id: await idOf(ann), on: true });
+  await until(async () => (await circleOf(ann, id)).rank === 1, 8000, "ann is told she is an admin");
+
   // The owner's phrase boots a new device at epoch 1, which takes the circle back from Ann and,
-  // once confirmed, seals the old key's lane, writing nothing in the circle.
+  // once confirmed, signs what the owner wrote again, without the thief's.
   const moved = await circleNode("owner-new", { root, epoch: 1 });
   await mesh(ann, moved);
   const has = async () => (await ui(moved, { op: "refresh" })).circles.find((c) => c.id === id);
   await until(async () => (await has())?.rank === 2, 8000, "the new device has the circle");
   await assert.rejects(ui(moved, { op: "code", circle: id }), /confirm your latest posts/);
-  await moved.ui("persona", enc({ op: "confirm" }));
+  const { latest } = JSON.parse(new TextDecoder().decode(await moved.ui("persona", enc({ op: "status" }))));
+  const { posts } = latest.find((l) => l.app === "circles");
+  await moved.ui("persona", enc({ op: "confirm", leftOut: [posts.at(-1).id] }));
   await ui(moved, { op: "refresh" });
   await ui(ann, { op: "refresh" });
+  assert.equal((await circleOf(ann, id)).rank, 0, "ann is an admin no more");
 
   // Bob, new to both, meets only Ann, who lets him in. He knows the owner is at epoch 1, and
-  // takes the old key's lane as history up to the seal.
+  // takes what the owner signed again.
   const bob = await circleNode("bob");
   await mesh(ann, bob);
   await letIn(bob, id, ann);

@@ -33,10 +33,9 @@ and which persona a key belongs to.
   who is asked and what they kept, not by proof.
 - **A retired key cannot add.** Once a node knows a persona's current epoch is n, it refuses
   any new object signed at an earlier epoch: no new tree, post, profile, knock or other record,
-  whoever delivers it. Earlier epochs remain history, verified with `keyOf(id, epoch)`. A later
-  epoch seals the old epoch's head where it inherits it (threadstore's `closes`), and old-epoch
-  data is taken as history only up to that seal; a node taking its own persona back may first
-  fetch its own old-epoch trees to close them. Apps ask the persona service's
+  whoever delivers it. Earlier records are still checked with `keyOf(id, epoch)`. A later epoch
+  signs the persona's posts again as its own (THREADSTORE.md, Keys and trees); a node taking its
+  own persona back may first fetch its own old-epoch trees to do so. Apps ask the persona service's
   `admit(id, epoch)` before taking a new object. Holders and keepers are witnesses in both
   senses: they hold the log and history, and they refuse to extend a retired key.
 
@@ -110,7 +109,8 @@ makes the same record with another signature, and that is no fork. The copy held
 3. Its persona bundle signs record n, naming its own key and `H(K(n+1))`, and pushes it to the
    peers linked.
 4. It fetches back what the persona wrote, and signs nothing more until the user, shown the
-   newest posts found and who has the same, says they are the latest.
+   newest posts found and who has the same, says they are the latest, but for any they leave
+   out.
 5. Peers that learn of the rotation retire the old epoch: they refuse anything new signed at
    it, and keep what it signed before as history.
 
@@ -119,12 +119,25 @@ limits how long one key is in use.
 
 **A restored persona is confirmed first.** A node restored from the phrase, under the same key
 or the next, has only what the peers it meets hold, and nobody can prove that is all. A peer
-that is behind would have it write on from an old copy, or close the old key's tree there, and
-the later posts would be lost. So the Persona app asks first. For each app and context it
-shows when the newest post found was, and which peers have the same, an older copy, or more
-than could be fetched. The user knows when they last wrote, which no peer does. A space
-none of the peers linked so far has is not shown: first read after the user confirms, it is
-closed at what the first peer has.
+that is behind would have it write on from an old copy, or start over from one under the new
+key, and the later posts would be lost. So the Persona app asks first. For each app and
+context it shows when the newest post found was, and which peers have the same, an older copy,
+or more than could be fetched. The user knows when they last wrote, which no peer does.
+
+**Which of these is it?** One of three:
+
+1. **The same key again,** on a device that forgot it: the user confirms, and goes on.
+2. **The next key,** the old device lost: the user confirms, and each app signs what they
+   wrote again under the new key. Nothing an earlier key signed counts after that.
+3. **The next key, and a thief had the old one:** the same, but the user first unticks the
+   posts that are not theirs, and those go for everyone who learns of the new key.
+
+**The posts are listed as their app and time,** last signed first, as a post's time is only
+its writer's word. Nothing the thief did has to be undone by hand: an admin they made in a
+circle is one no more. It is done once, as the new key's first act, and a thief's post found
+later can only be deleted. Where the user leaves a post out, one of their own that is not here
+yet goes too, so the app says when some are missing. A fork, two histories under one key, is
+not put together: the one met first counts.
 
 Until they confirm it, the service says `held` with this node's key, and threadstore signs
 nothing in any app: reading works, and writing is refused with the reason. It holds only after
@@ -144,7 +157,7 @@ default because it needs nothing else. The alternatives:
 | Case | What happens |
 | --- | --- |
 | A device is lost | The user links a new device to a surviving peer or keeper holding the log, boots it from the phrase at the next epoch and rotates. Everything naming the persona follows. |
-| A node key is stolen | The thief can act as the persona until it rotates and peers learn of it. Once they know the new epoch, they refuse any new object signed at the old one. The thief cannot rotate: the next key has never been shown, and the device holds nothing that gives it. |
+| A node key is stolen | The thief can act as the persona until it rotates and peers learn of it. Once they know the new epoch, they refuse any new object signed at the old one, and drop the posts the user leaves out. The thief cannot rotate: the next key has never been shown, and the device holds nothing that gives it. |
 | The phrase is stolen | The persona is stolen: the thief can derive every future key. If thief and owner rotate to different keys, the two records at one index prove it and freeze the persona. If the thief only copies the owner's next key, nothing shows it. The owner starts a new persona. |
 | The phrase is lost | The persona can no longer rotate. It goes on working on the current device, and is frozen once that device is lost. The user should start a new persona while the device still works. |
 | A node key is named by two personas | Only that key's holder could have signed both, so the two prove the key misused or stolen. `idOf` answers neither persona for it. |
@@ -177,13 +190,12 @@ persona's own. The line is drawn at admission, by every node that has learned th
   `keyOf(id, epoch)` gives that key for verifying history. Once the author's current epoch is
   known to be later, a new tree, post, profile, knock or other record at the old epoch is
   refused, whichever peer or keeper delivers it.
-- **A seal bounds what is inherited.** What a new epoch takes from an old one is the head it
-  closes (`closes` in threadstore: the old key, count and top). The old tree is frozen there:
-  a reader takes no other root of it, and the old key adds nothing past it.
+- **The new key says what is the persona's.** It signs again the posts the user takes as
+  theirs, and no tree of an earlier key counts after that (threadstore, Keys and trees).
 - **A node that has not learned of the rotation cannot refuse; once it learns, it does.**
   Rotations are pushed to linked peers, and a peer answered as stale may still hold old-epoch
   content from before it learned. There is no proof of when the old key signed: history is
-  what was admitted before the rotation, or is under a seal, and nothing else.
+  what was admitted before the rotation, or what the new key signed again.
 
 The line is not in the rotation record. A record naming a position in everything the persona
 signed would grow with every app, and would tell anyone who fetches the log which apps it
@@ -249,8 +261,8 @@ In the bundle's own `fs` scope:
 | --- | --- |
 | `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
 | `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
-| `t.`, `tl.`, `tc.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
-| `confirmed` | empty: the user has said a restored persona's posts here are its latest |
+| `t.`, `tl.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
+| `leftout` | the ids of the posts left out, in JSON, once the user has confirmed a restored persona's latest |
 | `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
 
 A `hold.` receipt is written each time the view asks who keeps this node's persona: every
@@ -267,8 +279,8 @@ as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
 
 | Call | Answer |
 | --- | --- |
-| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch; and for this node's own, `held`: why no app may sign yet, or null |
-| `compared(app, context, peer, theirs, mine, at)` | keeps what an app found a peer to have of a restored persona's posts, for the view |
+| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch; and for this node's own, `held`: why no app may sign yet, or null, and `leftOut`: the ids of the posts the user left out |
+| `compared(app, context, peer, theirs, mine, at, posts, whole)` | keeps what an app found a peer to have of a restored persona's posts, for the view |
 | `admit(id, epoch)` | true if that epoch is its current one, false if not, null if its log is not held here |
 | `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
 | `version()` | a count that moves whenever this node learns a record; it starts anywhere when persona starts |
@@ -318,10 +330,9 @@ no change for personas: every record is signed by a node with its own key.
   recent, would close that. Until a node learns, it cannot refuse old-epoch additions; once it
   learns, the retired-key rule applies.
 - **Old history in contexts not synced after a rotation.** A node that knows an author's
-  later epoch refuses an old-epoch tree unless a later key closed it. The author's new node
-  seals each context it syncs its own old tree back in (THREADSTORE.md, Keys and trees); one
-  it never syncs again stays unsealed, and a node new to it cannot take that author's old
-  posts there.
+  later epoch refuses a tree of an earlier one. The author's new node signs its posts again in
+  each context it gets them all back in (THREADSTORE.md, Keys and trees); in one it does not, a
+  node new to it cannot take that author's old posts, and those who have them keep them.
 - **Bundle authors as personas.** Admission keys on a bundle author's id, so a rotated author
   has to be admitted again. An embedder could feed persona logs into its admission policy,
   which keeps lineage out of the kernel's install path.

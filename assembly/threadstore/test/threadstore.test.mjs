@@ -11,7 +11,7 @@
 // identity handlers (test/guest-harness.mjs); bytes leave out the transport's framing.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { network, node, hex, sha } from "../../../test/guest-harness.mjs";
+import { network, node, hex, sha, crashAt } from "../../../test/guest-harness.mjs";
 
 const enc = (s) => new TextEncoder().encode(s);
 const dec = (b) => new TextDecoder().decode(b);
@@ -377,27 +377,6 @@ test("older posts made up, changed or misplaced are refused", async () => {
   }
   assert.equal(await reader.store.older(author.key, A, CTX, T, 5), 5);
 });
-
-/** Crash `n` at its `dies`th write to its store: that write and every one after fail, and
- *  `n.died` says whether it came to that. Answers the restart: the store opened afresh. */
-function crashAt(n, dies) {
-  let writes = 0;
-  n.died = false;
-  for (const op of ["put", "append", "delete"]) {
-    const real = n.fs[op].bind(n.fs);
-    n.fs[op] = (key, value) => {
-      if (/^forum\.[tdl]\./.test(key) && ++writes >= dies) {
-        n.died = true;
-        throw new Error("crash");
-      }
-      return real(key, value);
-    };
-  }
-  return () => {
-    for (const op of ["put", "append", "delete"]) delete n.fs[op];
-    n.store = n.open();
-  };
-}
 
 test("taking older posts survives a crash between any two writes", async () => {
   // A lane of 30, and lanes that pass a chunk of 1,024 posts, paged back from inside a chunk
@@ -856,9 +835,9 @@ test("nothing a peer makes up is kept", async () => {
     return { r, reader };
   };
   // The reply: more u8, trees u16, then whether the root is sent, u8, and the root: author 32,
-  // ref 4, count 4, top 32, closes 40, then the signature; at its end the lane's last post,
+  // ref 4, count 4, top 32, over 1, unused 39, then the signature; at its end the lane's last post,
   // then the count of hashes after it.
-  for (const [what, at] of [["the author", 4], ["the count", 4 + 38], ["the top", 4 + 50], ["what it closes", 4 + 80],
+  for (const [what, at] of [["the author", 4], ["the count", 4 + 38], ["the top", 4 + 50], ["whether it starts over", 4 + 72],
     ["the signature", 4 + 200], ["a post", -2], ["the hashes after", -1]]) {
     const { r, reader } = await given(at);
     assert.ok(r.faults.length, what + " is refused");

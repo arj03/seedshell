@@ -1406,10 +1406,15 @@ try {
   await startThread(E, "Too soon", "Not yet.");
   await waitFor("E: the forum writes nothing, and says why", async () =>
     (await forum(E, "document.body.textContent")).includes("confirm your latest posts in the Persona app first"));
+  //     The last post the forum lists, which started the circle's thread, is left out.
+  await persona(E, "[...document.querySelectorAll('#latest-list label')].find((l) => l.textContent.includes('Forum')).click()");
   await persona(E, click("confirm"));
   await waitFor("E: confirmed, it asks no more", async () => persona(E, `!${shown("latest")}`));
   await startThread(E, "Moved", "Same me.");
   await waitFor("E: and the forum writes", async () => (await postsShown(E)) === "Same me.", 30000);
+  await back(E);
+  await pickSpace(E, "◯ friends");
+  await waitFor("E: without the thread left out", async () => (await threadTitles(E)) === "Moved", 30000);
   check(threwIn(D, E).length === 0, "D, E: no page or view threw");
 
 } catch (err) {

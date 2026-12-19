@@ -10,7 +10,8 @@
 // square JPEG of at most PICTURE_BYTES, which the guest signs with the persona's key.
 //
 //   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
-//           { op: "confirm" }, a restored persona's posts here are its latest
+//           { op: "confirm", leftOut }, a restored persona's posts here are its latest, but for
+//           those, by id
 //   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
 //           from a peer
 /** A persona id as this view shows it: its first 16 digits. */
@@ -70,18 +71,39 @@ function draw() {
   drawProfile(s);
 }
 
-/** After a restore, until the user confirms: the newest posts each app found, and who has the
- *  same (`latest`, the guest's `latestFound`), or null. */
 const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your profile" };
+const timeText = (ms) => new Date(ms).toLocaleString();
+/** The posts unticked, by id, and how many of each list are shown. */
+const leftOut = new Set();
+let postsShown = 10;
+
+/** A post of `app`'s that may be left out, with a tick while it is not. */
+function postRow(app, { id, time }) {
+  const box = el("input", { type: "checkbox", checked: !leftOut.has(id) });
+  box.addEventListener("change", () => {
+    if (box.checked) leftOut.delete(id);
+    else leftOut.add(id);
+  });
+  return el("li", {}, el("label", {}, box, ` ${app} · ${timeText(time)}`));
+}
+
+/** After a restore, until the user confirms: the newest posts each app found, and who has the
+ *  same (`latest`, the guest's `latestFound`), with the posts they may leave out, the last
+ *  signed first; or null. */
 function drawLatest(latest) {
   $("latest").hidden = !latest;
   if (!latest) return;
   $("latest-none").hidden = latest.length > 0;
-  $("latest-list").replaceChildren(...latest.map(({ app: of, at, mine, peers }) => {
+  $("latest-pick").hidden = !latest.some((l) => l.posts.length);
+  $("latest-older").hidden = !latest.some((l) => l.posts.length > postsShown);
+  $("latest-list").replaceChildren(...latest.flatMap((found) => {
+    const { app: of, at, mine, peers, posts, whole } = found;
     const has = (n) => (n === mine ? "has the same" : n < mine ? "has an older copy" : "has more");
     const who = peers.map((p) => `${p.nick ?? short(p.peer)} ${has(p.theirs)}`);
-    const when = at ? new Date(at).toLocaleString() : "not here yet";
-    return el("li", {}, [APP_NAMES[of] ?? of, when, ...who].join(" · "));
+    const when = at ? timeText(at) : "not here yet", name = APP_NAMES[of] ?? of;
+    const some = whole ? [] : ["some of your posts are not here yet"];
+    return [el("li", {}, [name, when, ...who, ...some].join(" · ")),
+      ...posts.slice(-postsShown).reverse().map((p) => postRow(name, p))];
   }));
 }
 
@@ -135,8 +157,9 @@ async function showCopies() {
 }
 $("copies-again").addEventListener("click", () => run(showCopies));
 $("latest-again").addEventListener("click", () => run(refresh));
+$("latest-older").addEventListener("click", () => { postsShown += 50; draw(); });
 $("confirm").addEventListener("click", () => run(async () => {
-  status = await ask({ op: "confirm" });
+  status = await ask({ op: "confirm", leftOut: [...leftOut] });
   draw();
 }));
 
