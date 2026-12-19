@@ -47,16 +47,6 @@ form.reply { margin: 0.5em 0 0.2em; padding: 0.5em; border: 1px solid var(--line
 .tree .actions button { font-size: 0.75em; padding: 0.05em 0.45em; background: none; }
 .post-image { display: block; max-width: min(100%, 28em); max-height: 20em; margin-top: 0.35em; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
 
-/* the emoji picker, as jam's */
-#picker {
-  position: fixed; z-index: 20; width: 264px; padding: 6px;
-  display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px;
-  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-#picker[hidden] { display: none; }
-#picker button { min-height: 30px; padding: 0; border: 0; background: none; border-radius: 6px; font-size: 1.15em; }
-#picker button:hover { background: var(--line-2); }
 
 /* an image, full size, as chat's */
 #lightbox { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, 0.92); display: none; align-items: center; justify-content: center; cursor: zoom-out; padding: 1em; }

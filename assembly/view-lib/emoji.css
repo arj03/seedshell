@@ -1,0 +1,10 @@
+/* The emoji picker (emoji.js). Its colours are the view's own. */
+#picker {
+  position: fixed; z-index: 20; width: 264px; padding: 6px;
+  display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px;
+  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+#picker[hidden] { display: none; }
+#picker button { min-height: 30px; padding: 0; border: 0; background: none; border-radius: 6px; font-size: 1.15em; }
+#picker button:hover { background: var(--line-2); }

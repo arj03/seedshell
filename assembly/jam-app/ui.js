@@ -46,9 +46,7 @@ const STRIKE_MS = 8000;
 const FIND_PAUSE_MS = 250;
 const MAX_FOUND = 2000;
 
-const EMOJI = ["👍", "❤️", "😂", "🎉", "🔥", "👀", "😍", "🤩", "😎", "🥳", "😭", "😮", "🙏", "👏", "💯", "✨",
-  "🎵", "🎶", "🎸", "🥁", "🎹", "🎷", "🎺", "🎤", "🎧", "💃", "🕺", "🤘", "🙌", "😴", "🤔", "😅",
-  "🙃", "😇", "🥲", "😡", "💔", "💜", "🧡", "💚", "⭐", "🌈", "☕", "🍕", "🍻", "🚀", "👎", "🤝"];
+addEmoji("🎵", "🎸", "🥁", "🎹", "🎷", "🎺", "🎤", "🎧", "💃", "🕺", "🤘");
 
 const ICON = {
   play: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
@@ -65,14 +63,14 @@ const ICON = {
 
 const main = $("main"), tabs = $("tabs"), logs = $("logs"), emptyNote = $("empty");
 const roomSelect = $("room"), hereLabel = $("here"), meLabel = $("me");
-const form = $("form"), msgInput = $("msg"), emojiBtn = $("emoji");
+const form = $("form"), msgInput = $("msg");
 const side = $("side"), player = $("player"), npTitle = $("np-title"), npSub = $("np-sub");
 const seek = $("seek"), seekFill = $("seek-fill"), npPos = $("np-pos"), npDur = $("np-dur");
 const prevBtn = $("prev"), playBtn = $("play"), nextBtn = $("next"), listenBtn = $("listen"), volume = $("volume");
 const listEl = $("list"), listCount = $("list-count"), addBtn = $("add"), aloneNote = $("alone"), fileInput = $("file");
 const listTitle = $("list-title"), browseBtn = $("browse"), libraryEl = $("library");
 const libWho = $("lib-who"), libQuery = $("lib-q"), libList = $("lib-list");
-const picker = $("picker"), toasts = $("toasts");
+const toasts = $("toasts");
 
 // ── what a listener keeps ───────────────────────────────────────────────
 /** The room open, of the ones this node is in (`rooms`, room.js). */
@@ -655,8 +653,6 @@ function whoSpan(id) {
 }
 
 function drawMessage(room, m) {
-  // A message of nothing but a few emoji is drawn large.
-  const big = m.text.length <= 12 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(m.text) && /\p{Extended_Pictographic}/u.test(m.text);
   const head = el("div", { className: "msg-head" }, whoSpan(m.by));
   if (m.at > 0) {
     const when = new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -664,7 +660,7 @@ function drawMessage(room, m) {
   }
   const text = el("div", { className: "msg-text", textContent: m.text });
   const reactBtn = button("react icon ghost", "React", ICON.react, () => openPicker(reactBtn, (emoji) => react(room, m.key, emoji)));
-  const line = el("div", { className: big ? "msg big" : "msg" },
+  const line = el("div", { className: onlyEmoji(m.text) ? "msg big" : "msg" },
     head, text, chips(room, m.key), reactBtn);
   place(room, line, m.n, m.key);
 }
@@ -1067,35 +1063,6 @@ function drawLibraryHead() {
   listCount.textContent = total === null ? "" : q === "" ? `${total} title${total === 1 ? "" : "s"}` : `${total} match${total === 1 ? "" : "es"}`;
 }
 
-// ── the emoji picker ────────────────────────────────────────────────────
-let picked = null;
-for (const emoji of EMOJI) {
-  const b = el("button", { type: "button", textContent: emoji });
-  b.addEventListener("click", () => {
-    const done = picked;
-    closePicker();
-    done?.(emoji);
-  });
-  picker.appendChild(b);
-}
-function openPicker(anchor, onPick) {
-  picked = onPick;
-  picker.hidden = false;
-  const a = anchor.getBoundingClientRect(), p = picker.getBoundingClientRect();
-  const left = Math.max(6, Math.min(a.left, window.innerWidth - p.width - 6));
-  const top = a.top - p.height - 6 >= 6 ? a.top - p.height - 6 : Math.min(a.bottom + 6, window.innerHeight - p.height - 6);
-  picker.style.left = `${left}px`;
-  picker.style.top = `${Math.max(6, top)}px`;
-}
-function closePicker() {
-  picker.hidden = true;
-  picked = null;
-}
-document.addEventListener("pointerdown", (e) => {
-  if (!picker.hidden && !picker.contains(e.target)) closePicker();
-}, true);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePicker(); });
-
 // ── what the shell hands us ─────────────────────────────────────────────
 /** Let go of what a listener was doing with a track that is in no list here any more. */
 function quiet(t) {
@@ -1170,11 +1137,7 @@ form.addEventListener("submit", (e) => {
 // A view is a cross-origin frame, which may not take focus without a gesture, so the message
 // box is never made to lose it: pressing Send leaves the focus where it is.
 form.querySelector('button[type="submit"]').addEventListener("mousedown", (e) => e.preventDefault());
-emojiBtn.addEventListener("click", () => openPicker(emojiBtn, (emoji) => {
-  const at = msgInput.selectionStart ?? msgInput.value.length;
-  msgInput.setRangeText(emoji, at, msgInput.selectionEnd ?? at, "end");
-  msgInput.focus();
-}));
+emojiButton($("emoji"), msgInput);
 
 roomSelect.addEventListener("change", () => openRoom(rooms.get(roomSelect.value) ?? null));
 for (const b of tabs.querySelectorAll("button")) {

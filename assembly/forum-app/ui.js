@@ -6,7 +6,7 @@
 // guest asks of the persona service.
 // It speaks JSON to its guest (forum/guest.js), which keeps the posts and syncs them; a
 // render `{ type: "changed", space }` says a member's push changed a space, which is redrawn.
-// The emoji picker is jam's, and images are cut down as chat's are (view-lib/view.js).
+// The emoji picker is view-lib/emoji.js, and images are cut down as chat's are (view.js).
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /** An image's longer side, and its most bytes (the guest takes up to 256 KB); and its
@@ -14,10 +14,6 @@ const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", da
 const IMAGE_SIDE = 1280, IMAGE_BYTES = 200 * 1024, THUMB_SIDE = 160, THUMB_BYTES = 6 * 1024;
 /** How deep replies are drawn indented; deeper ones line up under the last indent. */
 const MAX_INDENT = 6;
-const EMOJI = ["👍", "❤️", "😂", "🎉", "🔥", "👀", "😍", "🤩", "😎", "🥳", "😭", "😮", "🙏", "👏", "💯", "✨",
-  "😀", "😊", "😉", "🙂", "🤗", "🤔", "😅", "🙃", "😇", "🥲", "😴", "😡", "💔", "💜", "🧡", "💚",
-  "⭐", "🌈", "☕", "🍕", "🍻", "🚀", "👎", "🤝", "🙌", "💡", "📌", "✅", "❓", "❗", "🎶", "📷"];
-
 let ctx = null, me = null;
 let space = null, open = null;        // the space shown, and the thread open in it
 let answering = null;                 // the post a reply answers
@@ -161,9 +157,6 @@ function treeOf(posts, thread) {
   }
   return { start, kids, top };
 }
-
-/** Text of nothing but a few emoji, drawn large, as jam draws it. */
-const onlyEmoji = (s) => s.length <= 12 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(s) && /\p{Extended_Pictographic}/u.test(s);
 
 /** Open a thread. */
 async function showThread(thread) {
@@ -429,35 +422,10 @@ $("image-file").addEventListener("change", () => run(async () => {
   drawAttached(which);
 }));
 
-const picker = $("picker");
-let picked = null;
-for (const emoji of EMOJI) {
-  const b = el("button", { type: "button", textContent: emoji });
-  b.addEventListener("click", () => { const done = picked; closePicker(); done?.(emoji); });
-  picker.append(b);
-}
-function openPicker(anchor, onPick) {
-  picked = onPick;
-  picker.hidden = false;
-  const a = anchor.getBoundingClientRect(), p = picker.getBoundingClientRect();
-  const left = Math.max(6, Math.min(a.left, window.innerWidth - p.width - 6));
-  const top = a.top - p.height - 6 >= 6 ? a.top - p.height - 6 : Math.min(a.bottom + 6, window.innerHeight - p.height - 6);
-  picker.style.left = `${left}px`;
-  picker.style.top = `${Math.max(6, top)}px`;
-}
-function closePicker() { picker.hidden = true; picked = null; }
-document.addEventListener("pointerdown", (e) => { if (!picker.hidden && !picker.contains(e.target)) closePicker(); }, true);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePicker(); closeLightbox(); } });
-/** Put `s` where the cursor is in `field`. */
-function insertAt(field, s) {
-  const a = field.selectionStart ?? field.value.length, b = field.selectionEnd ?? a;
-  field.value = field.value.slice(0, a) + s + field.value.slice(b);
-  field.focus();
-  field.selectionStart = field.selectionEnd = a + s.length;
-}
-for (const b of document.querySelectorAll("[data-emoji]")) {
-  b.addEventListener("click", () => openPicker(b, (emoji) => insertAt($(b.dataset.emoji), emoji)));
-}
+for (const b of document.querySelectorAll("[data-emoji]")) emojiButton(b, $(b.dataset.emoji));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeLightbox();
+});
 
 function openLightbox(src) { $("lightbox-img").src = src; $("lightbox").classList.add("open"); }
 function closeLightbox() { $("lightbox").classList.remove("open"); $("lightbox-img").removeAttribute("src"); }

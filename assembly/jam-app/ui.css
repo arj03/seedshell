@@ -199,16 +199,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 #lib-list .none { padding: 1.4em 0.8em; text-align: center; }
 #lib-list .more { display: flex; justify-content: center; padding: 0.5em; }
 
-/* the emoji picker, and notices */
-#picker {
-  position: fixed; z-index: 20; width: 264px; padding: 6px;
-  display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px;
-  background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-#picker[hidden] { display: none; }
-#picker button { min-height: 30px; padding: 0; border: 0; background: none; border-radius: 6px; font-size: 1.15em; }
-#picker button:hover { background: var(--line-2); }
+/* notices */
 #toasts { position: fixed; left: 50%; bottom: 4.2em; transform: translateX(-50%); z-index: 30; display: grid; gap: 0.4em; width: min(92vw, 30em); }
 .toast { padding: 0.5em 0.9em; border-radius: 10px; background: #2a2030; border: 1px solid #5a3a55; font-size: 0.9em; }
 
