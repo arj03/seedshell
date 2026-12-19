@@ -283,7 +283,7 @@ it is the same peer and the same persona, holding the same data. It writes nothi
 
 ```sh
 npm run keeper -- --relay ws://<relay key>.<secret>@localhost:8080 --room <room> --join <circle code>
-                  [--join <another code>]... [--relay-secret <secret>] [--dir keeper-data]
+                  [--join <another code>]... [--dir keeper-data]
                   [--key keeper.key] [--nick keeper] [--every 60]
 ```
 

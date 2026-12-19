@@ -20,9 +20,10 @@
 // Who the relay lists in a room is only dialed. A room's members are those the room client
 // says proved its name (`onMate`), over shell/v1.
 
-import { OpArgs, writeOp } from "seedkernel-wasm/op-frame";
+import { OpArgs } from "seedkernel-wasm/op-frame";
 import { roomClient, roomId, roomSecret } from "seedrelay/rooms";
-import { APP_OP_CONTEXT, NET_PROTO, contextJson, readNames, toHex, fromHex } from "./app-api.js";
+import { APP_OP_CONTEXT, NET_PROTO, contextJson, readNames } from "./app-api.js";
+import { EMPTY, fromHex, fromJson, toHex } from "./bytes.js";
 
 /** The most rooms whose secrets the transport answers to (seedkernel's `secrets`), and the
  *  most a relay seats one link in. */
@@ -42,7 +43,20 @@ const DIAL_MS = 10_000;
  *  that answer, and not the call. */
 export const REQUEST_MS = 4000;
 
-const EMPTY = new Uint8Array(0);
+/** `fn`, run one at a time: asked for while it runs, it runs once more after. */
+const oneAtATime = (fn) => {
+  let running = false, again = false;
+  return async () => {
+    if (running) { again = true; return; }
+    running = true;
+    try {
+      do {
+        again = false;
+        await fn();
+      } while (again);
+    } finally { running = false; }
+  };
+};
 
 export class Peers {
   /**
@@ -68,10 +82,9 @@ export class Peers {
     this.wanted = new Map();
     /** Peer nicks: key hex → nick, as the names app gives them. */
     this.nicks = new Map();
-    /** Whether `rename` is asking, and whether to ask once more after. */
-    this.naming = false;
-    this.nameAgain = false;
-    /** `{ origin, relaySecret, client }` for the current relay, or null. */
+    /** Ask the names app again (`names`). */
+    this.rename = oneAtATime(() => this.askNames());
+    /** `{ origin, client }` for the current relay, or null. */
     this.relay = null;
     /** Relay state from the transport: 0 none, 1 registered, 2 redialing. */
     this.relayState = 0;
@@ -113,30 +126,21 @@ export class Peers {
     });
   }
 
-  /** Tell an app's guest the context, if it changed since `app.told`, and hand its answer to
-   *  `deliver` (empty if the call failed, which `failed(err)` hears). `app` keeps
-   *  `{ told, busy, again }`; `invoke` calls its guest. One telling at a time per app: a
-   *  guest may wait on peers while it takes one in, and an older context answered last would
-   *  undo a newer one. A change meanwhile is told once that is done, then `done()`. */
-  async tellContext(app, invoke, { deliver, failed, done = () => {} }) {
-    if (app.busy) { app.again = true; return; }
-    app.busy = true;
-    try {
-      do {
-        app.again = false;
-        const json = this.context();
-        if (json === app.told) continue;
-        let answer = EMPTY;
-        try {
-          answer = await invoke(writeOp(APP_OP_CONTEXT, new TextEncoder().encode(json)));
-          app.told = json;
-        } catch (err) { failed(err); }
+  /** A function that tells an app's guest the context, if it changed since the last one it
+   *  took, and hands its answer to `deliver`, or why it took none to `failed`. `invoke(op,
+   *  bytes)` calls the guest. One telling at a time: a guest may wait on peers while it takes
+   *  one in, and an older context answered last would undo a newer one. */
+  teller({ invoke, deliver, failed }) {
+    let told = null;
+    return oneAtATime(async () => {
+      const json = this.context();
+      if (json === told) return;
+      try {
+        const answer = await invoke(APP_OP_CONTEXT, new TextEncoder().encode(json));
+        told = json;
         deliver(answer);
-      } while (app.again);
-    } finally {
-      app.busy = false;
-      done();
-    }
+      } catch (err) { failed(err); }
+    });
   }
 
   // ── the transport ──────────────────────────────────────────────────────────
@@ -218,41 +222,33 @@ export class Peers {
 
   /** The ICE servers the transport uses toward `key`, so call connections use the same. */
   async ice(key) {
-    try { return JSON.parse(new TextDecoder().decode(await this.net(new OpArgs("ice").blob(fromHex(key))))); }
+    try { return fromJson(await this.net(new OpArgs("ice").blob(fromHex(key)))); }
     catch { return []; }
   }
 
   // ── nicks ──────────────────────────────────────────────────────────────────
 
-  /** Ask the names app again (`names`). A nick that changed is news to the room list and the
-   *  context. One ask at a time: a reason to ask meanwhile asks once more after. */
-  async rename() {
-    if (this.naming) { this.nameAgain = true; return; }
-    this.naming = true;
-    try {
-      do {
-        this.nameAgain = false;
-        let said;
-        try { said = await this.names(); } catch { continue; }
-        const { nick, nicks } = said ? readNames(said, this.me) : { nick: "", nicks: new Map() };
-        const same = nick === this.nick && nicks.size === this.nicks.size
-          && [...nicks].every(([key, called]) => this.nicks.get(key) === called);
-        if (same) continue;
-        this.nick = nick;
-        this.nicks = nicks;
-        this.onRooms(false);
-        this.changed();
-      } while (this.nameAgain);
-    } finally { this.naming = false; }
+  /** Take what the names app says (`rename`). A nick that changed is news to the room list and
+   *  the context. */
+  async askNames() {
+    let said;
+    try { said = await this.names(); } catch { return; }
+    const { nick, nicks } = said ? readNames(said, this.me) : { nick: "", nicks: new Map() };
+    const same = nick === this.nick && nicks.size === this.nicks.size
+      && [...nicks].every(([key, called]) => this.nicks.get(key) === called);
+    if (same) return;
+    this.nick = nick;
+    this.nicks = nicks;
+    this.onRooms(false);
+    this.changed();
   }
 
   // ── the relay and its rooms ────────────────────────────────────────────────
 
-  /** Connect to the relay at `origin` (`ws[s]://<key>@host[:port]`, `relaySecret` in hex for
-   *  a private one): register the transport, then join every room. Rooms travel on the
+  /** Connect to the relay at `origin` (`ws[s]://<key>[.<secret>]@host[:port]`): register the transport, then join every room. Rooms travel on the
    *  transport's own relay link (`tell`). Resolves once registration succeeds or fails. */
-  async joinRelay(origin, relaySecret = null) {
-    const fresh = this.relay?.origin !== origin || this.relay.relaySecret !== relaySecret;
+  async joinRelay(origin) {
+    const fresh = this.relay?.origin !== origin;
     if (fresh) {
       // Closing the old client reports its rooms' members as leaving.
       this.relay?.client.close();
@@ -268,14 +264,12 @@ export class Peers {
           this.roomsChanged();
         },
       });
-      this.relay = { origin, relaySecret, client };
+      this.relay = { origin, client };
       // Give contacts their address on this relay now; they're dialed once it registers.
       this.sync();
     }
     const { client } = this.relay;
-    const op = new OpArgs("relay").text(origin);
-    if (relaySecret) op.text(relaySecret);
-    await this.net(op);
+    await this.net(new OpArgs("relay").text(origin));
     // Join rooms only after registering, since members will dial us as soon as we appear.
     if (fresh && this.relay?.client === client) {
       for (const name of this.rooms.keys()) await client.join(name);

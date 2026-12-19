@@ -44,9 +44,9 @@ const { signBundle, authorBundle, guestOpFraming, hybridAuthorKeysFromSeed }
   = await import("seedkernel-wasm/bundle-author");
 // The shell's contract with its apps: the gate, the consent digest, the context and the two
 // ops. The same module the browser shell runs, so what is exercised here is its contract.
-const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, installRefusal, readNames, removalRefusal, toHex, fromHex }
+const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, installRefusal, readNames, removalRefusal }
   = await import("../browser/app-api.js");
-const { toJson, fromJson } = await import("../browser/bytes.js");
+const { toJson, fromJson, toHex, fromHex } = await import("../browser/bytes.js");
 // An app's source directory, read the way scripts/build-app-bundle.mjs reads it: the same
 // guest sources, view and module, so this test signs the bytes the builder would.
 const { readAppSource, guestLib } = await import("./app-source.mjs");
@@ -649,6 +649,19 @@ try {
   answer = null;
   await named.rename();
   assert(named.nick === "" && named.nicks.size === 0 && news === 2, "and with no names app, nobody has one");
+  // Telling an app the context (`Peers.teller`): a failure is delivered as nothing, and it
+  // is told again; one it took is not.
+  const heard = [];
+  let down = true;
+  const tellApp = named.teller({
+    invoke: async () => { if (down) throw new Error("down"); return utf8("taken"); },
+    deliver: (a) => heard.push(text(a)), failed: () => heard.push("failed"),
+  });
+  await tellApp();
+  down = false;
+  await tellApp();
+  await tellApp();
+  assert(heard.join() === "failed,taken", "an app that failed to take the context is told it again, and one that took it is not");
   ok("an app installs after what it requires and is removed before it, and nicks are what a names app says");
 } catch (err) { fail("install gate", err); }
 

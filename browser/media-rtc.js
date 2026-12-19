@@ -12,8 +12,9 @@
 // Negotiation uses the W3C "perfect negotiation" pattern. On a collision, the polite side
 // (the larger key, matching the transport's rule) rolls back its offer.
 
-/** Signals: `{ call }` (I'm in this call), `{ sdp }`, `{ candidate }`, `{ bye: true }`. */
-const encode = (msg) => new TextEncoder().encode(JSON.stringify(msg));
+import { fromJson, toJson } from "./bytes.js";
+
+// Signals, as JSON: `{ call }` (I'm in this call), `{ sdp }`, `{ candidate }`, `{ bye: true }`.
 
 /** ICE restarts tried on a failed connection before giving up on it. */
 const MAX_ICE_RESTARTS = 3;
@@ -96,7 +97,7 @@ export class MediaCalls {
       for (const p of peers) {
         if (!this.#rung.has(p)) {
           this.#rung.add(p);
-          void this.opts.send(p, encode({ call: this.#call })).catch(() => this.#rung.delete(p));
+          void this.opts.send(p, toJson({ call: this.#call })).catch(() => this.#rung.delete(p));
         }
         if (this.#with(p)) this.#ensure(p);
       }
@@ -109,7 +110,7 @@ export class MediaCalls {
   end() {
     this.#call = this.#among = null;
     this.#tracks = [];
-    for (const p of this.#rung) void this.opts.send(p, encode({ bye: true })).catch(() => {});
+    for (const p of this.#rung) void this.opts.send(p, toJson({ bye: true })).catch(() => {});
     this.#rung.clear();
     for (const p of [...this.#peers.keys()]) this.#close(p);
   }
@@ -124,7 +125,7 @@ export class MediaCalls {
   /** Handle a signal from `peerId` (authenticated by the channel). */
   async onSignal(peerId, bytes) {
     let msg;
-    try { msg = JSON.parse(new TextDecoder().decode(bytes)); } catch { return; }
+    try { msg = fromJson(bytes); } catch { return; }
     if (msg?.bye) {
       this.#close(peerId);
       if (this.#callers.delete(peerId)) this.opts.onCallers?.();
@@ -150,7 +151,7 @@ export class MediaCalls {
         await e.pc.setRemoteDescription(msg.sdp);
         if (msg.sdp.type === "offer") {
           await e.pc.setLocalDescription();
-          void this.opts.send(peerId, encode({ sdp: e.pc.localDescription })).catch(() => {});
+          void this.opts.send(peerId, toJson({ sdp: e.pc.localDescription })).catch(() => {});
         }
       } else if (msg?.candidate) {
         try { await e.pc.addIceCandidate(msg.candidate); }
@@ -187,13 +188,13 @@ export class MediaCalls {
   #open(peerId, e, iceServers) {
     const pc = e.pc = new RTCPeerConnection({ iceServers });
     pc.addEventListener("icecandidate", (ev) => {
-      if (ev.candidate) void this.opts.send(peerId, encode({ candidate: ev.candidate.toJSON() })).catch(() => {});
+      if (ev.candidate) void this.opts.send(peerId, toJson({ candidate: ev.candidate.toJSON() })).catch(() => {});
     });
     pc.addEventListener("negotiationneeded", async () => {
       try {
         e.makingOffer = true;
         await pc.setLocalDescription();
-        void this.opts.send(peerId, encode({ sdp: pc.localDescription })).catch(() => {});
+        void this.opts.send(peerId, toJson({ sdp: pc.localDescription })).catch(() => {});
       } catch { /* the next negotiationneeded retries */ }
       finally { e.makingOffer = false; }
     });

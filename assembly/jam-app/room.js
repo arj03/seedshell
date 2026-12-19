@@ -550,5 +550,8 @@ function memberContext(ctx) {
 const hears = { doc: onDoc, want: serve };
 app.onFrame((from, id, msg) => {
   const room = rooms.get(id);
-  for (const key in hears) if (room && msg[key] != null) void hears[key](room, from, msg[key]);
+  if (!room) return;
+  for (const key in hears) {
+    if (msg[key] != null) void hears[key](room, from, msg[key]);
+  }
 });

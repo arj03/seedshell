@@ -42,9 +42,10 @@ import { MemoryFs } from "seedkernel-wasm/fs-memory";
 
 import {
   APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
-  admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex,
+  admitGate, appFacts, bundleDigest, installRefusal,
 } from "../browser/app-api.js";
 import * as bytes from "../browser/bytes.js";
+import { EMPTY, concat, fromHex, toHex } from "../browser/bytes.js";
 import { Peers, REQUEST_MS } from "../browser/peers.js";
 import { SHELL_OP_TELL, SHELL_PROTO } from "../browser/shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "../browser/shell-bundle.js";
@@ -132,13 +133,10 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
   let shellApp = null;
   const tell = async (key, bytes) => {
     if (!shellApp) return false;
-    const arg = new Uint8Array(32 + bytes.length);
-    arg.set(fromHex(key), 0);
-    arg.set(bytes, 32);
-    return (await shellApp.invoke(writeOp(SHELL_OP_TELL, arg)))[0] === 1;
+    return (await shellApp.invoke(writeOp(SHELL_OP_TELL, concat([fromHex(key), bytes]))))[0] === 1;
   };
   const peers = new Peers({
-    shell, identity, sodium, tell, names,
+    shell, identity, tell, names,
     changed: () => { if (standing) onContext(); },
     onRefused: (name) => say(`the room ${name} is full`),
   });
@@ -162,14 +160,14 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
     },
     /** The apps stand, `named` in a line: report from now on, then join `rooms` and the
      *  relay. */
-    async join({ relay: origin, relaySecret, rooms, named }) {
+    async join({ relay: origin, rooms, named }) {
       standing = true;
       // Nicks the names app gave meanwhile.
       onContext();
       relay = origin;
       say(`${named} ${named.includes(", ") ? "are" : "is"} ${label(peers.me)}`);
       for (const name of rooms) await peers.joinRoom(name);
-      await peers.joinRelay(origin, relaySecret);
+      await peers.joinRelay(origin);
       joining = false;
       sayRelay();
     },
@@ -182,9 +180,6 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
 
 const nameOf = (facts) => [facts.name, facts.version].filter(Boolean).join(" ");
 
-/** The `boot` op (app-api.js). A headless node's key is its own, so the note is empty. */
-const tellBooted = (guest) => guest.invoke(writeOp(APP_OP_BOOT, new Uint8Array(0)));
-
 /** Run a node hosting one app, in `bundle` (.skb bytes), behind a head. `head` lists the
  *  head's script paths in order, and `grants` are extra globals for it; the rest is as
  *  `hostNode` takes it. The app runs alone, so it may require no other app's service, and
@@ -193,7 +188,8 @@ export async function hostApp({ bundle, head, grants = {}, say = console.log, ..
   const listeners = [];
   const toHead = (msg) => {
     for (const fn of listeners) {
-      try { fn({ source: parent, data: msg }); } catch (err) { say(`the head: ${err.stack ?? err}`); }
+      try { fn({ source: parent, data: msg }); }
+      catch (err) { say(`the head: ${err.stack ?? err}`); }
     }
   };
   let node = null, live = false, context = null;
@@ -209,7 +205,9 @@ export async function hostApp({ bundle, head, grants = {}, say = console.log, ..
   const fromHead = (msg) => {
     if (msg?.type === "ready") {
       live = true;
-      for (const payload of [context, ...queued.splice(0)]) if (payload) toHead({ type: "render", payload });
+      for (const payload of [context, ...queued.splice(0)]) {
+        if (payload) toHead({ type: "render", payload });
+      }
     } else if (msg?.type === "call") {
       node.invoke(node.apps[0], APP_OP_UI, msg.bytes).then((payload) => toHead({ type: "answer", id: msg.id, payload }), (err) => {
         say(`${node.apps[0]}: ${err.message}`);
@@ -246,25 +244,33 @@ export async function hostApp({ bundle, head, grants = {}, say = console.log, ..
  *  it. One that serves `names` names peers, as in the page.
  *
  *  The node uses `identity`, stores in `fs` (in memory if not given), registers on `relay`
- *  (`ws[s]://<key>@host[:port]`, `relaySecret` in hex if private) and joins `rooms`.
+ *  (`relayAt`'s) and joins `rooms`.
  *  `ready(node)` is awaited once the apps are installed and told the first context, before
  *  the node meets anyone, with the node as returned. `say` receives status messages.
  *  Returns `{ key, apps, invoke, close }`, `apps` being the labels installed. */
-export async function hostNode({ sodium, identity, relay, relaySecret = null, rooms, bundles, fs = null, ready = null, onRender = () => {}, say = console.log }) {
+export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = null, ready = null, onRender = () => {}, say = console.log }) {
   const servesNames = (app) => app.facts.speaksShell && app.facts.services.includes(NAMES_SERVICE);
   const node = await standNode({
     sodium, identity, fs, say,
-    onContext: () => { for (const app of apps.values()) void tellContext(app); },
+    onContext: () => {
+      for (const app of apps.values()) void app.tell();
+    },
     names: async () => {
       const namer = [...apps.values()].find(servesNames);
       if (!namer) return null;
-      try { return await namer.guest.invoke(writeOp(APP_OP_NAMES, new Uint8Array(0))); }
+      try { return await namer.guest.invoke(writeOp(APP_OP_NAMES, EMPTY)); }
       catch (err) { say(`${namer.facts.name}: ${err.message}`); throw err; }
     },
   });
   const { shell, peers } = node;
 
-  /** label → { label, facts, guest, told, busy, again } */
+  /** Call op `op` on an app's guest. What an app that serves names heard may change a nick. */
+  const invokeApp = async (app, op, bytes = EMPTY) => {
+    try { return await app.guest.invoke(writeOp(op, bytes)); }
+    finally { if (servesNames(app)) void peers.rename(); }
+  };
+
+  /** label → { label, facts, guest, tell }, `tell` as peers.js `teller` gives it. */
   const apps = new Map();
   for (const bundle of bundles) {
     const { label, facts } = node.admit(bundle, [...apps.values()].map((a) => a.facts));
@@ -275,42 +281,35 @@ export async function hostNode({ sodium, identity, relay, relaySecret = null, ro
         if (servesNames(apps.get(label))) void peers.rename();
       },
     });
-    apps.set(label, { label, facts, guest, told: null, busy: false, again: false });
-    if (!facts.speaksShell) continue;
-    try {
-      const answer = await tellBooted(guest);
-      if (answer.length) onRender(label, answer);
-    } catch (err) { say(`${facts.name}: ${err.message}`); }
-  }
-
-  /** Tell one app the context if it changed (peers.js `tellContext`). */
-  async function tellContext(app) {
-    if (!app.facts.speaksShell) return;
-    await peers.tellContext(app, (bytes) => app.guest.invoke(bytes), {
-      deliver: (answer) => { if (answer.length) onRender(app.label, answer, true); },
-      failed: (err) => say(`${app.facts.name}: ${err.message}`),
-      // What a names app calls peers may change with who is linked.
-      done: () => { if (servesNames(app)) void peers.rename(); },
+    const app = { label, facts, guest }, failed = (err) => say(`${facts.name}: ${err.message}`);
+    const render = (answer, isContext) => { if (answer.length) onRender(label, answer, isContext); };
+    // One with no shell entry is told nothing.
+    app.tell = !facts.speaksShell ? async () => {} : peers.teller({
+      invoke: (op, bytes) => invokeApp(app, op, bytes),
+      deliver: (answer) => render(answer, true),
+      failed,
     });
+    apps.set(label, app);
+    // A headless node's key is its own, so the note is empty.
+    if (facts.speaksShell) await invokeApp(app, APP_OP_BOOT).then(render, failed);
   }
 
   const out = {
     key: peers.me,
     apps: [...apps.keys()],
     /** Call app `label`'s guest with op `op` and `bytes`, and answer its answer. */
-    async invoke(label, op, bytes = new Uint8Array(0)) {
+    async invoke(label, op, bytes) {
       const app = apps.get(label);
       if (!app) throw new Error(`no app ${label} on this node`);
-      try { return await app.guest.invoke(writeOp(op, bytes)); }
-      finally { if (servesNames(app)) void peers.rename(); }
+      return await invokeApp(app, op, bytes);
     },
     close: () => node.close(),
   };
 
-  for (const app of apps.values()) await tellContext(app);
+  for (const app of apps.values()) await app.tell();
   if (ready) await ready(out);
 
   // ── the relay and its rooms ───────────────────────────────────────────────
-  await node.join({ relay, relaySecret, rooms, named: [...apps.values()].map((a) => nameOf(a.facts)).join(", ") });
+  await node.join({ relay, rooms, named: [...apps.values()].map((a) => nameOf(a.facts)).join(", ") });
   return out;
 }

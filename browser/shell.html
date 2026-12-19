@@ -189,10 +189,6 @@
       Relay URL
       <input id="relay-url" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" />
     </label>
-    <label class="field">
-      Relay secret
-      <input id="relay-secret" type="password" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="only for a private relay: 64 hex characters" />
-    </label>
     <div class="row">
       <button id="connect-relay" class="primary" type="button">Connect</button>
       <span id="relay-status" class="sys relay-status">not connected</span>
@@ -300,11 +296,10 @@
       neither a room's name nor a contact secret from one.</p>
     <p class="hint">Start a relay locally with <code>npm run relay</code>, or point at a
       public one your group trusts.</p>
-    <p class="hint">The <strong>relay URL</strong> names the relay's key, as the relay prints it when it
-      starts; the link to it is pinned to that key, and nothing on it names yours.</p>
-    <p class="hint">A <strong>relay secret</strong> is the relay's own, not the room's: a relay started
-      with <code>--secret</code> serves only nodes that hold it, and it never crosses the wire. Get it from whoever runs the relay; it is not part of any link. Leave it empty
-      for an open relay.</p>
+    <p class="hint">The <strong>relay URL</strong> names the relay's key and, unless the relay is open, the
+      secret it takes nodes by, as the relay prints it when it starts. Get it from whoever runs the
+      relay: it is not part of any link you share. The link to the relay is pinned to its key, and
+      nothing on it names yours.</p>
   </div>
 
 </main>

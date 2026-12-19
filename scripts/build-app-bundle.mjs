@@ -19,7 +19,7 @@ import { loadCrypto } from "seedkernel-wasm";
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { readAppSource } from "./app-source.mjs";
 import { authorKeys } from "./author.mjs";
-import { toHex } from "../browser/app-api.js";
+import { toHex } from "../browser/bytes.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..");

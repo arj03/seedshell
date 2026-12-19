@@ -152,7 +152,7 @@ jam's view cannot tell the radio from a tab, but that it says it has a library.
 
 ```sh
 npm run radio -- <music directory> --relay <ws://<relay key>.<secret>@host:port> [--room <name>]
-                 [--relay-secret <secret>] [--key <file>]
+                 [--key <file>]
 ```
 
 The room is `global` unless named, as a tab of the shell's is by default. The relay's

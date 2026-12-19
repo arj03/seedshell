@@ -28,8 +28,7 @@
 // It imports nothing of seedkernel's: both the browser and the offline builder load this
 // file. What only seedkernel knows, which names are its host services, the caller passes in.
 
-import { toHex, fromHex } from "./bytes.js";
-export { toHex, fromHex };
+import { fromJson, toHex } from "./bytes.js";
 
 /** The contract version. An app's manifest names the version it was built for
  *  (`guest.config.shell.api`), and the shell refuses any other. */
@@ -82,7 +81,7 @@ export const MAX_NICKS = 4096;
  *  own nick ("" for none), and the others' by key hex. Anything malformed is left out. */
 export function readNames(bytes, me) {
     let said = null;
-    try { said = JSON.parse(new TextDecoder().decode(bytes)); } catch {}
+    try { said = fromJson(bytes); } catch {}
     const nicks = new Map();
     let nick = "";
     if (typeof said !== "object" || said === null || Array.isArray(said)) return { nick, nicks };
@@ -97,7 +96,7 @@ export function readNames(bytes, me) {
 }
 
 /** A view may have the node's key come from a seed of its own (an app's `boot` message): the
- *  shell asks the user, keeps the seed (for the tab, or on the device if asked) and a note of
+ *  shell asks the user, keeps the seed on the device and a note of
  *  at most MAX_BOOT_NOTE bytes, and reloads as the node seedkernel derives from that seed
  *  (deriveNodeKey). What a seed is for is the app's: the shell knows only that one app chose
  *  this node's key, and which. A view may also ask the public node keys of up to

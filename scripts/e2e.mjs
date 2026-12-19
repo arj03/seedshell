@@ -298,6 +298,8 @@ async function drop(tab, file) {
   await send("DOM.setFileInputFiles", { files: [isAbsolute(file) ? file : join(root, "bundle", file)], nodeId }, tab.sid);
 }
 const appShown = (tab) => page(tab, text("app-status"));
+/** The view in front in the App tab. */
+const inFront = (tab) => page(tab, "document.querySelector('.app-frame:not(.hidden)')?.title");
 const frameCount = (tab) => page(tab, "document.querySelectorAll('iframe.app-frame').length");
 const peerPill = (tab) => page(tab, text("peer-pill-text"));
 /** The browser's own key, kept on the device. */
@@ -953,7 +955,7 @@ try {
   //     it added. It gets the chat, the reactions and the list back from B, and the music
   //     too: B fetched the track to play it, so B now serves it
   await clearKept(A, "Jam");
-  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2" && (await inFront(A)) === "Jam UI");
   await waitFor("A: the room's chat, reactions and list come back from B", async () => (await jamList(A)) === "second"
     && /shall we jam\?/.test(await jam(A, text("logs"))) && (await jam(A, chip)) === "👍1", 30000);
   await jamTrack(A, "second", "Play");
@@ -1097,7 +1099,7 @@ try {
   //     them from A, and so does the music the radio added. A track whose file was a tab's
   //     is gone with what the tab kept
   await clearKept(A, "Jam");
-  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2" && (await inFront(A)) === "Jam UI");
   await waitFor("A: the room's chat, reactions and list come back from the radio", async () =>
     (await jamList(A)) === "second | 02 Closing | 01 Opening" && /shall we jam\?/.test(await jam(A, text("logs"))) && (await jam(A, chip)) === "👍1", 30000);
   await waitFor("A: a track a tab added is nobody's to serve once the tabs are gone", async () =>
@@ -1135,7 +1137,7 @@ try {
   await waitFor("the radio holds the tracks it added again, from the same files", async () =>
     /holds 01 Opening again/.test(radioSaid.join("")) && /holds 02 Closing again/.test(radioSaid.join("")), 30000);
   await clearKept(A, "Jam");
-  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2");
+  await waitFor("A: jam starts afresh, and is shown", async () => (await appShown(A)) === "Jam v2" && (await inFront(A)) === "Jam UI");
   await waitFor("A: the list comes back from the radio", async () => (await jamList(A)) === "02 Closing | 01 Opening | second", 30000);
   await waitFor("A: what the radio added can be started again, and what nobody has cannot", async () =>
     (await jamPlayable(A, "01 Opening")) && !(await jamPlayable(A, "second")));

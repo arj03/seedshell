@@ -5,7 +5,7 @@
 // profile. A member whose browser lost what it held gets it back from the keeper alone.
 //
 //   npm run keeper -- --relay <ws://<relay key>.<secret>@host:port> --room <name>
-//                     [--join <circle code>]... [--relay-secret <secret>] [--dir keeper-data]
+//                     [--join <circle code>]... [--dir keeper-data]
 //                     [--key keeper.key] [--nick keeper] [--every 60]
 //
 // It runs bundle/persona.skb, circles.skb and forum.skb in the headless shell
@@ -96,7 +96,7 @@ async function giveNick(node, nick, say) {
  *  Answers `{ key, join, keep, close }`: `join(code)` asks to join one more circle, and
  *  `keep()` runs a round now. */
 export async function startKeeper({
-  sodium, identity, nick = "keeper", relay, relaySecret = null, room, dir, bundles,
+  sodium, identity, nick = "keeper", relay, room, dir, bundles,
   join: codes = [], everyMs = KEEP_EVERY_MS, onHeld = () => {}, say = console.log,
 }) {
   mkdirSync(dir, { recursive: true });
@@ -112,7 +112,7 @@ export async function startKeeper({
     } finally { running = null; }
   };
   const node = await hostNode({
-    sodium, identity, relay, relaySecret, rooms: [room], bundles,
+    sodium, identity, relay, rooms: [room], bundles,
     fs: new NodeFs(dir),
     ready: async (n) => {
       await giveNick(n, nick, say);
@@ -143,11 +143,11 @@ async function main() {
   function usage(why) {
     if (why) console.error(`keeper: ${why}`);
     console.error("usage: npm run keeper -- --relay <ws://<relay key>.<secret>@host:port> --room <name>\n" +
-      "                          [--join <circle code>]... [--relay-secret <secret>] [--dir keeper-data] [--key keeper.key]\n" +
+      "                          [--join <circle code>]... [--dir keeper-data] [--key keeper.key]\n" +
       "                          [--nick keeper] [--every 60]");
     process.exit(2);
   }
-  const flags = { relay: null, room: null, "relay-secret": null, dir: "keeper-data", key: "keeper.key", nick: "keeper", every: "60" };
+  const flags = { relay: null, room: null, dir: "keeper-data", key: "keeper.key", nick: "keeper", every: "60" };
   const codes = [];
   for (let args = process.argv.slice(2), i = 0; i < args.length; i++) {
     const name = args[i].startsWith("--") ? args[i].slice(2) : null;
@@ -179,7 +179,7 @@ async function main() {
   console.log(`the keeper stores in ${dir}`);
   let said = null;
   const keeper = await startKeeper({
-    sodium, identity, nick: flags.nick, relay, relaySecret: flags["relay-secret"],
+    sodium, identity, nick: flags.nick, relay,
     room: flags.room, dir, bundles, join: codes, everyMs: every * 1000,
     onHeld: (held) => {
       const line = holding(held);
