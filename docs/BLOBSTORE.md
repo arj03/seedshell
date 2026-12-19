@@ -18,16 +18,16 @@ blobs it lacks from peers by hash.
 
 ## The request
 
-One request, under the application's protocol beside whatever else it speaks:
+One request, sent by the application's `send`, which says how its frames are told apart from
+whatever else it speaks:
 
 ```
-BLOBS  [0x10][context length u8][context][n u16] n × [hash 32] → n × [length u32][bytes]
+BLOBS  [context length u8][context][n u16] n × [hash 32] → n × [length u32][bytes]
 ```
 
 A blob not held for the context, or one the peer may not read, is answered as empty, and so
 is one that would take the answer past 1 MiB: the asker asks again for what is left. A
-malformed request gets nothing. `onFrame` answers `false` to a frame not its own, so an
-application can hand it every frame first and handle the rest itself.
+malformed request gets nothing.
 
 ## Storage
 
@@ -42,14 +42,14 @@ In the application's own `fs` scope:
 ## The driver
 
 ```js
-const blobs = Blobs.open({ protocol, mayRead, cacheBytes });
+const blobs = Blobs.open({ send, mayRead, cacheBytes });
 blobs.keep(context, hash, bytes, pinned)   // keep it for context, if the bytes are its hash's → whether kept
 blobs.get(context, hash)                   // the bytes, when held for context, or null
 blobs.pin(context, hash, pinned)           // hold it for good, or let it go to the cache
 blobs.drop(context, hash)                  // context holds it no longer
 blobs.fetch(peers, context, hashes, { pinned }) // those held, and the rest from peers in turn → hash hex → bytes
 blobs.ask(peer, context, hashes)           // what one peer serves, checked and not kept
-blobs.onFrame(peer, frame)                 // a peer's request: the reply, or false
+blobs.onFrame(peer, frame)                 // a peer's request: the reply
 ```
 
 `fetch` asks each peer in turn for what is still missing, and asks the same peer again while

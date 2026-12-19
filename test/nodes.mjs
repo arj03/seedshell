@@ -15,6 +15,7 @@ import { platformHost } from "seedkernel-wasm/platform";
 import { writeOp, OpArgs } from "seedkernel-wasm/op-frame";
 import { authorBundle, guestOpFraming, hybridAuthorKeysFromSeed } from "seedkernel-wasm/bundle-author";
 import { APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, contextJson } from "../browser/app-api.js";
+import { REQUEST_MS } from "../browser/peers.js";
 import { readAppSource } from "../scripts/app-source.mjs";
 
 export const sodium = await loadCrypto();
@@ -112,15 +113,16 @@ export async function peersOf(shell) {
 }
 
 /** A node. `identity` is its keypair, as seedkernel's deriveNodeKey gives one; random if
- *  left out. `guestDeadlineMs` is the operator's, as seedshell's page leaves it. */
-export async function standUp(name, { identity } = {}) {
+ *  left out. `guestDeadlineMs` is the operator's, as seedshell's page leaves it; `requestMs`
+ *  is how long a peer's answer is waited for, the shell's unless given. */
+export async function standUp(name, { identity, requestMs = REQUEST_MS } = {}) {
   const kp = identity ?? sodium.crypto_sign_keypair();
   const channels = new InjectedChannels();
   const { shell } = await platformHost(browserPlatform({ hostBlob: HOST_BLOB })).standUp({
     dir: `node-${name}`, identity: { publicKey: kp.publicKey, privateKey: kp.privateKey },
     // In-memory links: no idle timeout and no keepalive, whose timer would keep the test alive.
     transport: { channels, config: { contactSecret: hex(CONTACT), linkIdleTimeoutMs: 0,
-      linkKeepaliveMs: 0 } },
+      linkKeepaliveMs: 0, requestTimeoutMs: requestMs } },
     admit: () => true,
   });
   const node = {

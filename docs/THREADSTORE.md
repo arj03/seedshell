@@ -287,7 +287,7 @@ when the store starts, its record and files, and is fetched again like one never
 ## The driver
 
 ```js
-const store = Threadstore.open({ protocol, names, mayRead, accepts, keeps, onPush, maxAnswer });
+const store = Threadstore.open({ send, names, mayRead, accepts, keeps, onPush, maxAnswer });
 store.sync(peers, context, what, { tail })  // what: threads, "logs" or "all" → { changed: [{ context, author, ref, thread }], faults }
 store.older(peer, author, context, thread, n) // up to n items before those held; thread null: the logs → how many came
 store.list(peer, context)                   // what a peer says it holds; null: every context → [{ context, author, ref, thread, start, end, count }]

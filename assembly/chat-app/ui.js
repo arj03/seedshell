@@ -1,45 +1,30 @@
-// chat-app v2 UI. Loaded into a sandboxed iframe by the shell.
+// chat-app v3 UI. Loaded into a sandboxed iframe by the shell.
 //
 // With the shell (browser/app-api.js), through view-lib/app.js, which the page names ahead
 // of this file:
 //   app.ready()                    this view is listening
-//   app.call(...)                  a frame for this app's guest, which sends it and answers
-//                                  it drawn as this node's own
+//   app.call(msg)                  a message for this app's guest, which sends it and
+//                                  answers it drawn as this node's own
 //   app.conv({ room } | { to })    the conversation now open, which is who a call started
 //                                  from the shell is with
 //   app.contact(peer)              make a peer a contact, ahead of a direct message to it
-//   app.onContext, app.onRender    what this app's guest answered the context, and a
-//                                  peer's frame
+//   app.onContext                  the node's context: who this node is, its rooms, who is
+//                                  linked, its contacts, and every peer's nick
+//   app.on("said")                 a message drawn by the guest, a peer's or this node's own
 //
-// With this app's guest (guest.js), as bytes the shell does not read. A frame is
-// [type u8][body], and the guest knows who each type goes to. What it answers is one of:
-//   [0][JSON]      the node's context, ids in hex:
-//                  { me, nick, rooms: [{ id, name, members }], linked, contacts, nicks }
-//   [type u8][pk_len u8][pk ..][body ..]
-//                  a frame as the module drew it: a peer's, as a render, or this node's
-//                  own, as the answer to the call that sent it
+// With this app's guest (guest.js). A conversation is a room, by its id, or a peer, by its
+// key. The view hands it `{ conv, text }`, or `{ conv, image }` with the JPEG's bytes, and
+// is handed back `{ type: "said", from, conv, text | image }`. The guest knows who each goes
+// to, and draws a room message only from a peer who is in that room, and a direct one only
+// when it is to this node. A direct message's body is not secret from the shell or the
+// relay's peer, but only the addressee is sent it.
 //
-// What a peer is called is not in a frame. A nick is a names app's, such as a persona app,
-// and this node's and every peer's arrive in the context; with none, a key.
-//
-// Conversations. A ROOM message (type 5/6) names its room in its body and goes to that
-// room's members; the guest draws one only from a peer who is in that room. A DIRECT chat
-// (type 3/4) goes to one peer only and names that peer in its body, so the sender's own
-// echo can be filed under the right conversation. The body is not secret from the shell
-// or the relay's peer, but only the addressee is sent it.
-const CHAT_TYPE_DIRECT_TEXT  = 0x03;
-const CHAT_TYPE_DIRECT_IMAGE = 0x04;
-const CHAT_TYPE_ROOM_TEXT    = 0x05;
-const CHAT_TYPE_ROOM_IMAGE   = 0x06;
+// What a peer is called is not in a message. A nick is a names app's, such as a persona
+// app, and this node's and every peer's arrive in the context; with none, a key.
 
 // A picture is sent as a JPEG that fits this many pixels on its longer side and this many
 // bytes, which goes to every member of a room; the transport's own frame cap is far above.
-const IMAGE_MAX_SIDE     = 1280;
-const IMAGE_MIN_SIDE     = 320;
-const IMAGE_TARGET_BYTES = 200 * 1024;
-// Tried best first at each size. Below the last of them a smaller picture looks better
-// than a rougher one, so the size steps down instead.
-const IMAGE_QUALITIES    = [0.9, 0.8, 0.7, 0.6];
+const IMAGE = { side: 1280, minSide: 320, maxBytes: 200 * 1024 };
 
 const logHost = document.getElementById("log");
 const form = document.getElementById("form");
@@ -60,11 +45,6 @@ const emptyNote = document.getElementById("empty");
 let me = "";
 // What this node calls itself, as the context says: "" for nothing.
 let myNick = "";
-
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-function short(id) { return id.slice(0, 8); }
 
 // ── who we know ─────────────────────────────────────────────────────────
 // pk hex → { id, nick, linked, contact }. Fed by the node's context, and by a render
@@ -238,8 +218,7 @@ function appendImage(c, pk, tag, imageBytes, cls) {
   head.appendChild(authorSpan(pk, tag));
   head.appendChild(document.createTextNode("[image]"));
   wrap.appendChild(head);
-  const blob = new Blob([imageBytes], { type: "image/jpeg" });
-  const url = URL.createObjectURL(blob);
+  const url = jpegUrl(imageBytes);
   const img = document.createElement("img");
   img.src = url;
   img.alt = "image";
@@ -256,53 +235,14 @@ lightbox.addEventListener("click", () => {
   lightboxImg.src = "";
 });
 
-/** Hand this app's guest one frame written in `c`, [type][body]. It knows who each type is
- *  for, sends it, and answers the frame drawn as this node's own: the local echo. */
-function send(c, chatType, body) {
-  app.call([chatType], body).then(onFrame, (err) => {
+/** Send text or an image into one conversation. The guest sends it and answers it drawn as
+ *  this node's own: the local echo. A direct message makes its addressee a contact, so the
+ *  link to it outlives any shared room; contacts are the shell's, so it is asked first. */
+function sendInto(c, msg) {
+  if (c.kind !== "room") app.contact(c.name);
+  app.call({ conv: c.name, ...msg }).then(draw, (err) => {
     if (convs.has(c.key)) print(`Not sent: ${err.message}`, "err", c);
   });
-}
-
-// Send text or an image into one conversation: the frame's body starts with the room's
-// id, or the key of the peer it is for.
-function sendInto(c, isImage, content) {
-  const head = fromHex(c.name);
-  if (c.kind === "room") {
-    send(c, isImage ? CHAT_TYPE_ROOM_IMAGE : CHAT_TYPE_ROOM_TEXT, concat(head, content));
-  } else {
-    // A direct message makes its addressee a contact, so the link to it outlives any
-    // shared room. Contacts are the shell's, so it is asked, ahead of the frame.
-    app.contact(c.name);
-    send(c, isImage ? CHAT_TYPE_DIRECT_IMAGE : CHAT_TYPE_DIRECT_TEXT, concat(head, content));
-  }
-}
-
-// Work out which conversation a render belongs to, and what its content is. Returns
-// null for a frame this page has nowhere to file: a room message for a room this node is
-// not in, and a direct message addressed to somebody else. Whether a peer may write to a
-// room is not asked here: the guest draws a room message only from a peer who is in it.
-function route(type, pk, body, isMe) {
-  switch (type) {
-    case CHAT_TYPE_ROOM_TEXT:
-    case CHAT_TYPE_ROOM_IMAGE: {
-      if (body.length < 32) return null;
-      const id = toHex(body.slice(0, 32));
-      if (!rooms.has(id)) return null;
-      return { c: getConv(roomKey(id)), image: type === CHAT_TYPE_ROOM_IMAGE, content: body.slice(32) };
-    }
-    case CHAT_TYPE_DIRECT_TEXT:
-    case CHAT_TYPE_DIRECT_IMAGE: {
-      if (body.length < 32) return null;
-      const to = toHex(body.slice(0, 32));
-      let other;
-      if (isMe) other = to;
-      else if (to === me) other = pk;
-      else return null;                           // addressed to someone else
-      return { c: getConv(directKey(other)), image: type === CHAT_TYPE_DIRECT_IMAGE, content: body.slice(32) };
-    }
-  }
-  return null;
 }
 
 /** Say that `id` has a new nick, in every conversation it is part of: the rooms it is in,
@@ -349,50 +289,24 @@ function onContext(ctx) {
   else renderSide();
 }
 
-/** One frame as the module drew it, a peer's or this node's own. */
-function onFrame(payload) {
-  if (payload.length < 2) return;
-  let p = 0;
-  const type  = payload[p++];
-  const pkLen = payload[p++];
-  if (p + pkLen > payload.length) return;
-  const pk = toHex(payload.slice(p, p + pkLen)); p += pkLen;
-  const body = payload.slice(p);
+/** A message the guest drew, a peer's or this node's own, filed under its conversation. */
+function draw(m) {
+  if (!m) return;
+  const pk = m.from, c = getConv(rooms.has(m.conv) ? roomKey(m.conv) : directKey(m.conv));
   const isMe = pk === me;
-  // The sender's nick is the context's, whoever drew the frame.
+  // The sender's nick is the context's, whoever drew the message.
   const nick = isMe ? myNick : person(pk).nick;
   const tag = nick ? `${nick} (${short(pk)})` : short(pk);
   const cls = isMe ? "me" : "peer";
-  const r = route(type, pk, body, isMe);
-  if (!r) return;
-  if (r.image) appendImage(r.c, pk, tag, r.content, cls);
-  else printMessage(r.c, pk, tag, dec.decode(r.content), cls);
+  if (m.image) appendImage(c, pk, tag, m.image, cls);
+  else printMessage(c, pk, tag, m.text, cls);
 }
 
 app.onContext(onContext);
-app.onRender(onFrame);
+app.on("said", draw);
 
 leaveBtn.addEventListener("click", () => { if (active) closeConv(active); });
 menuBtn.addEventListener("click", () => side.classList.toggle("open"));
-
-/** A picture as JPEG bytes within the target: at the largest size one of the qualities fits
- *  at, and the best quality that fits there. Null when the browser encodes none. */
-async function encodeImage(bitmap) {
-  const longer = Math.max(bitmap.width, bitmap.height);
-  for (let side = Math.min(longer, IMAGE_MAX_SIDE); ; side = Math.round(side * 0.75)) {
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * side / longer));
-    canvas.height = Math.max(1, Math.round(bitmap.height * side / longer));
-    const ctx = canvas.getContext("2d");
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    for (const q of IMAGE_QUALITIES) {
-      const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", q));
-      if (blob && blob.size <= IMAGE_TARGET_BYTES) return new Uint8Array(await blob.arrayBuffer());
-    }
-    if (side <= IMAGE_MIN_SIDE) return null;
-  }
-}
 
 imageBtn.addEventListener("click", () => imageFile.click());
 imageFile.addEventListener("change", async () => {
@@ -402,10 +316,10 @@ imageFile.addEventListener("change", async () => {
   const target = active;
   if (!target) return;
   try {
-    const bytes = await encodeImage(await createImageBitmap(file));
+    const bytes = await encodeJpeg(file, IMAGE);
     if (!bytes) { print("Image encode failed.", "err", target); return; }
     // Into the conversation the picture was picked in, even if the user has moved on.
-    if (convs.has(target.key)) sendInto(target, true, bytes);
+    if (convs.has(target.key)) sendInto(target, { image: bytes });
   } catch (err) {
     print(`Image failed: ${err.message}`, "err", target);
   }
@@ -415,7 +329,7 @@ form.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = msgInput.value;
   if (!text || !active) return;
-  sendInto(active, false, enc.encode(text));
+  sendInto(active, { text });
   msgInput.value = "";
 });
 // A view is a cross-origin frame, which may not take focus without a gesture, so the message

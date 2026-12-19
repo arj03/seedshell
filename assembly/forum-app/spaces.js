@@ -5,18 +5,13 @@ const ROOM = 1, CIRCLE = 2;
 const spaceOf = (ctx) => (ctx.length === 33 && (ctx[0] === ROOM || ctx[0] === CIRCLE) ? { kind: ctx[0], id: ctx.subarray(1) } : null);
 const contextOf = (kind, id) => concat([u8(kind), id]);
 
-/** Ask the circles service (CIRCLES.md), in JSON; null while nothing claims it. */
-async function circles(request) {
-  try { return fromJson(await host.call("circles", toJson(request))); } catch (e) {
-    if (/no realm claims/.test(String(e && e.message))) return null;
-    throw e;
-  }
-}
+/** Ask the circles service (CIRCLES.md), in JSON. app.json requires it, so it is there. */
+const circles = async (request) => fromJson(await host.call("circles", toJson(request)));
 
 /** The spaces this node can open: the rooms it is in, and the circles it is in. */
 async function spaces() {
   const out = context.rooms.map((r) => ({ kind: "room", context: toHex(contextOf(ROOM, fromHex(r.id))), name: r.name, members: r.members.length }));
-  for (const c of (await circles({ op: "circles" })) ?? []) {
+  for (const c of await circles({ op: "circles" })) {
     out.push({ kind: "circle", context: "02" + c.id, name: c.name || "circle", members: null });
   }
   return out;
@@ -42,7 +37,7 @@ async function membersOf(ctx) {
     }
     return out;
   }
-  for (const m of (await circles({ op: "members", circle: toHex(s.id) })) ?? []) {
+  for (const m of await circles({ op: "members", circle: toHex(s.id) })) {
     out.push({ id: fromHex(m.id), key: m.key ? fromHex(m.key) : null });
   }
   return out;

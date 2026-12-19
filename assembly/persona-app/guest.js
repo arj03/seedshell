@@ -5,7 +5,7 @@
 // calling slot's own scope (seedkernel §12.2). Every node is a persona: one booted from a
 // recovery phrase, or else a persona of its own key, whose record 0 commits to no next key.
 //
-// The logs travel by two frames of their own, ASK and PUSH: they cannot be threadstore's,
+// The logs travel by two messages of their own, ask and push: they cannot be threadstore's,
 // which checks every root by the key a log gives. A profile, a nick and a small picture, is a
 // post in its persona's own threadstore tree, its body a blob, synced as any tree is.
 //
@@ -14,14 +14,12 @@
 // persona of the node's own key), `ctx`, `names` (key → nick, for the context) and `ui` (the
 // view's calls, and a keeper's `keep`). The phrase never reaches the guest.
 
-const PERSONA = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "persona";
+const PERSONA = APP.protocols[0];
 const KEY = 1984, ED = 32, SIG = 3373;
 const MAX_RECORDS = 4096;
 const DOMAIN_NEXT = utf8Encode("persona-next-v1\0");
 const DOMAIN_ID = utf8Encode("persona-id-v1\0");
 const DOMAIN_RECORD = utf8Encode("persona-record-v1\0");
-// Out of the way of threadstore's requests (1 to 4) and blobstore's (0x10).
-const ASK = 0x30, PUSH = 0x31;
 /** The threadstore context every persona's profile is posted under. */
 const PROFILES = utf8Encode("profiles");
 /** A nick's most characters, and a picture's most bytes: a small JPEG, as the view makes it. */
@@ -34,15 +32,19 @@ const MAX_NICK = 32, MAX_PICTURE = 16 * 1024;
 
 const logs = new Map();       // persona id hex -> { id, records: [record], frozen: index | null }
 let named = new Map();        // peer key hex -> Set of persona id hex naming it at any epoch
-let version = 0;
+// Moves whenever a record is learned. It starts anywhere, so that an app holding the count
+// from before this one restarted does not meet it again.
+let version = Math.floor(Math.random() * 0x100000000);
 let self = null;              // { id, epoch, next } as the shell said
 let myKey = null;
 let ready = null;
 
-/** A record: [1][n u32][persona id 32, not in record 0][key 1984][next 32] ‖ signature. */
-function parseRecord(bytes) {
-  if (bytes.length < 1 + 4 + KEY + 32 + SIG || bytes[0] !== 1) return null;
-  const n = readU32(bytes, 1);
+/** A record: [1][n u32][persona id 32, not in record 0][key 1984][next 32] ‖ signature.
+ *  Read from a copy, so a record never holds on to the message it came in. */
+function parseRecord(raw) {
+  const ok = raw instanceof Uint8Array && raw.length >= 1 + 4 + KEY + 32 + SIG;
+  if (!ok || raw[0] !== 1) return null;
+  const bytes = raw.slice(), n = readU32(bytes, 1);
   const bodyLen = 1 + 4 + (n === 0 ? 0 : 32) + KEY + 32;
   if (bytes.length !== bodyLen + SIG) return null;
   let o = 5;
@@ -66,11 +68,6 @@ async function recordValid(r, id, prev) {
 }
 
 const encodeLog = (records) => concat(records.flatMap((r) => [u32(r.bytes.length), r.bytes]));
-function decodeRecords(r, n) {
-  const out = [];
-  for (let i = 0; i < n; i++) out.push(r.bytes(r.u32()).slice());
-  return out;
-}
 
 /** Load what is stored, once. Logs were checked when they were stored. */
 function load() {
@@ -78,12 +75,10 @@ function load() {
     myKey = await host.call("identity/hybrid-key", EMPTY);
     for (const k of await fs.list("log.")) {
       const h = k.slice(4), b = await fs.get(k), r = new Reader(b), records = [];
-      try { while (r.o < b.length) { const rec = parseRecord(r.bytes(r.u32()).slice()); if (!rec) break; records.push(rec); } } catch {}
+      try { while (r.o < b.length) { const rec = parseRecord(r.bytes(r.u32())); if (!rec) break; records.push(rec); } } catch {}
       const forked = await fs.get("fork." + h);
       logs.set(h, { id: fromHex(h), records, frozen: forked ? readU32(forked, 0) : null });
     }
-    const v = await fs.get("version");
-    version = v ? readU32(v, 0) : 0;
     reindex();
   })();
   return ready;
@@ -141,7 +136,6 @@ async function takeLogNow(id, from, raw) {
   await fs.put("log." + h, encodeLog(log.records));
   reindex();
   version = (version + 1) >>> 0;
-  await fs.put("version", u32(version));
   return true;
 }
 
@@ -205,7 +199,7 @@ async function askProfiles(ids) {
 }
 
 const store = Threadstore.open({
-  protocol: PERSONA,
+  send: sendAs(PERSONA, "threadstore"),
   // Who signs is what the logs here say; a persona not held is asked of the peer that sent it.
   names: {
     async self() {
@@ -225,7 +219,7 @@ const store = Threadstore.open({
   keeps: () => true,
   onPush: (peer, ctx) => equal(ctx, PROFILES) && syncProfiles([peer]),
 });
-const blobs = Blobs.open({ protocol: PERSONA });
+const blobs = Blobs.open({ send: sendAs(PERSONA, "blobs") });
 
 /** A profile's body read, `{ nick, picture }`, or null for one out of bounds. */
 function readProfile(body) {
@@ -241,7 +235,7 @@ const newestPost = async (id) => (await store.posts(id, PROFILES)).reduce((best,
 /** A persona's profile, `{ nick, picture, epoch, at }`, or null while none is held. */
 async function profileOf(id) {
   const p = await newestPost(id), read = p && readProfile(await blobs.get(PROFILES, p.bodyHash));
-  return read && { ...read, epoch: p.ref, at: Math.floor(p.time / 1000) };
+  return read && { ...read, epoch: p.ref, at: Math.floor(p.time / 1000), hash: p.bodyHash };
 }
 
 /** Post `body` as this node's persona's profile, in the thread of its profiles or a new one,
@@ -295,62 +289,75 @@ async function names() {
   return out;
 }
 
-const profileJson = (p) => (p ? { nick: p.nick, picture: p.picture.length ? toHex(p.picture) : null, epoch: p.epoch, at: p.at } : null);
+/** A profile as the view and other apps have it, `hash` naming it (and its picture) for good. */
+const profileJson = (p) => (p ? { nick: p.nick, picture: p.picture.length ? p.picture : null,
+  epoch: p.epoch, at: p.at, hash: toHex(p.hash) } : null);
 
 // ---- peers --------------------------------------------------------------------------------
+
+// What persona peers say to each other, beside threadstore's and blobstore's frames
+// (`peerJson`, base.js), records as their bytes:
+//   { ask: { id, from } }                → { id, from, records }, or {} for a log not held
+//   { push: { id, from, records } }        one-way: records a log has gained
+
+/** Whether `m` names part of a log: its `id`, 32 bytes, and the index `from`. A record
+ *  that is not one is refused as it is taken (`parseRecord`). */
+const ofLog = (m) =>
+  m?.id instanceof Uint8Array && m.id.length === 32 && Number.isInteger(m.from);
+const sendAsk = sendAs(PERSONA, "ask"), sendPush = sendAs(PERSONA, "push");
+/** Ask `peer` for the log `id` (zero: its own) from `from`: its answer, or null for none. */
+async function ask(peer, id, from) {
+  const got = await sendAsk(peer, { id, from }, true).catch(() => null);
+  return got && got[0] === 1 ? peerJson(got.subarray(1)) : null;
+}
 
 /** Ask `peer` about `id` (zero: about itself), and take what it answers. */
 async function askPeer(peer, id) {
   const log = equal(id, ZERO32) ? null : logs.get(toHex(id));
-  let got;
-  try { got = await netSend(peer, PERSONA, concat([u8(ASK), id, u32(log ? log.records.length : 0)]), true); } catch { return false; }
-  if (got[0] !== 1 || got.length < 2 || got[1] !== 1) return false;
-  try {
-    const r = new Reader(got.subarray(2)), pid = r.bytes(32).slice(), from = r.u32(), n = r.u16();
-    if (!equal(id, ZERO32) && !equal(pid, id)) return false;
-    return await takeLog(pid, from, decodeRecords(r, n));
-  } catch { return false; }
+  const a = await ask(peer, id, log ? log.records.length : 0);
+  if (!ofLog(a) || (!equal(id, ZERO32) && !equal(a.id, id))) return false;
+  return await takeLog(a.id, a.from, a.records).catch(() => false);
 }
 
-/** The answer to a peer's ASK. */
+/** The answer to a peer's ask. */
 async function answerAsk(id, from) {
   if (equal(id, ZERO32)) {
     const mine = idOf(myKey.subarray(0, ED));
-    if (!mine) return u8(0);
+    if (!mine) return {};
     id = mine;
     from = 0;
   }
   const log = logs.get(toHex(id));
-  if (!log) return u8(0);
-  const records = log.records.slice(from, lastOf(log) + 1);
-  return concat([u8(1), log.id, u32(from), u16(records.length), encodeLog(records)]);
+  if (!log) return {};
+  const records = log.records.slice(from, lastOf(log) + 1).map((r) => r.bytes);
+  return { id: log.id, from, records };
+}
+
+/** A peer's push: records a log held here has gained. Only a log held here moves on, so a
+ *  peer cannot push logs of personas it minted. A rotation past what is held: the records
+ *  between are asked of the sender. Answers whether the log moved. */
+async function pushed(peer, m) {
+  const held = ofLog(m) && logs.get(toHex(m.id));
+  if (held && m.from > held.records.length) return await askPeer(peer, m.id);
+  return !!held && (await takeLog(m.id, m.from, m.records));
 }
 
 // Every entrypoint defers (seedkernel §12.2, `__deferred`): one that asks a peer holds no
 // queue while it waits, so the peer's own ask of this node gets in.
 guest.defer = true;
 
-/** A peer's frame: a log's (ASK, PUSH), or blobstore's or threadstore's for the profiles. A
- *  request is answered with its reply; profiles a push brought render [3] for the view. */
+/** A peer's frame: a log's (ask, push), or blobstore's or threadstore's for the profiles. A
+ *  request is answered with its reply, bytes; a log or profiles a push brought render
+ *  `{ type: "changed" }` for the view. */
 guest.peer = async (peer, frame) => {
   await load();
-  if (frame.length >= 37 && frame[0] === ASK) return await answerAsk(frame.subarray(1, 33), readU32(frame, 33));
-  if (frame.length >= 39 && frame[0] === PUSH) {
-    try {
-      const r = new Reader(frame.subarray(1)), id = r.bytes(32).slice(), from = r.u32();
-      const held = logs.get(toHex(id));
-      // Only a log held here moves on, so a peer cannot push logs of personas it minted. A
-      // rotation past what is held: the records between are asked of the sender.
-      if (held && from > held.records.length) await askPeer(peer, id);
-      else if (held) await takeLog(id, from, decodeRecords(r, r.u16()));
-    } catch {}
-    return EMPTY;
-  }
-  const blob = await blobs.onFrame(peer, frame);
-  if (blob !== false) return blob;
-  const r = await store.onFrame(peer, frame);
+  const m = peerJson(frame);
+  if (ofLog(m?.ask)) return toJson(await answerAsk(m.ask.id, m.ask.from));
+  if (m?.push) return (await pushed(peer, m.push).catch(() => false)) ? { type: "changed" } : null;
+  if (m?.blobs) return await blobs.onFrame(peer, m.blobs);
+  const r = m?.threadstore && (await store.onFrame(peer, m.threadstore));
   if (r instanceof Uint8Array) return r;
-  return r ? u8(3) : EMPTY;
+  return r ? { type: "changed" } : null;
 };
 
 // ---- this node's own persona ----------------------------------------------------------------
@@ -383,8 +390,8 @@ async function standing() {
   if (!held || !equal(held.body, body)) return { ...out, state: "refused", why: "the record did not check" };
   if (signed) {
     // Tell whoever is linked, so they need not wait to see a newer epoch somewhere.
-    const push = concat([u8(PUSH), self.id, u32(self.epoch), u16(1), u32(record.length), record]);
-    await Promise.all(context.linked.map((p) => netSend(fromHex(p), PERSONA, push).catch(() => {})));
+    const push = { id: self.id, from: self.epoch, records: [record] };
+    await Promise.all(context.linked.map((p) => sendPush(fromHex(p), push).catch(() => {})));
   }
   await republish();
   return { ...out, state: "current", signed };
@@ -392,7 +399,7 @@ async function standing() {
 
 // ---- who keeps this node's persona --------------------------------------------------------
 //
-// Every linked peer is asked for the last record of this node's persona's log (ASK), and what
+// Every linked peer is asked for the last record of this node's persona's log (ask), and what
 // it holds of the profiles (threadstore's LIST); each answer is kept with its time, so a
 // peer offline still shows, as of when it last answered. A peer holding the log
 // to its newest record can hand it back to this persona on a new device. A receipt goes once
@@ -406,19 +413,16 @@ const RECEIPT_AGE = 30 * 24 * 3600;
  *  post: null when it does not answer. */
 async function heldBy(peer, mine, log, post) {
   const last = lastOf(log);
-  const [got, rows] = await Promise.all([
-    netSend(fromHex(peer), PERSONA, concat([u8(ASK), mine, u32(last)]), true).catch(() => null),
+  const [a, rows] = await Promise.all([
+    ask(fromHex(peer), mine, last),
     post ? store.list(fromHex(peer), PROFILES).catch(() => []) : [],
   ]);
-  if (!got) return null;
+  if (!a) return null;
   let held = null;
-  try {
-    if (got[0] === 1 && got[1] === 1) {
-      const r = new Reader(got.subarray(2)), id = r.bytes(32), from = r.u32(), n = r.u16();
-      const rec = n > 0 ? parseRecord(r.bytes(r.u32()).slice()) : null;
-      if (equal(id, mine) && from === last) held = rec && equal(rec.body, log.records[last].body) ? "current" : rec ? null : "older";
-    }
-  } catch {}
+  if (ofLog(a) && equal(a.id, mine) && a.from === last) {
+    const rec = parseRecord(a.records?.[0]);
+    held = rec && equal(rec.body, log.records[last].body) ? "current" : rec ? null : "older";
+  }
   const profile = rows.some((l) => equal(l.author, mine) && l.ref === post.ref && l.thread &&
     equal(l.thread, post.thread) && l.end > post.index);
   return { log: held, profile };
@@ -451,13 +455,13 @@ async function status() {
   const mine = idOf(myKey.subarray(0, ED));
   return {
     ...(await standing()), self: mine ? toHex(mine) : null, me: toHex(myKey.subarray(0, ED)),
-    profile: mine ? profileJson(await profileOf(mine)) : null, personas: logs.size, version,
+    profile: mine ? profileJson(await profileOf(mine)) : null, personas: logs.size,
   };
 }
 
 /** The view's calls: `status`; `find`, which asks linked peers for a persona's log and
  *  answers its current epoch; and `profile`, which signs this node's persona's profile:
- *  `nick`, and `picture`, a small JPEG in hex, or none. And a keeper's (node/keeper.mjs):
+ *  `nick`, and `picture`, a small JPEG's bytes, or none. And a keeper's (node/keeper.mjs):
  *  `keep`, which asks linked peers for the newer records of every persona in `ids`, and what
  *  is new of the profiles, so this node holds them to serve to whoever recovers one on a new
  *  device. */
@@ -465,8 +469,7 @@ async function view(ask) {
   if (ask.op === "status") return await status();
   if (ask.op === "copies") return await copies();
   if (ask.op === "profile") {
-    const picture = typeof ask.picture === "string" && /^([0-9a-f]{2})*$/.test(ask.picture) ? fromHex(ask.picture) : EMPTY;
-    await signProfile(ask.nick, picture);
+    await signProfile(ask.nick, ask.picture instanceof Uint8Array ? ask.picture : EMPTY);
     return await status();
   }
   if (ask.op === "keep") {
@@ -509,29 +512,27 @@ guest.boot = async (note) => {
   await load();
   if (note.length === 0) {
     await ownPersona();
-    return concat([u8(2), toJson(await status())]);
+    return { type: "status", ...(await status()) };
   }
   if (note.length !== 68) return EMPTY;
   self = { id: note.slice(0, 32), epoch: readU32(note, 32), next: note.slice(36, 68) };
   const now = await standing();
-  return concat([u8(2), toJson({ ...(await status()), ...now })]);
+  return { type: "status", ...(await status()), ...now };
 };
 
-guest.view = async (bytes) => {
+guest.view = async (request) => {
   await load();
-  return await answerView(bytes, view);
+  return await answerView(request, view);
 };
 
 // ---- the service ----------------------------------------------------------------------------
-
-const keyJson = (k) => (k ? { epoch: k.epoch, key: toHex(k.key) } : null);
 
 async function onApp(app, body) {
   globalThis.__deferred = true;
   await load();
   const ask = fromJson(body);
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
-  if (ask.op === "keyOf") return toJson(keyJson(keyOf(id, ask.epoch ?? null)));
+  if (ask.op === "keyOf") return toJson(keyOf(id, ask.epoch ?? null));
   if (ask.op === "admit") {
     const log = id && logs.get(toHex(id));
     if (!log || !log.records.length) return toJson(null);
@@ -542,11 +543,11 @@ async function onApp(app, body) {
   if (ask.op === "fetch") {
     await askPeer(peer, id ?? ZERO32);
     const who = id ?? idOf(peer);
-    return toJson(who ? keyJson(keyOf(who, null)) : null);
+    return toJson(who ? keyOf(who, null) : null);
   }
   if (ask.op === "keys") {
     const log = logs.get(ask.id);
-    return toJson(log ? log.records.slice(0, lastOf(log) + 1).map((r) => ({ epoch: r.n, key: toHex(r.key) })) : []);
+    return toJson(log ? log.records.slice(0, lastOf(log) + 1).map((r) => ({ epoch: r.n, key: r.key })) : []);
   }
   if (ask.op === "names") return toJson(await names());
   if (ask.op === "profiles") {
@@ -556,7 +557,7 @@ async function onApp(app, body) {
     const out = {};
     for (const h of ids) {
       const p = await profileOf(fromHex(h));
-      if (p) { const { nick, picture } = profileJson(p); out[h] = { nick, picture }; }
+      if (p) out[h] = profileJson(p);
     }
     return toJson(out);
   }

@@ -39,7 +39,7 @@ One file beside the app's sources. Every path in it is relative to it, and only 
   "app": "chat",
   "api": 3,
   "name": "Chat",
-  "version": "v2",
+  "version": "v3",
   "description": "text + images, rooms and direct chats",
   "guest": ["guest.js"],
   "ui": "ui.html"
@@ -95,23 +95,32 @@ The builder puts guest-lib's prelude in front of every app's guest: `net.js` (`n
 `onPeer`, so a guest is written as what it does with each caller:
 
 ```js
-guest.peer = (caller, frame) => …;   // a peer's frame: render bytes, or EMPTY
-guest.view = async (bytes) => …;     // the view's call: its answer, or EMPTY
+guest.peer = (caller, frame) => …;   // a peer's frame: its reply as bytes, a render, or null
+guest.view = async (msg) => …;       // the view's call, an object: its answer
 guest.context = (ctx, met) => …;     // the context changed; `met`, the peers newly linked
-guest.boot = (note) => …;            // the boot note: render bytes; by default [255][note]
+guest.boot = (note) => …;            // the boot note: a render; by default { type: "boot", note }
 guest.names = () => …;               // serving `names`: { [key]: nick } as UTF-8 JSON
 guest.defer = true;                  // every entrypoint defers, to wait on peers' replies
 ```
 
+**Between a view and its guest a message is an object, in which any value may be bytes.**
+It travels as UTF-8 JSON, with each Uint8Array in it replaced by `{ $bytes: [offset,
+length] }` into a tail after one 0 byte, which JSON text never holds; one with no bytes is
+plain JSON (`toJson` and `fromJson`, base.js and view-lib alike). So audio and images
+never become text. A guest answers a view with an object, and renders to it an object with
+a `type`, such as notes' `{ type: "changed", room }`. The calls one app makes of another
+use the same `toJson`, which is how Persona's pictures reach forum's view as bytes. Only
+`guest.peer` answers bytes as well: a request's reply, which goes back to the peer.
+
 The context it keeps itself, as `context`: the rooms a guest decides with (`inRoom`,
-`linkedIn`), and all of it passed on to the view as render type 0. A guest that asks peers
-and waits for their replies sets `guest.defer`, so a peer's own request of this node gets in
-meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum do. The note an app
-kept with the seed the node booted from goes on to the view too, as render type 255, unless
-`guest.boot` says otherwise; an empty one goes nowhere, since it says nothing. An app's own
-render types are 2 to 254. To send, a guest calls `_net` (`netSend` in
-`assembly/guest-lib/net.js`); to draw, it calls its own module by name, or builds the bytes
-itself.
+`linkedIn`), and all of it passed on to the view as `{ type: "context", ... }`. A guest
+that asks peers and waits for their replies sets `guest.defer`, so a peer's own request of
+this node gets in meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum
+do. The note an app kept with the seed the node booted from goes on to the view too, as `{
+type: "boot", note }`, unless `guest.boot` says otherwise; an empty one goes nowhere,
+since it says nothing. To send, a guest calls `_net` (`netSend` in
+`assembly/guest-lib/net.js`); to draw, it answers the view, or calls its own module by
+name.
 
 `assembly/guest-lib/room-pipe.js` sets both, and is a guest whole. A frame on the wire is
 `[room 32][body]` under the app's first protocol, and the pipe reads the room and never
@@ -119,13 +128,13 @@ the body:
 
 | What the view asks (`ui`) | |
 | --- | --- |
-| `[1][frame]` cast | The frame goes to every linked member of its room. |
-| `[2][to 32][frame]` tell | The frame goes to one member of its room. |
+| `{ room, body }` cast | The frame goes to every linked member of the room. |
+| `{ room, to, body }` tell | The frame goes to one member of the room. |
 
 | What it renders | |
 | --- | --- |
-| `[0][context JSON]` | The node's context (`context.js`). |
-| `[1][from 32][frame]` | A peer's frame, passed on only if its sender is a member of the room it names. |
+| `{ type: "context", ... }` | The node's context (`context.js`). |
+| `{ type: "frame", from, room, body }` | A peer's frame, passed on only if its sender is a member of the room it names. |
 
 An app that needs more than the pipe lists a guest file of its own behind it and sets
 `guest.peer` or `guest.view` again, handing the rest to `pipePeer` and `pipeView`. Jam's
@@ -162,8 +171,12 @@ that they know the room's name, so a key the relay seats in a room of its own ac
 none. Nicks are not the shell's: they are what the app serving `names` answers to the
 `names` op, if one is installed, and none otherwise. Any app may claim `names`, and no
 app needs it: an app reads nicks from the context, or calls the service itself. A contact's
-secret is never in it. A view hears it as
-`app.onContext`, and `app.nameOf(key)` reads a peer's nick out of the last one.
+secret is never in it. A view hears it as `app.onContext`, and `app.nameOf(key)` reads a
+peer's nick out of the last one.
+
+The context does not say when another app's service has something new. The shell hides the
+views not in front and never loads one again, so a view that shows what other apps serve
+reads it again when it is shown (`onShown`, view-lib/view.js), as forum's overview does.
 
 ## 3. The view: `ui.html`
 
@@ -223,7 +236,7 @@ shell only via `postMessage`:
 | view → shell | `{ type: "ready" }` | Sent once on load. The shell tells the guest the context, hands the view that answer, then flushes any renders queued while it loaded. |
 | view → shell | `{ type: "call", id: integer, bytes: Uint8Array }` | Bytes for the app's own guest (its `ui` op). The shell does not read them. `id` is the view's to choose, and comes back on the answer. |
 | shell → view | `{ type: "answer", id, payload: Uint8Array }` | What the guest answered that call, which may be nothing. Every call is answered: one whose guest failed gets `{ type: "answer", id, error: string }` instead. |
-| shell → view | `{ type: "render", payload: Uint8Array }` | Render bytes the app's guest answered: to a peer's frame, or to the context. The format is the app's. |
+| shell → view | `{ type: "render", payload: Uint8Array }` | Render bytes the app's guest answered: to a peer's frame, or to the context. The shell does not read them: they are a message of view-lib's and guest-lib's (The guest). |
 | view → shell | `{ type: "conv", room?: hex, to?: hex }` | The conversation now open, a room or one peer, or neither for none. A call started from the shell is with it; an app that never says calls every linked peer. |
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
@@ -240,17 +253,17 @@ object, with `toHex`, `fromHex` and `concat` beside it:
 | | |
 | --- | --- |
 | `app.ready()` | The view is listening. |
-| `app.call(...parts)` | The parts, end to end, for the guest. A promise of its answer, rejected if the guest failed. |
-| `app.onRender(fn)` | `fn(bytes)` for each render. |
-| `app.onContext(fn)` | `fn(ctx)` for the context, which is taken out of what `onRender` hears. |
-| `app.onBoot(fn)` | `fn(note)` for the note this app kept with the seed the node booted from, taken out of what `onRender` hears. At once if it has come already. |
+| `app.call(msg)` | An object for the guest. A promise of its answer, or null for none, rejected if the guest failed. |
+| `app.on(type, fn)` | `fn(msg)` for each render `{ type, ... }` of that type. |
+| `app.onContext(fn)` | `fn(ctx)` for the context. |
+| `app.onBoot(fn)` | `fn(note)` for the note this app kept with the seed the node booted from, as bytes. At once if it has come already. |
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open. |
 | `app.contact(peer)` | Make a peer a contact. |
 | `app.keysOf(seeds)` | A promise of the public node keys those seeds give. |
 | `app.boot(seed, note)` | Ask to restart the browser as the node `seed` gives, or with `null` as its own key. |
 | `app.cast(room, ...parts)` | With the room pipe: a frame to every linked member of a room. |
 | `app.tell(room, to, ...parts)` | With the room pipe: a frame to one member of it. |
-| `app.onFrame(fn)` | With the room pipe: `fn(from, room, body)` for a peer's frame, taken out of what `onRender` hears. |
+| `app.onFrame(fn)` | With the room pipe: `fn(from, room, body)` for a peer's frame, its `{ type: "frame" }` render. |
 
 Rooms and peers are named by id in hex, as the context names them.
 
@@ -277,31 +290,24 @@ consent to install this bundle", never "did I sign it as myself".
 
 Text and images, written to a room or to one peer. All of it is in `assembly/chat-app/`.
 
-**A frame** is `[type u8][body …]`, the same bytes on the wire, from the view to the
-guest. The shell never reads one.
-
-| `type` | Body |
-| --- | --- |
-| `0x03` / `0x04` direct text / image | `[to 32][content]` |
-| `0x05` / `0x06` room text / image | `[room 32][content]`, `room` the room's id on the relay |
+**A frame** on the wire is a message in `toJson`: `{ room, text }` to a room, by its id on
+the relay, or `{ to, text }` to one peer, by its key, with `image`, a JPEG's bytes, in place
+of `text` for a picture. The shell never reads one, and the view never sees one: it hands
+the guest `{ conv, text }`, or `{ conv, image }`, a conversation being a room's id or a
+peer's key, and the guest writes the frame.
 
 A message is written to a room or to one peer, never to everyone linked. A node can be in
 several rooms at once, so a room message names its room.
 
 **The guest** (`chat-app/guest.js`) does three things with a frame. Its own, from
-the view, it sends to the linked members of the frame's room, or to the one peer a direct
-frame names. A peer's it draws only if it is for this node: a room frame from a member of
-that room, or a direct one addressed to this node. A frame of a type it
-does not speak is not drawn. And either way it draws the frame, and answers
-what was drawn: a peer's frame as a render, and the view's own as the answer to the call
-that sent it, which is the local echo.
+the view, it sends to the linked members of the room, or to the one peer. A peer's it
+draws only if it is for this node: a room frame from a member of that room, or a direct one
+addressed to this node. A frame of a type it does not speak is not drawn. And either way it
+draws the frame, and answers what was drawn: a peer's frame as a render, and the view's own
+as the answer to the call that sent it, which is the local echo.
 
-**What the view draws** is one of:
-
-```
-[0][context JSON]                       the node's context, passed on for the view
-[type u8][pkLen u8][pk …][body …]       a frame as the guest drew it
-```
+**What the view draws** is `{ type: "said", from, conv, text }`, or `image` in place of
+`text`, its conversation the room, or the other party.
 
 A sender's nick is not in a frame or a render. It is the names app's, and the view reads
 it out of the context.

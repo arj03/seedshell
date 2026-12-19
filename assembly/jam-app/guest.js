@@ -22,12 +22,6 @@
  *  the view's vocabulary. */
 const BLOCK = 4;         // [bytes]
 
-/** What this app's view asks beside the pipe's cast and tell. */
-const ASK_HASH = 3;      // [bytes]   the block id of these bytes, which is the answer
-
-/** A render beside the pipe's, for the view. */
-const RENDER_BLOCK = 2;  // [from 32][room 32][id 32][bytes]  a peer's block, with its id
-
 /** A block's id: the SHA-256 of its bytes. `crypto/sha256` is ungated, a transform rather
  *  than a grant (seedkernel §12.1). */
 function blockId(bytes) {
@@ -35,13 +29,16 @@ function blockId(bytes) {
 }
 
 /** A PEER's block is hashed before it is passed on, so the view files it under what it is
- *  rather than what it was asked for as. Any other frame is the pipe's to pass on. */
+ *  rather than what it was asked for as: the pipe's frame, with the id after the type,
+ *  `[4][id 32][bytes]`. Any other frame is the pipe's to pass on. */
 guest.peer = async (caller, frame) => {
-  if (!fromMember(caller, frame) || frame[32] !== BLOCK) return pipePeer(caller, frame);
+  const out = pipePeer(caller, frame);
+  if (!out || frame[32] !== BLOCK) return out;
   const bytes = frame.subarray(33);
-  return concat([[RENDER_BLOCK], caller, frame.subarray(0, 32), await blockId(bytes), bytes]);
+  return { ...out, body: concat([[BLOCK], await blockId(bytes), bytes]) };
 };
 
-/** The VIEW also asks what a block is called, so that it and this guest never name one
- *  block two ways. Any other ask is the pipe's. */
-guest.view = (ask) => (ask[0] === ASK_HASH ? blockId(ask.subarray(1)) : pipeView(ask));
+/** The VIEW also asks what a block is called, `{ hash: bytes }`, answered `{ id }`, so that
+ *  it and this guest never name one block two ways. Any other ask is the pipe's. */
+guest.view = async (ask) =>
+  (ask.hash instanceof Uint8Array ? { id: await blockId(ask.hash) } : pipeView(ask));

@@ -57,15 +57,34 @@ const fs = {
   },
 };
 
-/** UTF-8 JSON to and from bytes: for views, and for the calls one app here makes of another. */
-const toJson = (v) => utf8Encode(JSON.stringify(v));
-const fromJson = (b) => JSON.parse(utf8Decode(b));
+/** UTF-8 JSON to and from bytes, where a value may be bytes: for views, and for the calls one
+ *  app here makes of another. A Uint8Array goes as `{ $bytes: [offset, length] }` into a
+ *  tail after one 0 byte, which JSON text never holds; with none, it is plain JSON. */
+function toJson(v) {
+  const tail = [];
+  let n = 0;
+  const json = JSON.stringify(v, (k, x) => (x instanceof Uint8Array
+    ? (tail.push(x), { $bytes: [(n += x.length) - x.length, x.length] }) : x));
+  return tail.length ? concat([utf8Encode(json), [0], ...tail]) : utf8Encode(json);
+}
+function fromJson(b) {
+  const z = b.indexOf(0), tail = b.subarray(z + 1);
+  return JSON.parse(utf8Decode(z < 0 ? b : b.subarray(0, z)), (k, x) =>
+    (x && Array.isArray(x.$bytes) ? tail.subarray(x.$bytes[0], x.$bytes[0] + x.$bytes[1]) : x));
+}
+/** What an app's peers send each other is a message (`toJson`), read here; null for a frame
+ *  that is none. An app whose parts share its protocol names each part by a key, such as
+ *  `{ threadstore: frame }`, so they agree on nothing but their names. */
+function peerJson(frame) {
+  try { return fromJson(frame); } catch { return null; }
+}
+/** How a part of an app named `name` sends a peer its frames: as `{ [name]: frame }`. */
+const sendAs = (protocol, name) => (peer, frame, reply) =>
+  netSend(peer, protocol, toJson({ [name]: frame }), reply);
 
-/** Answer a view's call, a JSON request, with `run(request)`: `{ ok: true, ...result }`, or
- *  `{ ok: false, error }` when it throws. `always()`'s fields are added to either. */
-async function answerView(bytes, run, always = async () => ({})) {
-  let out;
-  try { out = { ok: true, ...(await run(fromJson(bytes))) }; }
-  catch (e) { out = { ok: false, error: String((e && e.message) || e) }; }
-  return toJson({ ...out, ...(await always()) });
+/** Answer a view's call, a request object, with `run(request)`: `{ ok: true, ...result }`,
+ *  or `{ ok: false, error }` when it throws. */
+async function answerView(request, run) {
+  try { return { ok: true, ...(await run(request)) }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
 }

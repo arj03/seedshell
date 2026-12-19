@@ -16,12 +16,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { NodeFs } from "seedkernel-wasm/fs-node";
 import { hostNode, identityAt } from "../node/shell.mjs";
 import { sodium, until, appBundle } from "./nodes.mjs";
 import { KEEPER_APPS, startKeeper } from "../node/keeper.mjs";
 
-const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
-const dec = (b) => JSON.parse(new TextDecoder().decode(b));
+import { toJson as enc, fromJson as dec } from "../node/json.mjs";
 const bundles = await Promise.all(KEEPER_APPS.map(appBundle));
 const ROOM = "keeper-test", ROOM2 = "keeper-knock-test";
 const quiet = () => {};
@@ -68,7 +68,13 @@ async function member(name, identity = sodium.crypto_sign_keypair(), room = ROOM
   };
   const m = {
     name, identity, me: node.key,
-    forum: (request) => call("forum", request),
+    // It opens a space or a thread as the view does: caught up from each peer, then read.
+    forum: async (request) => {
+      for (const peer of ["open", "thread"].includes(request.op) ? await m.linked() : []) {
+        await call("forum", { ...request, op: "catchUp", peer });
+      }
+      return await call("forum", request);
+    },
     circles: async (request) => (await call("circles", request)).state,
     linked: async () => [...(await m.circles({ op: "state" })).linked].sort(),
     /** What this member's persona app calls each peer key, as the shell asks it. */
@@ -123,7 +129,7 @@ test("members get a circle and its forum back from the keeper alone, and again o
   await until(async () => titles(await bob.forum({ op: "open", space })).includes("topic 12"), 20000, "bob reads ann's newest");
   const newest = (await bob.forum({ op: "open", space })).threads.find((t) => t.title === "topic 12").thread;
   const start = (await bob.forum({ op: "thread", space, thread: newest })).posts[0];
-  const jpeg = "ffd8ffe0" + "07".repeat(400);
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new Uint8Array(400).fill(7)]);
   await bob.forum({ op: "reply", space, thread: newest, parent: start.link, text: "count me in", image: jpeg });
   await until(async () => { const h = await box.keep(); return h.trees === 2 && h.posts === 13; }, 20000, "the keeper holds both trees whole");
   // The keeper writes in no space, and keeps nothing of the room.
@@ -170,7 +176,7 @@ test("members get a circle and its forum back from the keeper alone, and again o
   assert.equal(mine.text, "count me in");
   // The image his reply shows came with nothing he read: shown, it is fetched from the keeper,
   // which fetched it when it kept the space.
-  assert.equal((await bob2.forum({ op: "image", space, thread: newest, hash: mine.image.hash })).image, jpeg);
+  assert.deepEqual((await bob2.forum({ op: "image", space, thread: newest, hash: mine.image.hash })).image, jpeg);
   // His own reply came back whole too: he edits it.
   await bob2.forum({ op: "edit", space, thread: newest, link: mine.link, text: "count me in, twice" });
   assert.equal((await bob2.forum({ op: "thread", space, thread: newest })).posts[1].text, "count me in, twice");
@@ -200,4 +206,25 @@ test("a keeper forwards a knock kept while every member was away", async () => {
   await until(heard, 20000, "ann2 gets bob's knock from the keeper");
   await ann2.circles({ op: "accept", circle, knock: (await heard()).knock });
   await until(async () => (await bob.circles({ op: "refresh" })).circles.some((c) => c.id === circle && c.in), 20000, "bob is let in");
+});
+
+test("a node started again has its nick in the context, though nothing changed", async () => {
+  const dir = mkdtempSync(join(work, "nick-")), identity = sodium.crypto_sign_keypair();
+  let nick = null;
+  const start = async () => {
+    const n = await hostNode({
+      sodium, identity, relay, rooms: ["nick-test"], bundles: [bundles[0]], fs: new NodeFs(dir), say: quiet,
+      onRender: (label, bytes) => { const m = dec(bytes); if (m.type === "context") nick = m.nick; },
+    });
+    open.add(n);
+    return n;
+  };
+  const first = await start();
+  await first.invoke("persona", "ui", enc({ op: "profile", nick: "ann" }));
+  await until(() => nick === "ann", 8000, "the nick set is in the context");
+  open.delete(first);
+  await first.close();
+  nick = null;
+  await start();
+  await until(() => nick === "ann", 8000, "and is there again after a restart");
 });

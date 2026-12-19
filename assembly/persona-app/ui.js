@@ -9,9 +9,9 @@
 // It is also where the persona's profile is set: a nick, and a small picture, cut here to a
 // square JPEG of at most PICTURE_BYTES, which the guest signs with the persona's key.
 //
-//   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } → JSON
-//   render  [2][status JSON], after a boot; [3], a profile taken from a peer; anything else
-//           here is not this view's
+//   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture }
+//   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
+//           from a peer
 /** A persona id as this view shows it: its first 16 digits. */
 const long = (h) => (h ? short(h, 16) + "…" : "?");
 
@@ -39,12 +39,12 @@ let chosen = null;
 
 /** A profile picture's side in pixels, and its most bytes (the guest's MAX_PICTURE). */
 const PICTURE_SIDE = 96, PICTURE_BYTES = 16 * 1024;
-/** The profile as edited and not saved yet: `{ nick?, picture? }`, picture hex or "". */
+/** The profile as edited and not saved yet: `{ nick?, picture? }`, picture bytes or null. */
 let draft = {};
 
 /** Call the guest; an error answered is thrown. */
 async function ask(request) {
-  const answer = await call(request);
+  const answer = await app.call(request);
   if (!answer.ok) throw new Error(answer.error);
   return answer;
 }
@@ -88,10 +88,10 @@ function drawProfile(s) {
   $("profile-note").textContent = PROFILE_NOTE;
   const held = s.profile ?? { nick: "", picture: null };
   if (draft.nick === undefined && document.activeElement !== $("nick")) $("nick").value = held.nick;
-  const picture = draft.picture !== undefined ? draft.picture : held.picture ?? "";
+  const picture = draft.picture !== undefined ? draft.picture : held.picture;
   $("picture").hidden = !picture;
   $("no-picture").hidden = !!picture;
-  if (picture) $("picture").src = pictureUrl(picture);
+  if (picture) $("picture").src = draft.url ?? pictureUrl(held.hash, picture);
   $("unpick").hidden = !picture;
 }
 
@@ -179,14 +179,15 @@ $("picture-file").addEventListener("change", () => run(async () => {
   if (!file) return;
   const bytes = await encodeJpeg(file, { side: PICTURE_SIDE, maxBytes: PICTURE_BYTES, square: true });
   if (!bytes) throw new Error("That picture could not be made small enough.");
-  draft.picture = toHex(bytes);
+  draft.picture = bytes;
+  draft.url = jpegUrl(bytes);
   notice("Save to sign the new picture.");
   draw();
 }));
-$("unpick").addEventListener("click", () => { draft.picture = ""; notice("Save to sign the profile without a picture."); draw(); });
+$("unpick").addEventListener("click", () => { draft.picture = null; draft.url = undefined; notice("Save to sign the profile without a picture."); draw(); });
 $("save").addEventListener("click", () => run(async () => {
   const held = status?.profile ?? { nick: "", picture: null };
-  const picture = draft.picture !== undefined ? draft.picture : held.picture ?? "";
+  const picture = draft.picture !== undefined ? draft.picture : held.picture;
   status = await ask({ op: "profile", nick: $("nick").value, picture });
   draft = {};
   notice(status.profile?.nick ? `You are now known as ${status.profile.nick}.` : "You no longer have a nick.");
@@ -199,10 +200,6 @@ window.addEventListener("message", (e) => {
 });
 
 app.onContext(() => run(refresh));
-app.onRender((bytes) => {
-  if (bytes[0] === 3) { run(refresh); return; }
-  if (bytes[0] !== 2) return;
-  status = JSON.parse(dec.decode(bytes.subarray(1)));
-  draw();
-});
+app.on("changed", () => run(refresh));
+app.on("status", (s) => { status = s; draw(); });
 app.ready();

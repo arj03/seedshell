@@ -14,7 +14,9 @@
 // node takes nothing that does not, and a node that keeps takes every log from 0.
 //
 //   const store = Threadstore.open({
-//     protocol,
+//     send(peer, frame, reply),          how a frame reaches a peer: the app's, which says how
+//                                        its own frames are told apart from this one's; with
+//                                        `reply`, its answer as netSend gives it
 //     names: { self(), keyOf(author, ref, peer), admit(author, ref, peer), after(author, a, b) },
 //                                        who signs. A root names its key by `ref`, 4 bytes
 //                                        that mean nothing here: self() answers { id, ref,
@@ -263,7 +265,7 @@ const Threadstore = (() => {
   // ---- one store ----------------------------------------------------------------------------
 
   function open(options) {
-    const { protocol, names, mayRead = () => true, accepts = () => true, keeps = () => false, now = () => Date.now(), maxAnswer = MAX_ANSWER } = options;
+    const { send, names, mayRead = () => true, accepts = () => true, keeps = () => false, now = () => Date.now(), maxAnswer = MAX_ANSWER } = options;
     const locks = new Map();
     const prefix = (author, ref, context) => `${toHex(author)}.${ref.toString(16).padStart(8, "0")}.${context.length ? toHex(context) : "_"}`;
     /** A tree's tag, which its keys are under, so that a key stays short enough to be a file's
@@ -551,9 +553,10 @@ const Threadstore = (() => {
       });
     }
 
-    /** A peer's frame under the app's protocol: a request, answered with the reply; a push,
-     *  answered with what onPush answers; false for neither. */
+    /** A peer's frame for this store, as the app hands it on: a request, answered with the
+     *  reply; a push, answered with what onPush answers; false for neither. */
     async function onFrame(peer, frame) {
+      if (!(frame instanceof Uint8Array)) return EMPTY;
       const r = new Reader(frame.subarray(1));
       try {
         if (frame[0] === READ) return await serveRead(peer, r);
@@ -573,7 +576,7 @@ const Threadstore = (() => {
     // ---- reading from peers ----
 
     async function request(peer, type, parts) {
-      const got = await netSend(peer, protocol, concat([u8(type), ...parts]), true);
+      const got = await send(peer, concat([u8(type), ...parts]), true);
       if (got[0] !== 1) fail("no answer");
       return got.subarray(1);
     }
@@ -811,7 +814,7 @@ const Threadstore = (() => {
 
     async function push(peers, context, threads) {
       const frame = concat([u8(PUSH), named(context), ...threads]);
-      await Promise.all(peers.map((p) => netSend(p, protocol, frame).catch(() => {})));
+      await Promise.all(peers.map((p) => send(p, frame).catch(() => {})));
     }
 
     // ---- writing ----

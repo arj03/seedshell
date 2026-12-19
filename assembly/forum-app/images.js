@@ -15,13 +15,12 @@ const MAX_IMAGE = 256 * 1024;
 // or a member keeping one member's, `keepWhole`) holds it for good. A reader that only looked
 // at it keeps it in the blobstore's cache of those fetched last, which counts as no copy.
 
-/** An image the view sends, a JPEG in hex with its thumbnail, kept here for good for `ctx` and
- *  answered as the post's reference to it; null for none. */
-async function imageArg(ctx, hex, thumbHex) {
-  if (!hex) return null;
-  const isHex = (h) => typeof h === "string" && /^([0-9a-f]{2})*$/.test(h);
-  if (!isHex(hex) || (thumbHex !== undefined && !isHex(thumbHex))) throw new Error("forum: an image comes in hex");
-  const b = fromHex(hex), thumb = thumbHex ? fromHex(thumbHex) : EMPTY;
+/** An image the view sends, a JPEG's bytes with its thumbnail's, kept here for good for
+ *  `ctx` and answered as the post's reference to it; null for none. */
+async function imageArg(ctx, b, thumb = EMPTY) {
+  if (!b) return null;
+  const isBytes = (x) => x instanceof Uint8Array;
+  if (!isBytes(b) || !isBytes(thumb)) throw new Error("forum: an image comes as bytes");
   if (b.length > MAX_IMAGE || !isJpeg(b)) throw new Error(`forum: an image is a JPEG of at most ${MAX_IMAGE / 1024} KB`);
   if (thumb.length && (thumb.length > MAX_THUMB || !isJpeg(thumb))) throw new Error(`forum: a thumbnail is a JPEG of at most ${MAX_THUMB / 1024} KB`);
   const ref = { hash: await sha256([b]), size: b.length, thumb };

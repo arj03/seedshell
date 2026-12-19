@@ -44,7 +44,7 @@ import {
   APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
   admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex,
 } from "../browser/app-api.js";
-import { Peers } from "../browser/peers.js";
+import { Peers, REQUEST_MS } from "../browser/peers.js";
 import { SHELL_OP_TELL, SHELL_PROTO } from "../browser/shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "../browser/shell-bundle.js";
 
@@ -121,7 +121,7 @@ async function standNode({ sodium, identity, fs, say, onContext, names }) {
       // Never idle out links (rooms keep members linked).
       transport: {
         bundle: transportBundleBytes(), channels: new WsNetwork(), onStatus: (s) => onStatus(s),
-        config: { linkIdleTimeoutMs: 0 },
+        config: { linkIdleTimeoutMs: 0, requestTimeoutMs: REQUEST_MS },
       },
     },
     admit: admitGate([{ author: SHELL_AUTHOR_HEX, app: SHELL_APP }], consents, digest),

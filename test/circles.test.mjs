@@ -11,8 +11,7 @@ import assert from "node:assert/strict";
 import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
 import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
 
-const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
-const dec = (b) => JSON.parse(new TextDecoder().decode(b));
+import { toJson as enc, fromJson as dec } from "../node/json.mjs";
 const hex = (b) => Buffer.from(b).toString("hex");
 const circlesBlob = await appBundle("circles");
 /** Persona answers who signs a circle's trees: every app on threadstore asks it. */
@@ -99,6 +98,8 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   await assert.rejects(ui(a1, { op: "kick", circle: id, id: await idOf(a2) }), /only the owner an admin/);
 
   // A kick: out, until W asks again and any member lets it back in.
+  // It names the accepts its author holds, so admin 1 sees W in first, as its view would.
+  await until(() => inCircle(a1, id, w), 8000, "admin 1 sees w in");
   await ui(a1, { op: "kick", circle: id, id: await idOf(w) });
   await until(async () => !(await inCircle(owner, id, w)) && !(await inCircle(m, id, w)), 8000, "the owner and the member see w kicked");
   await letIn(w, id, m);
@@ -232,15 +233,16 @@ test("knocks expire: an expired knock is dropped, while an accepted member stays
   const asked = async (n, who) => (await circleOf(n, id))?.requests.find((r) => r.key === who.me);
 
   // An accepted knock stays good as history after its expiry.
-  await ui(ann, { op: "knock", code: await codeOf(owner, id), ttl: 1 });
+  await ui(ann, { op: "knock", code: await codeOf(owner, id), ttl: 3 });
   await until(() => asked(owner, ann), 8000, "the owner hears ann");
   await ui(owner, { op: "accept", circle: id, knock: (await asked(owner, ann)).knock });
   await until(async () => await inCircle(owner, id, ann), 8000, "ann is in");
-  await sleep(1600);
+  await sleep(3100);
 
   // Bob's unaccepted knock expires and disappears from both sides.
-  await ui(bob, { op: "knock", code: await codeOf(owner, id), ttl: 1 });
-  // Its knock lasts a second: kept as the owner hears it, before it expires.
+  await ui(bob, { op: "knock", code: await codeOf(owner, id), ttl: 3 });
+  // Its knock lasts two to three seconds, as expiry is counted in whole ones: kept as the
+  // owner hears it, before it expires.
   let stale = null;
   await until(async () => (stale = (await asked(owner, bob))?.knock), 8000, "the owner hears bob");
   await until(async () => !(await asked(owner, bob)), 8000, "the owner drops bob's expired knock");

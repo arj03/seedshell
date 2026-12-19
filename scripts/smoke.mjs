@@ -46,6 +46,7 @@ const { signBundle, authorBundle, guestOpFraming, hybridAuthorKeysFromSeed }
 // ops. The same module the browser shell runs, so what is exercised here is its contract.
 const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, installRefusal, readNames, removalRefusal, toHex, fromHex }
   = await import("../browser/app-api.js");
+const { toJson, fromJson } = await import("../node/json.mjs");
 // An app's source directory, read the way scripts/build-app-bundle.mjs reads it: the same
 // guest sources, view and module, so this test signs the bytes the builder would.
 const { readAppSource, guestLib } = await import("./app-source.mjs");
@@ -241,7 +242,7 @@ try {
   // What the shell reads off the signed manifest (`appFacts`): the app's row, its claim and
   // reach, and its view. All of it rides in the manifest, none of it in a module.
   const facts = appFacts(chat.manifest, isHostService);
-  assert(facts.name === "Chat" && facts.version === "v2", "the manifest carries the app's name and version");
+  assert(facts.name === "Chat" && facts.version === "v3", "the manifest carries the app's name and version");
   assert(typeof facts.ui === "string" && facts.ui.includes("<html"), "the manifest carries the app's view");
   assert(facts.requires.length === 1 && facts.requires[0] === NET_PROTO, "a chat app reaches the network and nothing else");
   consent(chat.blob);              // dropping the file is the consent
@@ -320,44 +321,37 @@ const STRAY = toHex(new Uint8Array(32).fill(6));    // one only A is in
 const contextOf = (me, rooms, linked, nicks = {}) =>
   utf8(contextJson({ me, nick: "", rooms, linked, contacts: [], nicks: new Map(Object.entries(nicks)) }));
 const roomWith = (id, ...members) => ({ id, name: `room-${id.slice(0, 2)}`, members });
-/** A room frame: [type][room 32][content]. */
-const roomFrame = (type, room, content) => concat([type], fromHex(room), utf8(content));
+/** A message between a view and its guest: JSON in which a value may be bytes (`toJson`). */
+const fromGuest = fromJson;
+const ui = (app, m) => app.invoke(writeOp(APP_OP_UI, toJson(m)));
 try {
-  // Each guest is told the context first, and answers it for its own view as render 0.
+  // Each guest is told the context first, and answers it for its own view.
   // A nick, the names app's, rides in the context as UTF-8, which a guest reads with the
   // op-frame prelude's decoder, and which comes out whole for the view.
   const view = await chatApp.invoke(writeOp(APP_OP_CONTEXT,
     contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB], { [peerB]: "Zoë" })));
-  assert(view[0] === 0, "the context answer is render type 0, for the view");
-  const told = JSON.parse(text(view.slice(1)));
-  assert(told.api === APP_API && told.me === peerA && told.rooms.length === 2,
+  const told = fromGuest(view);
+  assert(told.type === "context" && told.api === APP_API && told.me === peerA && told.rooms.length === 2,
     "the view is handed the same context the guest was told");
   assert(told.nicks[peerB] === "Zoë", "a peer's nick reaches the view through the guest, whatever its characters");
   await chatAppB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
   // A frame for a room B is not in reaches B and is not drawn; the next, for the room they
   // share, is. One link carries both in order, so the first render B sees settles it.
-  await chatApp.invoke(writeOp(APP_OP_UI, roomFrame(0x05, STRAY, "not for B")));
-  const echo = await chatApp.invoke(writeOp(APP_OP_UI, roomFrame(0x05, ROOM, "hi there")));
-  // The `ui` answer is the local echo: the frame drawn as A's own by A's module.
-  assert(echo[0] === 0x05 && toHex(echo.slice(2, 34)) === peerA && text(echo.slice(66)) === "hi there",
-    "the ui answer is the frame drawn as this node's own");
+  await ui(chatApp, { conv: STRAY, text: "not for B" });
+  const echo = fromGuest(await ui(chatApp, { conv: ROOM, text: "hi there" }));
+  // The `ui` answer is the local echo: the message drawn as A's own by A's guest.
+  assert(echo.type === "said" && echo.from === peerA && echo.conv === ROOM && echo.text === "hi there",
+    "the ui answer is the message drawn as this node's own");
   await until(() => renders.length > 0, 4000, "rendered message");
-  const delivered = renders[0];
-  // a chat render: [type 1][pk_len 1][pk 32][body], the body passed through
-  assert(delivered[0] === 0x05, "render type");
-  assert(delivered[1] === 32, "render pk_len");
-  assert(toHex(delivered.slice(2, 34)) === peerA, "render sender pk = A's key");
-  assert(toHex(delivered.slice(34, 66)) === ROOM, "render room");
-  assert(text(delivered.slice(66)) === "hi there", "render text — the frame for a room B is not in was not drawn");
-  // A frame of a type chat does not speak goes nowhere, and is not drawn.
-  assert((await chatApp.invoke(writeOp(APP_OP_UI, roomFrame(0x07, ROOM, "not a chat frame")))).length === 0,
-    "chat's guest sends only the frame types it speaks");
-  ok(`dispatch round-trip: A's view → ui op → A's guest → _net → B's guest → onInbound → ${delivered.length} render bytes`);
+  const delivered = fromGuest(renders[0]);
+  assert(delivered.type === "said" && delivered.from === peerA && delivered.conv === ROOM && delivered.text === "hi there",
+    "B draws A's message in the room, and the one for a room B is not in was not drawn");
+  // A message with no conversation goes nowhere.
+  assert((await ui(chatApp, { text: "no conversation" })).length === 0, "chat's guest sends only to a conversation");
+  ok(`dispatch round-trip: A's view → ui op → A's guest → _net → B's guest → onInbound → ${renders[0].length} render bytes`);
 } catch (err) { fail("chat dispatch round-trip", err); }
 
-/** A chat render, read: it is [type][pk_len][pk 32][body]. */
-const parse = (r) => ({ type: r[0], from: toHex(r.slice(2, 34)), body: r.slice(34) });
 
 // 5b. the upgrade: a later build of chat replaces it under the same label on both shells,
 //     with no change to the shell — a new guest and view, driven through the same
@@ -375,10 +369,10 @@ try {
   await chatApp.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB)], [peerB])));
   await chatAppB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
   renders.length = 0;
-  await chatApp.invoke(writeOp(APP_OP_UI, roomFrame(0x05, ROOM, "from the later build")));
+  await ui(chatApp, { conv: ROOM, text: "from the later build" });
   await until(() => renders.length >= 1, 4000, "the later build's render");
-  const room = parse(renders[0]);
-  assert(room.type === 0x05 && room.from === peerA && text(room.body.slice(32)) === "from the later build",
+  const room = fromGuest(renders[0]);
+  assert(room.from === peerA && room.text === "from the later build",
     "a room message from the later build");
   ok("upgrade under the same label: a later build replaces the app on both shells, with nothing but the bundle changed");
 } catch (err) { fail("upgrade to a later build of chat", err); }
@@ -387,13 +381,14 @@ try {
 //     a peer's frames is its own decision.
 try {
   renders.length = 0;
-  await chatApp.invoke(writeOp(APP_OP_UI, roomFrame(0x06, ROOM, "not really a jpeg")));
-  await chatApp.invoke(writeOp(APP_OP_UI, concat([0x03], fromHex(peerB), utf8("just you"))));
+  await ui(chatApp, { conv: ROOM, image: utf8("not really a jpeg") });
+  await ui(chatApp, { conv: peerB, text: "just you" });
   await until(() => renders.length >= 2, 4000, "chat's renders");
-  const [image, direct] = renders.map(parse);
-  assert(image.type === 0x06 && image.from === peerA && toHex(image.body.slice(0, 32)) === ROOM, "a room image");
-  assert(direct.type === 0x03 && toHex(direct.body.slice(0, 32)) === peerB && text(direct.body.slice(32)) === "just you",
-    "a direct message reaches its addressee");
+  const [image, direct] = renders.map(fromGuest);
+  assert(image.from === peerA && image.conv === ROOM && text(image.image) === "not really a jpeg",
+    "a room image, its bytes in the message");
+  assert(direct.from === peerA && direct.conv === peerA && direct.text === "just you",
+    "a direct message reaches its addressee, filed under the sender");
   ok("chat draws room images and direct messages");
 
   // What B's guest draws is its own decision, not the sender's. A node that is not this
@@ -401,11 +396,11 @@ try {
   // which no app's claims hold, plays that peer.
   const asPeer = (frame) => A.call(NET_PROTO, new OpArgs("send").u8(1).blob(fromHex(peerB)).blob(utf8(CHAT_PROTO)).blob(frame).build());
   await chatAppB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM)], [peerA]))); // A no longer in the room
-  await asPeer(roomFrame(0x05, ROOM, "from outside the room"));
-  await asPeer(concat([0x03], fromHex(peerA), utf8("addressed to someone else")));
-  await asPeer(concat([0x03], fromHex(peerB), utf8("addressed to B")));
+  await asPeer(toJson({ room: ROOM, text: "from outside the room" }));
+  await asPeer(toJson({ to: peerA, text: "addressed to someone else" }));
+  await asPeer(toJson({ to: peerB, text: "addressed to B" }));
   await until(() => renders.length >= 3, 4000, "the one frame that is for B");
-  assert(renders.length === 3 && text(parse(renders[2]).body.slice(32)) === "addressed to B",
+  assert(renders.length === 3 && fromGuest(renders[2]).text === "addressed to B",
     "a room frame from a peer not in the room, and a direct one for someone else, are not drawn");
   ok("the receive filter is the guest's: only frames for this node are drawn");
 } catch (err) { fail("chat's frames and its receive filter", err); }
@@ -460,9 +455,8 @@ try {
 //    thing more, a name for the blocks of audio passing through it: a frame its view casts
 //    reaches the room's members, one it tells reaches one of them, and a block is drawn
 //    under the hash the RECEIVING guest gave it.
-const ASK_CAST = 1, ASK_TELL = 2, RENDER_FRAME = 1;   // the pipe's asks, and its render
-/** A pipe frame: [room 32][body]. */
-const pipeFrame = (room, ...body) => concat(fromHex(room), ...body);
+/** A frame the pipe passed to a view, as it was on the wire: [room 32][body]. */
+const wire = (r) => toHex(concat(fromHex(r.room), r.body));
 let jamA = null;   // A's handle into its jam app's guest
 try {
   const jam = authorBundle(sodium, authorA, { ...await readAppSource(appDir("jam-app"), guestOpFraming), version: 1 });
@@ -483,33 +477,35 @@ try {
 
   // A is in two rooms with B, as far as A knows; B is in one of them.
   const told = await jamA.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB])));
-  assert(told[0] === 0 && JSON.parse(text(told.slice(1))).me === peerA, "jam's guest hands its view the context");
+  assert(fromGuest(told).me === peerA, "jam's guest hands its view the context");
   await jamB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
-  const ASK_HASH = 3, DOC = 1, BLOCK = 4;   // what jam's own guest adds, and two of its frame types
+  const DOC = 1, BLOCK = 4;   // two of jam's frame types
   // Cast into the room B is not in, then into the one it is: one link carries both in
   // order, so the first render B sees says the first was not passed on.
-  await jamA.invoke(writeOp(APP_OP_UI, concat([ASK_CAST], pipeFrame(STRAY, [DOC], utf8('{"msgs":[]}')))));
-  const doc = pipeFrame(ROOM, [DOC], utf8('{"hello":true}'));
-  const castAnswer = await jamA.invoke(writeOp(APP_OP_UI, concat([ASK_CAST], doc)));
+  await ui(jamA, { room: STRAY, body: concat([DOC], utf8('{"msgs":[]}')) });
+  const doc = { room: ROOM, body: concat([DOC], utf8('{"hello":true}')) };
+  const castAnswer = await ui(jamA, doc);
   assert(castAnswer.length === 0, "a cast answers nothing: the view has already applied what it sent");
   await until(() => jamRenders.length >= 1, 4000, "jam's frame");
-  assert(jamRenders[0][0] === RENDER_FRAME && toHex(jamRenders[0].slice(1, 33)) === peerA && toHex(jamRenders[0].slice(33)) === toHex(doc),
+  const first = fromGuest(jamRenders[0]);
+  assert(first.type === "frame" && first.from === peerA && wire(first) === wire(doc),
     "a peer's frame is passed to the view with its sender in front, and one for a room B is not in is not");
 
   // A block of the size the view cuts audio into, told to one member.
   const block = Uint8Array.from({ length: 128 * 1024 }, (_, i) => (i * 31 + (i >> 8)) & 255);
   const id = toHex(sodium.sha256(block));
-  await jamA.invoke(writeOp(APP_OP_UI, concat([ASK_TELL], identityB.publicKey, pipeFrame(ROOM, [BLOCK], block))));
+  await ui(jamA, { room: ROOM, to: peerB, body: concat([BLOCK], block) });
   await until(() => jamRenders.length >= 2, 4000, "jam's block");
-  const got = jamRenders[1];
-  assert(got[0] === 2 && toHex(got.slice(1, 33)) === peerA && toHex(got.slice(33, 65)) === ROOM, "a block is drawn with its sender and room");
-  assert(toHex(got.slice(65, 97)) === id, "a block is named by the SHA-256 of its bytes, by the guest that received it");
-  assert(got.length === 97 + block.length && toHex(got.slice(97)) === toHex(block), "a 128 KB block arrives whole");
+  // Bytes reach the view as bytes, after the JSON that names them: body [4][id 32][block].
+  const raw = jamRenders[1], got = fromGuest(raw);
+  assert(raw.length - got.body.length < 512, "a block crosses to the view as raw bytes, never as text");
+  assert(got.from === peerA && got.room === ROOM && got.body[0] === BLOCK, "a block is drawn with its sender and room");
+  assert(toHex(got.body.slice(1, 33)) === id, "a block is named by the SHA-256 of its bytes, by the guest that received it");
+  assert(toHex(got.body.slice(33)) === toHex(block), "a 128 KB block arrives whole");
   // The same name from the sender's own guest, which is how a track's block list is made.
-  // It is the answer to the view's call, with nothing in front of it.
-  const named = await jamA.invoke(writeOp(APP_OP_UI, concat([ASK_HASH], block)));
-  assert(toHex(named) === id, "a view's hash ask is answered with the block's id");
+  const named = fromGuest(await ui(jamA, { hash: block }));
+  assert(toHex(named.id) === id, "a view's hash ask is answered with the block's id");
   ok(`jam: cast and tell scoped to a room, and a ${block.length / 1024} KB block named by its hash at both ends`);
 } catch (err) { fail("jam app", err); }
 
@@ -530,23 +526,23 @@ try {
   const pipeB = await B.install(pipe.blob, { onInbound: (claim, from, answer) => { if (answer.length > 0) pipeRenders.push(new Uint8Array(answer)); } });
   assert(B.resolve(PIPE_PROTO) === pipeB.manifest.app, `B routes "${PIPE_PROTO}" to the app it installed`);
   const told = await pipeA.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB])));
-  assert(told[0] === 0 && JSON.parse(text(told.slice(1))).me === peerA, "the pipe hands its view the context");
+  assert(fromGuest(told).me === peerA, "the pipe hands its view the context");
   await pipeB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
   // Cast into the room B is not in, then into the one it is, as for jam above.
-  await pipeA.invoke(writeOp(APP_OP_UI, concat([ASK_CAST], pipeFrame(STRAY, utf8("not for B")))));
-  const cast = pipeFrame(ROOM, utf8("to the room"));
-  assert((await pipeA.invoke(writeOp(APP_OP_UI, concat([ASK_CAST], cast)))).length === 0, "a cast answers nothing");
+  await ui(pipeA, { room: STRAY, body: utf8("not for B") });
+  const cast = { room: ROOM, body: utf8("to the room") };
+  assert((await ui(pipeA, cast)).length === 0, "a cast answers nothing");
   // A tell into a room A is not in is not sent at all; one to a member of a room arrives.
   const NOWHERE = toHex(new Uint8Array(32).fill(7));
-  await pipeA.invoke(writeOp(APP_OP_UI, concat([ASK_TELL], identityB.publicKey, pipeFrame(NOWHERE, utf8("no such room")))));
-  const tell = pipeFrame(ROOM, utf8("to one member"));
-  await pipeA.invoke(writeOp(APP_OP_UI, concat([ASK_TELL], identityB.publicKey, tell)));
+  await ui(pipeA, { room: NOWHERE, to: peerB, body: utf8("no such room") });
+  const tell = { room: ROOM, to: peerB, body: utf8("to one member") };
+  await ui(pipeA, tell);
   await until(() => pipeRenders.length >= 2, 4000, "the pipe's frames");
-  const frames = pipeRenders.map((r) => ({ type: r[0], from: toHex(r.slice(1, 33)), frame: toHex(r.slice(33)) }));
-  assert(pipeRenders.length === 2 && frames.every((f) => f.type === RENDER_FRAME && f.from === peerA),
+  const frames = pipeRenders.map(fromGuest).map((r) => ({ from: r.from, frame: wire(r) }));
+  assert(pipeRenders.length === 2 && frames.every((f) => f.from === peerA),
     "a peer's frame is passed to the view with its sender in front, and only from a member of its room");
-  assert(frames[0].frame === toHex(cast) && frames[1].frame === toHex(tell), "a cast and a tell arrive byte for byte, under the app's own protocol");
+  assert(frames[0].frame === wire(cast) && frames[1].frame === wire(tell), "a cast and a tell arrive byte for byte, under the app's own protocol");
   ok("hello, an app.json and a page: the room pipe is its guest, with cast and tell scoped to a room");
 } catch (err) { fail("the room pipe on its own", err); }
 
@@ -575,14 +571,15 @@ try {
   });
   assert(B.resolve(JAM_PROTO) === radio.manifest.app, "the radio holds jam's claim once it stands in jam's place");
   await radioB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
-  const doc = pipeFrame(ROOM, [1], utf8('{"hello":true}'));
-  await jamA.invoke(writeOp(APP_OP_UI, concat([ASK_CAST], doc)));
+  const doc = { room: ROOM, body: concat([1], utf8('{"hello":true}')) };
+  await ui(jamA, doc);
   await until(() => radioHeard.length >= 1, 4000, "the radio's frame");
-  assert(radioHeard[0][0] === RENDER_FRAME && toHex(radioHeard[0].slice(1, 33)) === peerA && toHex(radioHeard[0].slice(33)) === toHex(doc),
+  const heard = fromGuest(radioHeard[0]);
+  assert(heard.from === peerA && wire(heard) === wire(doc),
     "what jam casts reaches the radio's guest, and is passed to whatever is in front of it");
   const block = utf8("a block, whichever app names it");
-  const named = (app) => app.invoke(writeOp(APP_OP_UI, concat([3], block)));
-  assert(toHex(await named(radioB)) === toHex(await named(jamA)), "the radio names a block as jam does");
+  const named = async (app) => toHex(fromGuest(await ui(app, { hash: block })).id);
+  assert((await named(radioB)) === (await named(jamA)), "the radio names a block as jam does");
   ok("the radio app: another bundle, with no view, takes jam's claim and speaks its protocol");
 } catch (err) { fail("radio app", err); }
 

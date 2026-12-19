@@ -215,9 +215,10 @@ async function threadsOf(ctx, count, all) {
     missing.push(...shows.filter(lost).map((p) => p.bodyHash));
     const posts = inThread(held), start = posts.find((p) => equal(p.id, thread));
     if (!start) continue;
+    const image = !start.deleted && readBody(start.body).image;
     out.push({
-      thread: k, title: titleOf(start), snippet: snippetOf(start), image: !start.deleted && !!readBody(start.body).image,
-      thumb: start.deleted ? "" : toHex(readBody(start.body).image?.thumb ?? EMPTY),
+      thread: k, title: titleOf(start), snippet: snippetOf(start),
+      image: image ? toHex(image.hash) : null, thumb: image ? image.thumb : EMPTY,
       author: toHex(start.author), time, posts: posts.length, authors: new Set(posts.map((p) => toHex(p.author))).size,
     });
   }

@@ -27,9 +27,9 @@ by their hash and so need no trust in whoever sent them.
 frame: one its view *casts* goes to the linked members of the frame's room, one it *tells*
 goes to a single member, and a peer's frame is passed to the view only if its sender is a
 member of that room. `jam-app/guest.js` adds what a block is called. A BLOCK is hashed
-on the way in, so its render (`[2][from 32][room 32][id 32][bytes]`) carries the id this
+on the way in, so the body it passes on (`[4][id 32][bytes]`) carries the id this
 node's own guest gave those bytes, never the one the sender claimed. The view also asks it
-to name the blocks of a file being added (`[3][bytes]`, answered with the id), so the two
+to name the blocks of a file being added (`{ hash: bytes }`, answered `{ id }`), so the two
 never name a block two ways.
 
 **A member** of a room is `jam-app/room.js`: what the room agrees on, who else is jamming

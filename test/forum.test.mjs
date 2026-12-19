@@ -5,11 +5,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { sodium, standUp, link, until, appBundle } from "./nodes.mjs";
+import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
+import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
 import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
 
-const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
-const dec = (b) => JSON.parse(new TextDecoder().decode(b));
+import { toJson as enc, fromJson as dec } from "../node/json.mjs";
 const hex = (b) => Buffer.from(b).toString("hex");
 const bundles = {};
 for (const label of ["persona", "circles", "forum"]) bundles[label] = await appBundle(label);
@@ -17,16 +17,21 @@ const ROOM = "aa".repeat(32);
 
 /** A node with every app, booted from `root` at `epoch` when given, else with a fresh key.
  *  `booted` is the persona app's answer to `boot`. */
-async function full(name, root = null, epoch = 0) {
+async function full(name, root = null, epoch = 0, options = {}) {
   const boot = root ? await bootFrom(sodium, root, epoch) : null;
-  const n = await standUp(name, boot ? { identity: boot.identity } : {});
+  const n = await standUp(name, { ...options, ...(boot ? { identity: boot.identity } : {}) });
   const answer = await n.install(bundles.persona, { note: boot?.note });
-  n.booted = JSON.parse(new TextDecoder().decode(answer.subarray(1)));
+  n.booted = dec(answer);
   for (const label of ["circles", "forum"]) await n.install(bundles[label]);
   n.boot = boot;
   return n;
 }
+/** A call of forum's view. It opens a space or a thread by catching up from each peer linked,
+ *  as here, and reading it. */
 const forum = async (n, request) => {
+  for (const peer of ["open", "thread"].includes(request.op) ? n.linked : []) {
+    await n.ui("forum", enc({ ...request, op: "catchUp", peer }));
+  }
   const a = dec(await n.ui("forum", enc(request)));
   if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
   return a;
@@ -81,11 +86,11 @@ test("a post shows an image by reference, fetched only when asked for, with its 
   const [ann, bob, cat] = await Promise.all([full("ann", root, 0), full("bob"), full("cat")]);
   await together([ann, bob, cat]);
   const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new Uint8Array(300).fill(9)]);
-  const jpeg = hex(bytes), thumb = hex(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+  const jpeg = bytes, thumb = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
   const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Look", text: "the view from here", image: jpeg, thumb });
   await until(async () => (await titles(bob, roomSpace)).includes("Look"), 8000, "bob sees the thread");
   const listed = (await forum(bob, { op: "open", space: roomSpace })).threads.find((t) => t.thread === thread);
-  assert.deepEqual([listed.snippet, listed.image, listed.thumb], ["the view from here", true, thumb],
+  assert.deepEqual([listed.snippet, listed.image, listed.thumb], ["the view from here", hex(await crypto.subtle.digest("SHA-256", bytes)), thumb],
     "the list shows the start of the text, and the image's thumbnail, which came in the post");
   const thr = async (n) => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
   const image = async (n, hash) => (await forum(n, { op: "image", space: roomSpace, thread, hash })).image;
@@ -96,30 +101,30 @@ test("a post shows an image by reference, fetched only when asked for, with its 
   assert.deepEqual([start.text, start.image], ["Look\nthe view from here", ref]);
   assert.equal(await bob.apps.get("forum").fs.get("x." + ref.hash), null, "bob holds no image until it is shown");
   // Shown, it is fetched from a member, checked against the hash, and kept.
-  assert.equal(await image(bob, ref.hash), jpeg);
+  assert.deepEqual(await image(bob, ref.hash), jpeg);
   assert.ok(await bob.apps.get("forum").fs.get("x." + ref.hash), "and kept once fetched");
   assert.ok(await bob.apps.get("forum").fs.get("xu." + ref.hash), "only in the cache: bob merely looked at it");
   assert.equal(await ann.apps.get("forum").fs.get("xu." + ref.hash), null, "while its poster holds it for good");
-  assert.equal(await image(cat, ref.hash), jpeg, "any member holding it answers");
+  assert.deepEqual(await image(cat, ref.hash), jpeg, "any member holding it answers");
   await assert.rejects(forum(bob, { op: "image", space: roomSpace, thread, hash: "00".repeat(32) }), /no post of that thread/);
 
   await forum(bob, { op: "reply", space: roomSpace, thread, parent: start.link, text: "", image: jpeg });
   await until(async () => (await thr(ann)).length === 2, 8000, "ann gets bob's reply");
-  assert.deepEqual([(await thr(ann))[1].text, (await thr(ann))[1].image], ["", { ...ref, thumb: "" }], "a reply may be an image alone");
+  assert.deepEqual([(await thr(ann))[1].text, (await thr(ann))[1].image], ["", { ...ref, thumb: new Uint8Array(0) }], "a reply may be an image alone");
   assert.equal(await bob.apps.get("forum").fs.get("xu." + ref.hash), null, "posted by bob too, bob now holds it for good");
-  await assert.rejects(forum(bob, { op: "reply", space: roomSpace, thread, text: "x", image: "00ff" }), /JPEG/);
-  await assert.rejects(forum(bob, { op: "reply", space: roomSpace, thread, text: "x", image: jpeg, thumb: "00ff" }), /thumbnail/);
+  await assert.rejects(forum(bob, { op: "reply", space: roomSpace, thread, text: "x", image: Uint8Array.of(0, 255) }), /JPEG/);
+  await assert.rejects(forum(bob, { op: "reply", space: roomSpace, thread, text: "x", image: jpeg, thumb: Uint8Array.of(0, 255) }), /thumbnail/);
   // An edit of the text keeps the image unless it says otherwise.
   await forum(ann, { op: "edit", space: roomSpace, thread, link: start.link, text: "the view, at dusk" });
   await until(async () => (await thr(bob))[0].text === "Look\nthe view, at dusk", 8000, "bob sees the edit");
   assert.deepEqual((await thr(bob))[0].image, ref);
-  await forum(ann, { op: "edit", space: roomSpace, thread, link: start.link, text: "no picture now", image: "" });
+  await forum(ann, { op: "edit", space: roomSpace, thread, link: start.link, text: "no picture now", image: null });
   await until(async () => (await thr(bob))[0].image === null, 8000, "bob sees the image taken off");
   // Authors are named by their persona profiles, which the forum asks the persona service for.
   assert.equal(dec(await ann.ui("persona", enc({ op: "profile", nick: "ann", picture: jpeg }))).ok, true);
   const profileAt = async (n) => (await forum(n, { op: "profiles", ids: [start.author] })).profiles[start.author];
   await until(async () => (await profileAt(bob))?.nick === "ann", 8000, "ann's profile at bob");
-  assert.equal((await profileAt(bob)).picture, jpeg);
+  assert.deepEqual((await profileAt(bob)).picture, jpeg);
 });
 
 test("who keeps what: a member keeps another's posts whole, images and all, and the author sees it, checked", async () => {
@@ -129,7 +134,7 @@ test("who keeps what: a member keeps another's posts whole, images and all, and 
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
   // Ann's oldest thread shows an image; ten more come after it. The others come later, so
   // each takes the newest threads, and holds only part of her posts.
-  await forum(ann, { op: "start", space: roomSpace, title: "Mine", text: "keep it", image: hex(bytes) });
+  await forum(ann, { op: "start", space: roomSpace, title: "Mine", text: "keep it", image: bytes });
   for (let i = 0; i < 10; i++) await forum(ann, { op: "start", space: roomSpace, title: `later ${i}`, text: "" });
   await together([ann, bob, cat]);
   await until(async () => (await titles(bob, roomSpace)).includes("later 9"), 8000, "bob sees ann's newest");
@@ -310,4 +315,30 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the new device's post");
   const posts = (await forum(bob, { op: "thread", space: roomSpace, thread })).posts;
   assert.deepEqual(posts.map((p) => p.author), [annId, annId], "both posts are the persona's");
+});
+
+test("a member whose forum never answers holds up neither reading nor writing", async () => {
+  const [ann, bob] = [await full("ann", null, 0, { requestMs: 700 }), await full("bob", null, 0, { requestMs: 700 })];
+  // Mute runs persona, and an app that takes every forum request and answers none.
+  const mute = await standUp("mute");
+  await mute.install(bundles.persona);
+  await mute.install(authorBundle(sodium, author, {
+    app: "mute", version: 1, modules: [], protocols: ["forum"], guestRequires: [], guestConfig: {},
+    guestSource: `${guestOpFraming()}
+function onPeer() { globalThis.__deferred = true; return new Promise(() => {}); }
+function onHost() { return new Uint8Array(0); }`,
+  }).blob);
+  await alone(ann);
+  await forum(ann, { op: "start", space: roomSpace, title: "Held", text: "" });
+  await together([ann, mute, bob]);
+
+  // Read as held here, at once; mute's turn to be caught up from ends with nothing.
+  const call = async (request) => dec(await ann.ui("forum", enc({ space: roomSpace, ...request })));
+  const before = performance.now(), opened = await call({ op: "open" });
+  assert.deepEqual([opened.threads.map((t) => t.title), performance.now() - before < 500], [["Held"], true]);
+  assert.deepEqual(await call({ op: "catchUp", peer: mute.me }), { ok: true, came: false });
+  // A thread is synced with every member before it is written in: bob still gets the reply.
+  const thread = opened.threads[0].thread;
+  await forum(ann, { op: "reply", space: roomSpace, thread, text: "anyone?" });
+  await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the reply");
 });

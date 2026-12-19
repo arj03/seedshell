@@ -31,15 +31,13 @@ import { loadCrypto } from "seedkernel-wasm";
 import { NodeFs } from "seedkernel-wasm/fs-node";
 import { hostNode, identityAt, relayAt } from "./shell.mjs";
 import { ROOM_NAME_RE } from "../browser/peers.js";
+import { toJson as enc, fromJson as dec } from "./json.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Installed in this order: persona serves names to the other two, circles serves forum. */
 export const KEEPER_APPS = ["persona", "circles", "forum"];
 /** How often it catches up on everything, beside what pushes and newly linked peers bring. */
 export const KEEP_EVERY_MS = 60_000;
-
-const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
-const dec = (b) => JSON.parse(new TextDecoder().decode(b));
 
 /** One round of keeping, on `node` (hostNode's): circles followed whole from every linked
  *  peer, the persona log of every member of every circle asked for, and every circle space's
@@ -86,7 +84,7 @@ async function ask(node, codes) {
 async function giveNick(node, nick, say) {
   const s = dec(await node.invoke("persona", "ui", enc({ op: "status" })));
   if (!nick || s.profile?.nick === nick) return;
-  const picture = s.profile?.picture ?? "";
+  const picture = s.profile?.picture ?? null;
   const a = dec(await node.invoke("persona", "ui", enc({ op: "profile", nick, picture })));
   if (!a.ok) say(`persona: ${a.error}`);
 }

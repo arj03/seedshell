@@ -115,21 +115,27 @@ one booted from a phrase, or else a persona of its own key (The bundles).
 
 ## The wire
 
-**A read is the transport's request and reply.** A request waits in the asking guest for the
-peer's reply, which goes back to it alone; the shell hands a view only the answer to a
+**A read is the transport's request and reply.** A request waits in the asking guest for
+the peer's reply, which goes back to it alone; the shell hands a view only the answer to a
 one-way frame ([APPS](APPS.md#2-the-guest-the-apps-behaviour)). So every entrypoint of
-persona, circles and forum defers (`guest.defer`, which sets `__deferred`, §12.2), letting a
-peer's own request in while one of this node's
-waits, and the driver locks each tree, so syncs that interleave never commit over each other. A peer that does not run the app answers its requests with nothing, at
-once, so an app asks every linked peer without first learning which run it.
+persona, circles and forum defers (`guest.defer`, which sets `__deferred`, §12.2), letting
+a peer's own request in while one of this node's waits, and the driver locks each tree, so
+syncs that interleave never commit over each other. A peer that does not run the app
+answers its requests with nothing, at once, so an app asks every linked peer without first
+learning which run it. One that never answers is given up on after 4 seconds
+(`REQUEST_MS`, browser/peers.js), less than the 5 a guest's call may take, so it costs the
+app that answer and not the call.
 
-Threadstore's requests are READ, LIST, OLDER and the one-way PUSH, types 1 to 4
-(THREADSTORE.md, Sync), and blobstore's is BLOBS, 0x10, for bodies and images alike
-(BLOBSTORE.md). Circles adds one frame of its own under its protocol:
+Every frame under an app's protocol is a message (`toJson`) whose key names the part it is
+for, so the parts share the protocol knowing nothing of each other but their names:
+`{ threadstore: frame }` carries threadstore's READ, LIST, OLDER and the one-way PUSH
+(THREADSTORE.md, Sync), and `{ blobs: frame }` blobstore's BLOBS, for bodies and images
+alike (BLOBSTORE.md). Each app routes them in its `guest.peer`, and the drivers send by the
+`send` it gives them (`sendAs`). Circles adds two messages of its own:
 
 ```
-KNOCK     [0x20][knock]                         one-way: a request to join, to members
-KNOCKS    [0x21][knock id 32 ..]                one-way: the knocks you hold for our circles, but these
+{ knock }                one-way: a request to join, to members, the knock as its bytes
+{ knocks: [id hex] }     one-way: the knocks you hold for our circles, but these
 ```
 
 - **A refusal is silence's twin:** what the asker may not read is answered as not held, and a
@@ -155,9 +161,9 @@ The designs left the exact bytes open; these are they. Threadstore's are in THRE
 | --- | --- |
 | Persona record | body `[1][n u32][persona id 32, not in record 0][node key 1984][next 32]`, then the hybrid signature over `"persona-record-v1\0" ‖ body`. Persona id `SHA-256("persona-id-v1\0" ‖ record 0 body)`; `H(K) = SHA-256("persona-next-v1\0" ‖ K)`. |
 | Phrase | 12 BIP-39 English words (128 bits and a checksum). Root: PBKDF2-HMAC-SHA256, 600,000 rounds, salt `"persona-phrase-v1\0"`. `seed_n = SHA-256("persona-seed-v1\0" ‖ root ‖ n u32)`, and the node key is seedkernel's `deriveNodeKey(seed_n)`. |
-| Persona requests | `ASK [1][id, zero for the peer's own][from u32]` → `[0]` or `[1][id][from][n u16][records]`; one-way `PUSH [2][id][from][n u16][records]`. `PROFILES [3][n u16][n × id]`, none for every one held → `[n u16] n × [length u32][profile]`; one-way `PROFILE [4][profile]`. A persona of a node's own key is record 0 with `next` zero, which no key hashes to, so it never rotates. |
-| Persona profile | `[1][persona id 32][epoch u32][time u32, seconds][n u8][nick, UTF-8, ≤ 32 characters][m u16][picture, a JPEG ≤ 16 KB, or none]`, then the Ed25519 signature of the persona's key at that epoch over `"persona-profile-v1\0" ‖ all before it`. The newest by epoch, then time, counts. |
-| Service calls | JSON, with ids and keys in hex. Persona: `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version`, `names`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `keys`, `isMember`, `version` (circles-app/guest.js). |
+| Persona requests | `{ ask: { id, from } }`, the id zero for the peer's own → `{}` or `{ id, from, records }`; one-way `{ push: { id, from, records } }` (PERSONA.md). A persona of a node's own key is record 0 with `next` zero, which no key hashes to, so it never rotates. |
+| Persona profile | a threadstore post in the persona's tree under the context `profiles`, its body a blob: `[n u8][nick, UTF-8, ≤ 32 characters][picture, a JPEG ≤ 16 KB, or none]`. The newest by the key's epoch, then time, counts. |
+| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version`, `names`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `keys`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32][epoch u32][next 32]`, kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
 | Knock | `[2][circle 32][joiner id 32][epoch u32][expires u32][nonce 16][proof 32]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v2\0" ‖ those 121 bytes`. Its id is SHA-256 of the 121 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
@@ -244,7 +250,7 @@ keeps an author's posts when it has every lane of that author this node knows of
 first post; one with only some of their threads, or only a lane's end, is no copy. A holder of all of this node's own posts is asked for
 one body of them, picked at random, as a blob (`proves`), so a holder that says it keeps the posts and
 has dropped them is caught. A receipt goes after 30 days, or once its member leaves the
-circle. Persona's `copies` does the same for this node's persona: `ASK` for its last record
+circle. Persona's `copies` does the same for this node's persona: `ask` for its last record
 and `PROFILES` for its profile, receipts under `hold.<peer>`, for 30 days. Both ask every
 linked peer at once. A receipt is what a witness has seen, not proof it is the newest: no node
 can show that no later rotation exists, only the latest valid log it holds.

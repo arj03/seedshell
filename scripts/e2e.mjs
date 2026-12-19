@@ -582,6 +582,9 @@ const persona = (tab, expression, gesture) => viewTitled(tab, "Persona", express
 const circles = (tab, expression) => viewTitled(tab, "Circles", expression);
 const forum = (tab, expression) => viewTitled(tab, "Forum", expression);
 const appRows = (tab) => page(tab, text("app-list"));
+/** Switch to an app, from its row on the Apps tab. */
+const openApp = (tab, name) => page(tab, `[...document.querySelectorAll("#app-list .app-row")]
+  .find((li) => li.querySelector(".app-row-name").textContent === ${JSON.stringify(name)}).querySelector("button.primary").click()`);
 const spaceNames = (tab) => forum(tab, "[...document.getElementById('space').options].map((o) => o.textContent).join(' | ')");
 const pickSpace = (tab, name) => forum(tab, `(() => { const s = document.getElementById('space');
   s.value = [...s.options].find((o) => o.textContent === ${JSON.stringify(name)}).value; s.dispatchEvent(new Event('change')); })()`);
@@ -643,7 +646,7 @@ try {
   // 2. A installs chat by dropping its bundle; the row says what the bundle serves and
   //    reaches, read off its signed manifest
   await drop(A, "chat.skb");
-  await waitFor("A: chat installs from a dropped .skb", async () => (await appShown(A)) === "Chat v2");
+  await waitFor("A: chat installs from a dropped .skb", async () => (await appShown(A)) === "Chat v3");
   const row = await page(A, text("app-list"));
   check(/serves “chat”/.test(row) && /reaches the network/.test(row) && /bundle [0-9a-f]{12}/.test(row),
     "A: the app's row says what it serves and reaches");
@@ -669,7 +672,7 @@ try {
   check(/serves “chat”/.test(offer) && /reaches the network/.test(offer) && offer.includes(keyA.slice(0, 8)),
     "B: the offer's row says what it serves and reaches, and who it is from");
   await page(B, clickButton("offer-list", "Install"));
-  await waitFor("B: chat installs from the offer", async () => (await appShown(B)) === "Chat v2");
+  await waitFor("B: chat installs from the offer", async () => (await appShown(B)) === "Chat v3");
   await waitFor("B: chat's view hears of the room", async () => (await roomsInView(B)).includes("e2e"));
 
   // 6. a room message, drawn at the far end under A's key, since no app names it, and
@@ -718,7 +721,7 @@ try {
   writeFileSync(notAnApp, transportBundleBytes());
   await drop(A, notAnApp);
   await waitFor("A: a bundle reaching for sockets is refused, saying why", async () => /reaches "link", which this shell grants no app/.test(await page(A, text("apps-notice"))));
-  check((await appShown(A)) === "Chat v2", "A: the refused bundle changed nothing");
+  check((await appShown(A)) === "Chat v3", "A: the refused bundle changed nothing");
   await page(A, click("tab-app"));
 
   // 10. a call is the shell's, with the conversation the app's view said is open: its
@@ -789,7 +792,7 @@ try {
   await page(B, clickButton("app-list", "Remove"));
   await waitFor("B: the app is removed, and its view", async () => (await appShown(B)) === "no app loaded" && (await frameCount(B)) === 0);
   await drop(B, "chat.skb");
-  await waitFor("B: and installs again", async () => (await appShown(B)) === "Chat v2");
+  await waitFor("B: and installs again", async () => (await appShown(B)) === "Chat v3");
   await waitFor("B: the new view hears of the room", async () => (await roomsInView(B)).includes("e2e"));
 
   check(errors.length === 0, "neither page has logged an error or thrown");
@@ -797,7 +800,7 @@ try {
   // 12. a reload: the app set, the app shown and the rooms all come back, and
   //     the two nodes link again
   await send("Page.reload", {}, A.sid);
-  await waitFor("A: chat is back after a reload, and shown", async () => (await appShown(A)) === "Chat v2");
+  await waitFor("A: chat is back after a reload, and shown", async () => (await appShown(A)) === "Chat v3");
   await waitFor("A: links to B again", async () => /^1 peer/.test(await peerPill(A)));
   await waitFor("A: the restored view hears of the room", async () => (await roomsInView(A)).includes("e2e"));
   await say(B, "welcome back");
@@ -979,7 +982,7 @@ try {
   const post = http.createServer((req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("heard"));
   post.on("connection", () => { overheard++; });
   await new Promise((r) => post.listen(0, "127.0.0.1", r));
-  for (const title of ["chat-app v2", "Jam"]) {
+  for (const title of ["chat-app v3", "Jam"]) {
     await runInView(A, title, reachFor(post.address().port));
     await waitFor(`A: ${title}'s view has tried every way out`, async () => !!(await viewTitled(A, title, "document.documentElement.dataset.reach")));
     const reach = JSON.parse(await viewTitled(A, title, "document.documentElement.dataset.reach"));
@@ -996,7 +999,7 @@ try {
   //     nor does a view have this node link to whoever it names: a contact is made of a
   //     peer the node already knows, and a key from nowhere is refused, saying so
   const stranger = "ab".repeat(32);
-  await viewTitled(A, "chat-app v2", `window.parent.postMessage({ type: "contact", peer: "${stranger}" }, "*")`);
+  await viewTitled(A, "chat-app v3", `window.parent.postMessage({ type: "contact", peer: "${stranger}" }, "*")`);
   await waitFor("A: a view that asks for a contact the node has never met is refused, saying so", async () =>
     /asked to make abababab a contact/.test(await page(A, text("shell-log"))));
   check(!(await contactsOf(A)).includes(stranger) && (await contactsOf(A)).includes(keyB), "A: and its contacts are as they were");
@@ -1256,7 +1259,7 @@ try {
   check((await persona(D, text("who"))).includes(personaId.slice(0, 16)), "D: the Persona view names the persona");
   // The persona takes a nick and a picture, which name the tab to the shell and every app
   // (the picture as the view makes one from a file, which a test cannot pick)
-  await persona(D, `draft.picture = 'ffd8ffe0' + '00'.repeat(200); document.getElementById('nick').value = 'ann'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
+  await persona(D, `draft.picture = fromHex('ffd8ffe0' + '00'.repeat(200)); document.getElementById('nick').value = 'ann'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
   await waitFor("D: the Persona view says the persona's nick", async () => (await persona(D, text("notice"))).includes("You are now known as ann"));
   check(await persona(D, "!document.getElementById('picture').hidden"), "D: and shows its picture");
 
@@ -1293,13 +1296,18 @@ try {
   await onPost(E, "Me!", "Delete");
   await waitFor("D: E deletes it, and it shows deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
   check(await forum(D, "document.getElementById('older').hidden"), "D: the room's threads are all read: no Show all");
-  // D renames its persona while E has the thread open: E's forum names D anew, with no post
+  // D renames its persona while E has the thread open: E's forum names D anew once E is back
+  // at the overview, with no post of D's
   await persona(D, `document.getElementById('nick').value = 'annie'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
-  await waitFor("E: the open thread names D by its new nick, with no post of D's", async () => (await authorsShown(E)).startsWith("annie ("));
+  await back(E);
+  await waitFor("E: the overview names D by its new nick, with no post of D's", async () => (await forum(E, text("threads"))).includes("annie ("));
 
   // 34. a circle: D makes one and nobody else is in it. E asks to join with the code D's view
   //     shows, D lets E in, and E is told, reads it, and the forum has it. Then the keeper is
-  //     started asking to join with the same code, and D lets it in too
+  //     started asking to join with the same code, and D lets it in too. Forum is told of none
+  //     of it: it reads its spaces again when a person gets back to its overview
+  await back(D);
+  for (const tab of [D, E]) await openApp(tab, "Circles");
   await circles(D, `document.getElementById('name').value = 'friends'; document.getElementById('create').requestSubmit()`);
   await waitFor("D: the circle is made, and D owns it", async () => /friends.*yours/.test(await circles(D, text("circles"))));
   const code = await circles(D, "document.querySelector('#circles code.code').textContent");
@@ -1316,10 +1324,10 @@ try {
   await circles(D, `${accept}.click()`);
   await waitFor("the keeper is let in, and keeps the circle, of three members", async () => keeperHolds(/^holds 1 circle\(s\), 3 member\(s\)/), 30000);
   await waitFor("D: the shell names the keeper by its persona's nick", async () => (await page(D, text("room-list"))).includes("keeper"), 30000);
-  for (const tab of [D, E]) await waitFor(`${tab.name}: the forum offers the circle`, async () => (await spaceNames(tab)).includes("◯ friends"));
+  for (const tab of [D, E]) await openApp(tab, "Forum");
+  for (const tab of [D, E]) await waitFor(`${tab.name}: the forum, switched to, offers the circle`, async () => (await spaceNames(tab)).includes("◯ friends"));
 
   // 35. a thread in the circle
-  await back(D);
   await pickSpace(D, "◯ friends");
   await startThread(D, "Circle only", "Just us.");
   await waitFor("D: the circle's thread opens", async () => (await postsShown(D)) === "Just us.");
@@ -1344,6 +1352,7 @@ try {
     (await page(D, "JSON.parse(localStorage.getItem('shell.seed') ?? '{}').note.slice(0, 64)")) === personaId
     && (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
   await waitFor("D: the persona's nick is kept", async () => (await persona(D, "document.getElementById('nick').value")) === "annie", 30000);
+  await waitFor("D: and the shell names the keeper by its nick again, though nothing changed", async () => (await page(D, text("room-list"))).includes("keeper"), 30000);
   await waitFor("D: the forum is back, offering the room", async () => (await spaceNames(D)).includes("#forum"), 30000);
   await pickSpace(D, "#forum");
   await waitFor("D: with the room's thread, kept", async () => (await threadTitles(D)).includes("Hello forum"), 30000);
@@ -1358,12 +1367,11 @@ try {
   //     back: the circle, and its thread, come back from the keeper alone
   for (const tab of [D, E]) for (const app of ["Forum", "Circles"]) await clearKept(tab, app);
   await waitFor("D: the same persona", async () => (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
-  // A view goes on listing what it last drew for a few seconds, so each tab is held to what
-  // only the guests having it again can give: the circle's space, picked, and its thread.
-  // The list may lose the circle and get it back while this waits.
+  // Each tab is held to what only the guests having it again can give: the circle's space,
+  // picked, and its thread. The overview is got to again until it is there.
   for (const tab of [D, E]) {
     await waitFor(`${tab.name}: offers the circle and lists its thread, both back from the keeper`, async () => {
-      if (!(await spaceNames(tab)).split(" | ").includes("◯ friends")) return false;
+      if (!(await spaceNames(tab)).split(" | ").includes("◯ friends")) { await back(tab); return false; }
       await pickSpace(tab, "◯ friends");
       return (await threadTitles(tab)).includes("Circle only");
     }, 60000);

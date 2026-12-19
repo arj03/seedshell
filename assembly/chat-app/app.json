@@ -2,7 +2,7 @@
   "app": "chat",
   "api": 3,
   "name": "Chat",
-  "version": "v2",
+  "version": "v3",
   "description": "text + images, rooms and direct chats",
   "guest": ["guest.js"],
   "ui": "ui.html"

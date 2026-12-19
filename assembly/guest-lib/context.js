@@ -9,10 +9,9 @@ const OP_UI = "ui";
 const OP_BOOT = "boot";
 const OP_NAMES = "names";
 
-/** The render type of the note this app kept with the seed the node booted from,
- *  `[255][note]` (view-lib/app.js `onBoot`). guest-lib's types are 0 (the context), 1 (a
- *  room-pipe frame) and this one, from the top so an app's own can count up from 2. */
-const RENDER_BOOT = 255;
+/** What a handler answers, as bytes: an object for the view through `toJson` (base.js), so
+ *  any of its values may be bytes; bytes, such as a peer's reply, as they are; or nothing. */
+const answer = (m) => (m instanceof Uint8Array ? m : m ? toJson(m) : EMPTY);
 
 /** The node's last context (docs/APPS.md): this node's key, the rooms with their members,
  *  linked peers, contacts and nicks, every key in hex. */
@@ -21,14 +20,13 @@ let context = { me: HOST.identity, nick: "", rooms: [], linked: [], contacts: []
 let rooms = new Map();
 
 /** The `ctx` op: keep the context, tell `guest.context`, and pass the whole context on to
- *  the view as render type 0, `[0][json]`, so guest and view always see the same context.
- *  (A realm has no TextDecoder, hence the prelude's `utf8Decode`.) */
+ *  the view as `{ type: "context", ... }`, so guest and view always see the same context. */
 async function setContext(json) {
   const was = new Set(context.linked);
-  context = JSON.parse(utf8Decode(json));
+  context = fromJson(json);
   rooms = new Map(context.rooms.map((r) => [r.id, new Set(r.members)]));
   await guest.context(context, context.linked.filter((p) => !was.has(p)).map(fromHex));
-  return concat([[0], json]);
+  return { type: "context", ...context };
 }
 
 /** Whether `peer` is a member of the joined room `room` (being linked is not enough). */
@@ -42,18 +40,19 @@ function linkedIn(room) {
   return context.linked.filter((p) => inRoom(room, p));
 }
 
-/** The guest's handlers. Each returns bytes, or `EMPTY` for nothing:
+/** The guest's handlers. What goes to the view is an object, or nothing:
  *
  *    guest.peer(caller, frame)   a peer's frame under a claimed protocol; `caller` is the
  *                                authenticated 32-byte key. To a request, the answer is the
- *                                peer's reply; to a one-way frame, render bytes for the
- *                                view (delivered via the page's onInbound, §12.10).
- *    guest.view(bytes)           a `call` from the app's view. The answer is the call's reply.
+ *                                peer's reply, always bytes; to a one-way frame, a render
+ *                                for the view (via the page's onInbound, §12.10), or null.
+ *    guest.view(msg)             a `call` from the app's view. The answer is the call's
+ *                                reply.
  *    guest.context(ctx, met)     the context changed, after it is kept; `met` are the peers
  *                                linked since the last one, as 32-byte keys. Answers nothing.
- *    guest.boot(note)            the boot note (app-api.js `boot`). The answer is render
- *                                bytes for the view; by default the note as render type
- *                                255, or nothing for an empty one.
+ *    guest.boot(note)            the boot note (app-api.js `boot`). The answer is a render;
+ *                                by default `{ type: "boot", note }`, or nothing for an
+ *                                empty one.
  *    guest.names()               for an app serving `names`: `{ [key]: nick }` as UTF-8 JSON.
  *
  *  And `guest.defer`: set, every entrypoint defers (seedkernel §12.2, `__deferred`), so a
@@ -63,10 +62,10 @@ function linkedIn(room) {
  *  Later files in an app's `guest` list can override or wrap these, as jam's does with
  *  room-pipe.js's. */
 const guest = {
-  peer: () => EMPTY,
-  view: () => EMPTY,
+  peer: () => null,
+  view: () => null,
   context: () => {},
-  boot: (note) => (note.length === 0 ? EMPTY : concat([[RENDER_BOOT], note])),
+  boot: (note) => (note.length === 0 ? null : { type: "boot", note }),
   names: () => EMPTY,
   defer: false,
 };
@@ -74,14 +73,14 @@ const guest = {
 /** The guest's entrypoints (seedkernel §12.3): a peer's frame, and the shell's ops. */
 async function onPeer(peer, frame) {
   if (guest.defer) globalThis.__deferred = true;
-  return await guest.peer(peer, frame);
+  return answer(await guest.peer(peer, frame));
 }
 
 async function onHost(body) {
   if (guest.defer) globalThis.__deferred = true;
   const { op, args } = readOp(body);
-  if (op === OP_CONTEXT) return await setContext(args);
-  if (op === OP_UI) return await guest.view(args);
-  if (op === OP_BOOT) return await guest.boot(args);
+  if (op === OP_CONTEXT) return answer(await setContext(args));
+  if (op === OP_UI) return answer(await guest.view(fromJson(args)));
+  if (op === OP_BOOT) return answer(await guest.boot(args));
   return op === OP_NAMES ? await guest.names() : EMPTY;
 }

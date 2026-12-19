@@ -5,7 +5,7 @@
 // whole space. Authors are named by their persona's profile, nick and picture, which the
 // guest asks of the persona service.
 // It speaks JSON to its guest (forum/guest.js), which keeps the posts and syncs them; a
-// render `[2][{ changed: space }]` says a member's push changed a space, which is redrawn.
+// render `{ type: "changed", space }` says a member's push changed a space, which is redrawn.
 // The emoji picker is jam's, and images are cut down as chat's are (view-lib/view.js).
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -22,80 +22,102 @@ let ctx = null, me = null;
 let space = null, open = null;        // the space shown, and the thread open in it
 let answering = null;                 // the post a reply answers
 let editing = null;                   // the post of this node's being edited, instead
-const keys = {};                      // author id -> current peer key, for nicks in the context
 const profiles = {};                  // author id -> { nick, picture } from persona, or null
-/** Images chosen and not posted yet, `{ hex, thumb }`: for a new thread, and for the reply or
+/** Images chosen and not posted yet, `{ bytes, thumb }`: for a new thread, and for the reply or
  *  edit. An edit starts from the image its post shows, by reference, `{ hash, size, thumb }`.
  *  `replyTouched`: the edit's image was changed, so it is sent. */
 const images = { start: null, reply: null };
 let replyTouched = false;
 
-/** Call the guest; an error answered is thrown. Author keys that come with an answer are kept. */
+/** Call the guest; an error answered is thrown. */
 async function ask(request) {
-  const answer = await call(request);
+  const answer = await app.call(request);
   if (!answer.ok) throw new Error(answer.error);
-  if (answer.keys) Object.assign(keys, answer.keys);
   return answer;
 }
 
-/** Ask for the profiles of these authors, which the persona service holds. */
+/** Read the profiles of these authors, and this node's own: whether one changed. Posts show
+ *  without them, so one that persona does not answer is left as it was. */
 async function loadProfiles(ids) {
-  const want = [...new Set(ids)];
-  if (want.length === 0) return;
-  const { profiles: got } = await ask({ op: "profiles", ids: want });
+  const want = [...new Set([me, ...ids])];
+  const { profiles: got } = await ask({ op: "profiles", ids: want }).catch(() => ({}));
+  if (!got) return false;
+  const changed = want.some((id) => got[id]?.hash !== profiles[id]?.hash);
   for (const id of want) profiles[id] = got[id] ?? null;
+  drawWho(me, profiles[me]);
+  return changed;
 }
 
 function nameOf(id) {
   if (id === me) return "you";
-  const nick = profiles[id]?.nick || (keys[id] && ctx?.nicks?.[keys[id]]);
+  const nick = profiles[id]?.nick;
   return nick ? `${nick} (${short(id)})` : short(id);
 }
 /** An author as shown on a post: their picture and name. */
-const who = (id) => el("span", { className: `who ${id === me ? "me" : "peer"}` }, avatar(profiles[id]?.picture), nameOf(id));
+const who = (id) => el("span", { className: `who ${id === me ? "me" : "peer"}` }, avatar(profiles[id]), nameOf(id));
 
-/** The spaces as last drawn, to redraw only when they change. */
-let spacesShown = "";
-
-async function loadSpaces() {
-  const { spaces, me: mine } = await ask({ op: "spaces" });
-  me = mine;
-  if (!(me in profiles)) await loadProfiles([me]);
-  drawWho(me, profiles[me]);
-  const listed = JSON.stringify(spaces.map((s) => [s.context, s.name]));
-  if (listed === spacesShown && space) return;
-  spacesShown = listed;
-  const pick = $("space");
-  const was = space;
-  pick.replaceChildren(...spaces.map((s) => el("option", { value: s.context, textContent: `${s.kind === "room" ? "#" : "◯ "}${s.name}` })));
-  if (spaces.length === 0) {
-    pick.append(el("option", { textContent: "join a room, or a circle", disabled: true }));
-    space = null;
-    $("threads").replaceChildren(el("li", { className: "empty", textContent: "No space yet: join a room on the Network tab, or install Circles and join a circle." }));
-    return;
-  }
-  space = spaces.some((s) => s.context === was) ? was : spaces[0].context;
-  pick.value = space;
-  if (space !== was) await showThreads();
-}
-
-/** Show one of the panes: the threads, a new thread, one thread, or who keeps the space. */
+/** Show one of the panes: the overview, a new thread, one thread, or who keeps the space. */
 function pane(name) {
   for (const p of ["threads-pane", "start-pane", "thread-pane", "copies-pane"]) $(p).hidden = p !== name;
 }
+/** Whether the overview is in front, and no thread is on its way to replace it. */
+const atOverview = () => !open && !$("threads-pane").hidden;
 
 /** How many threads the list took, of which space, as its guest said: listed again as many,
  *  at least. Those whose start is not held take a place without showing. */
 let listing = { space: null, count: 0 };
 const shown = () => (listing.space === space ? listing.count : 0);
 
+/** Each time one gets to the overview, a thread or the copies is a visit. What was asked for in
+ *  an earlier one, and comes late, is not drawn over it: `stay` says whether one is still
+ *  where one was. */
+let visit = 0;
+const stay = () => { const at = visit; return () => at === visit; };
+
+/** Take what is new from each linked peer in turn, in the space or in `thread`, and `draw` after
+ *  each that had something. What is held is drawn before, so one that never answers holds up
+ *  nothing but the news of those after it. */
+async function catchUp(thread, here, draw) {
+  for (const peer of ctx.linked) {
+    const asked = { op: "catchUp", space, thread, peer, count: shown() };
+    const { came } = await ask(asked).catch(() => ({}));
+    if (!here()) return;
+    if (came) await draw();
+  }
+}
+
+/** Get to the overview: the space's threads. All it shows is read again each time, the spaces
+ *  and the profiles too, so a circle joined in Circles or a nick set in Persona is here with
+ *  nobody telling this view. */
 async function showThreads() {
-  if (!space) return;
   open = null;
-  const opened = await ask({ op: "open", space, count: shown() });
-  await loadProfiles(opened.threads.map((t) => t.author));
+  visit++;
+  const here = stay();
   pane("threads-pane");
+  const { spaces, me: mine } = await ask({ op: "spaces" });
+  if (!here()) return;
+  me = mine;
+  drawWho(me, profiles[me]);
+  if (!spaces.some((s) => s.context === space)) space = spaces[0]?.context ?? null;
+  const pick = $("space");
+  pick.replaceChildren(...spaces.map((s) => el("option", { value: s.context, textContent: `${s.kind === "room" ? "#" : "◯ "}${s.name}` })));
+  if (!space) {
+    pick.append(el("option", { textContent: "join a room, or a circle", disabled: true }));
+    $("threads").replaceChildren(el("li", { className: "empty", textContent: "No space yet: join a room on the Network tab, or install Circles and join a circle." }));
+    await loadProfiles([]);
+    return;
+  }
+  pick.value = space;
+  await listThreads(here);
+  await catchUp(null, here, () => listThreads(here));
+}
+
+/** List the space's threads, or with `op` more of them, and again if a profile changed. */
+async function listThreads(here, op = "open") {
+  const opened = await ask({ op, space, count: shown() });
+  if (!here()) return;
   showOpened(opened);
+  if ((await loadProfiles(opened.threads.map((t) => t.author))) && here()) showOpened(opened);
 }
 
 /** Draw a space's threads, a card each, and how much of the space is not read yet. */
@@ -113,12 +135,12 @@ function showOpened({ space: listed, count, threads, unread, older }) {
     const meta = [nameOf(t.author), `${replies} repl${replies === 1 ? "y" : "ies"}`];
     if (t.authors > 1) meta.push(`${t.authors} people`);
     meta.push(when(t.time));
-    if (t.image && !t.thumb) meta.push("🖼");
+    if (t.image && !t.thumb.length) meta.push("🖼");
     const row = el("li", { className: "thread" },
-      t.thumb ? el("img", { className: "thread-thumb", src: pictureUrl(t.thumb), alt: "" }) : "",
+      t.thumb.length ? el("img", { className: "thread-thumb", src: pictureUrl(t.thread + t.image, t.thumb), alt: "" }) : "",
       el("span", { className: "title", textContent: t.title }),
       t.snippet ? el("span", { className: "snippet", textContent: t.snippet }) : "",
-      el("span", { className: "meta" }, avatar(profiles[t.author]?.picture), meta.join(" · ")));
+      el("span", { className: "meta" }, avatar(profiles[t.author]), meta.join(" · ")));
     row.addEventListener("click", () => run(() => showThread(t.thread)));
     list.append(row);
   }
@@ -143,10 +165,28 @@ function treeOf(posts, thread) {
 /** Text of nothing but a few emoji, drawn large, as jam draws it. */
 const onlyEmoji = (s) => s.length <= 12 && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(s) && /\p{Extended_Pictographic}/u.test(s);
 
+/** Open a thread. */
 async function showThread(thread) {
   open = thread;
-  const { posts } = await ask({ op: "thread", space, thread });
-  await loadProfiles(posts.map((p) => p.author));
+  visit++;
+  stopReply();
+  const here = stay();
+  await readThread(here);
+  await catchUp(thread, here, () => readThread(here));
+}
+
+/** Whether a reply is being written in the open thread, which drawing it again would lose. */
+const writing = () => !!($("reply-text").value || editing || answering || images.reply);
+
+/** Draw the open thread as held, and again if a profile changed, unless one is writing in it. */
+async function readThread(here) {
+  const thread = open, { posts } = await ask({ op: "thread", space, thread });
+  const draw = () => { if (here() && !writing()) drawThread(thread, posts); };
+  draw();
+  if (await loadProfiles(posts.map((p) => p.author))) draw();
+}
+
+function drawThread(thread, posts) {
   pane("thread-pane");
   const { start, kids, top } = treeOf(posts, thread);
   const lines = (start?.text ?? "").split("\n");
@@ -179,7 +219,7 @@ function postEl(p, text, isStart) {
     : p.text === null ? el("div", { className: "body gone", textContent: "(not held)" })
     : el("div", { className: `body${onlyEmoji(text.trim()) ? " big" : ""}`, textContent: text });
   const card = el("div", { className: "card" }, meta, body);
-  if (p.image && !p.deleted) card.append(lazyImage(p.image));
+  if (p.image && !p.deleted) card.append(lazyImage(p));
   const actions = el("div", { className: "actions" }, button("Reply", () => replyTo(p)));
   if (p.author === me && !p.deleted) actions.append(button("Edit", () => editPost(p, text)), button("Delete", () => run(async () => {
     await ask({ op: "delete", space, thread: open, link: p.link });
@@ -199,11 +239,12 @@ const imageWatch = new IntersectionObserver((seen) => {
   for (const e of seen) if (e.isIntersecting) { imageWatch.unobserve(e.target); void loadImage(e.target); }
 }, { rootMargin: "300px" });
 
-/** A post's image: drawn if fetched already, else a place for it, fetched once it is seen,
+/** Post `p`'s image: drawn if fetched already, else a place for it, fetched once it is seen,
  *  which shows the post's thumbnail meanwhile, and if nobody linked has the image. */
-function lazyImage(ref) {
+function lazyImage(p) {
+  const ref = p.image;
   const box = el("button", { type: "button", className: "post-image pending" });
-  if (ref.thumb) box.append(el("img", { className: "thumb", src: pictureUrl(ref.thumb), alt: "" }));
+  if (ref.thumb.length) box.append(el("img", { className: "thumb", src: pictureUrl(p.link + ref.hash, ref.thumb), alt: "" }));
   box.append(el("span", { className: "image-state", textContent: `image · ${Math.max(1, Math.round(ref.size / 1024))} KB` }));
   box.dataset.hash = ref.hash;
   const url = shownImages.get(ref.hash);
@@ -224,7 +265,7 @@ async function loadImage(box) {
   try {
     const { image } = await ask({ op: "image", space, thread, hash });
     if (!image) throw new Error("nobody linked has this image now");
-    const url = URL.createObjectURL(new Blob([fromHex(image)], { type: "image/jpeg" }));
+    const url = jpegUrl(image);
     shownImages.set(hash, url);
     box.replaceWith(imageEl(url));
   } catch (e) {
@@ -251,10 +292,14 @@ const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 async function showCopies() {
   open = null;
-  const c = await ask({ op: "copies", space });
-  await loadProfiles([...c.authors.map((a) => a.id), ...c.holders.map((h) => h.id).filter(Boolean)]);
+  visit++;
+  const here = stay();
   pane("copies-pane");
+  const c = await ask({ op: "copies", space });
+  if (!here()) return;
   drawCopies(c);
+  const ids = [...c.authors, ...c.holders].map((x) => x.id).filter(Boolean);
+  if ((await loadProfiles(ids)) && here()) drawCopies(c);
 }
 
 function drawCopies({ me: mine, authors, holders }) {
@@ -282,7 +327,7 @@ function drawCopies({ me: mine, authors, holders }) {
 function holderRow(h, what) {
   const bits = [what, h.live ? "linked now" : `as of ${ago(h.at)}`];
   if (h.proved) bits.push("checked");
-  return el("li", {}, avatar(h.id && profiles[h.id]?.picture), `${h.id ? nameOf(h.id) : short(h.peer)} · ${bits.join(" · ")}`);
+  return el("li", {}, avatar(h.id && profiles[h.id]), `${h.id ? nameOf(h.id) : short(h.peer)} · ${bits.join(" · ")}`);
 }
 
 /** The space as a table: a row for each member's posts, a column for each who keeps some. */
@@ -360,12 +405,12 @@ function stopReply() {
 function drawAttached(which) {
   const box = $(`${which}-image`);
   box.replaceChildren();
-  // A new image, in hex, or the image an edited post shows already, by its reference.
+  // A new image, or the image an edited post shows already, by its reference.
   const image = images[which];
   if (!image) return;
   const remove = el("button", { type: "button", className: "small", textContent: "Remove image" });
   remove.addEventListener("click", () => { images[which] = null; if (which === "reply") replyTouched = true; drawAttached(which); });
-  const url = image.hex ? pictureUrl(image.hex) : shownImages.get(image.hash) ?? pictureUrl(image.thumb);
+  const url = image.url ?? shownImages.get(image.hash) ?? pictureUrl(editing.link + image.hash, image.thumb);
   box.append(url ? el("img", { src: url, alt: "attached image" }) : el("span", { className: "muted", textContent: "the post's image stays" }), remove);
 }
 let attaching = null;
@@ -379,7 +424,7 @@ $("image-file").addEventListener("change", () => run(async () => {
   const bytes = await encodeJpeg(file, { side: IMAGE_SIDE, maxBytes: IMAGE_BYTES, minSide: 320 });
   if (!bytes) throw new Error("That image could not be made small enough.");
   const thumb = await encodeJpeg(file, { side: THUMB_SIDE, maxBytes: THUMB_BYTES, minSide: 48 });
-  images[which] = { hex: toHex(bytes), thumb: thumb ? toHex(thumb) : "" };
+  images[which] = { bytes, thumb: thumb ?? undefined, url: jpegUrl(bytes) };
   if (which === "reply") replyTouched = true;
   drawAttached(which);
 }));
@@ -425,6 +470,7 @@ $("space").addEventListener("change", () => { space = $("space").value; run(show
 $("new").addEventListener("click", (e) => {
   images.start = null;
   drawAttached("start");
+  visit++;
   pane("start-pane");
   if (e.isTrusted) $("title").focus();
 });
@@ -433,16 +479,12 @@ $("copies-btn").addEventListener("click", () => run(showCopies));
 $("copies-back").addEventListener("click", () => run(showThreads));
 $("back").addEventListener("click", () => run(showThreads));
 /** Take more of the space, `op` "older" or "all", and draw its threads again. */
-const more = (op) => run(async () => {
-  const opened = await ask({ op, space, count: shown() });
-  await loadProfiles(opened.threads.map((t) => t.author));
-  showOpened(opened);
-});
+const more = (op) => run(() => listThreads(stay(), op));
 $("older-btn").addEventListener("click", () => more("older"));
 $("all").addEventListener("click", () => more("all"));
 $("stop-reply").addEventListener("click", () => stopReply());
-/** A new image chosen, as the guest takes it: the image and its thumbnail, in hex. */
-const attachment = (image) => ({ image: image?.hex ?? "", thumb: image?.thumb ?? "" });
+/** A new image chosen, as the guest takes it: the image and its thumbnail. */
+const attachment = (image) => ({ image: image?.bytes ?? null, thumb: image?.thumb });
 $("start").addEventListener("submit", (e) => {
   e.preventDefault();
   const title = $("title").value.trim();
@@ -465,50 +507,19 @@ $("reply").addEventListener("submit", (e) => {
     } else {
       await ask({ op: "reply", space, thread: open, parent: answering?.link ?? null, text, ...attachment(images.reply) });
     }
-    $("reply-text").value = "";
     await showThread(open);
   });
 });
 
-// A new context may link members whose posts the guest has just taken: the list is drawn again.
-app.onContext((c) => {
-  ctx = c;
-  run(async () => {
-    const was = space;
-    await loadSpaces();
-    if (space && space === was && !open && $("start-pane").hidden && $("copies-pane").hidden) await showThreads();
-    else await refreshProfiles();
-  });
-});
-
-/** A post being written, which a redraw would throw away. */
-const composing = () => !!(open && ($("reply-text").value || editing));
-
-/** Ask again for the profiles of the authors drawn, and draw again if one changed: a nick or a
- *  picture set on another node reaches here with no post of theirs, and the open thread
- *  would go on showing the old one. A nick changing changes the context; a picture alone
- *  does not, so this also runs now and then. */
-async function refreshProfiles() {
-  const ids = Object.keys(profiles);
-  if (ids.length === 0 || composing()) return;
-  const before = JSON.stringify(ids.map((id) => profiles[id]));
-  await loadProfiles(ids);
-  drawWho(me, profiles[me]);
-  if (JSON.stringify(ids.map((id) => profiles[id])) === before || composing()) return;
-  if (open) await showThread(open);
-  else if ($("start-pane").hidden && $("copies-pane").hidden && space) await showThreads();
-}
-
-// Circles a node joins or leaves change the spaces without changing the context, so they
-// are asked for again now and then, and when the view is shown; and so are the profiles.
-setInterval(() => { if (ctx) run(async () => { await loadSpaces(); await refreshProfiles(); }); }, 4000);
-document.addEventListener("visibilitychange", () => { if (ctx && !document.hidden) run(loadSpaces); });
-app.onRender((bytes) => {
-  if (bytes[0] !== 2) return;
-  const { changed } = JSON.parse(dec.decode(bytes.subarray(1)));
-  if (changed !== space) return;
-  // A post being written is not thrown away by someone else's push.
-  if (open && ($("reply-text").value || editing)) return;
-  run(() => (open ? showThread(open) : $("start-pane").hidden && $("copies-pane").hidden ? showThreads() : Promise.resolve()));
+// The overview is got to again with each new context, which may link members whose posts the
+// guest has just taken, and whenever the view is shown. An open thread is left as it is.
+const refresh = () => { if (ctx && atOverview()) run(showThreads); };
+app.onContext((c) => { ctx = c; refresh(); });
+onShown(refresh);
+// A member's push changed a space, which the guest has taken.
+app.on("changed", (m) => {
+  if (m.space !== space) return;
+  if (open) run(() => readThread(stay()));
+  else if (atOverview()) run(() => listThreads(stay()));
 });
 app.ready();

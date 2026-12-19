@@ -130,9 +130,9 @@ each holder whose posts it keeps and whether it has the newest.
 ## Requests
 
 Under the `forum` protocol, forum speaks only threadstore's requests (`READ`, `LIST`, `OLDER`,
-`PUSH`) and blobstore's (`BLOBS`), with the space as the context: a frame goes to blobstore
-first, and the rest to threadstore. Who may read is the space's, judged on the key the
-transport authenticated.
+`PUSH`) and blobstore's (`BLOBS`), with the space as the context, as `{ threadstore: frame }`
+and `{ blobs: frame }`. Who may read is the space's, judged on the key the transport
+authenticated.
 
 ## Storage
 
@@ -150,10 +150,11 @@ In the app's own `fs` scope, beside threadstore's keys (`t.`, `d.`) and blobstor
 | Call | What it does |
 | --- | --- |
 | `spaces` | the rooms and circles this node is in |
-| `open(space, count)` | catches up, and answers the newest `count` threads held, or a page of 30, newest first, with the count to ask again from (a thread whose start is not held takes a place unshown); how many posts are unread; and whether there are older threads, held or to take |
+| `catchUp(space, thread?, peer, count)` | takes from one linked member what is new in the space, and in a thread if one is named, and answers whether anything came. The view draws what is held, then calls this for each linked peer in turn and draws again after each that had something, so a member that never answers holds nothing up |
+| `open(space, count)` | answers the newest `count` threads held, or a page of 30, newest first, with the count to ask again from (a thread whose start is not held takes a place unshown); how many posts are unread; and whether there are older threads, held or to take |
 | `older(space, count)` | as `open` with a page more than `count`, taking a page of older threads first once those held run out |
 | `all(space, count)` | takes the whole space from now on, then as `open` |
-| `thread(space, thread)` | syncs the thread, and answers its posts as shown |
+| `thread(space, thread)` | the thread's posts held, as shown |
 | `image(space, thread, hash)` | the image a post of the thread shows: held, or fetched |
 | `start`, `reply`, `edit`, `delete` | write, as under Writing; only this node's own posts can be edited or deleted |
 | `profiles(ids)` | the authors' nicks and pictures, from the persona service |

@@ -8,62 +8,50 @@
 //             (a kick of this node's own id leaves) | { op: "code", circle } (a new code)
 //           | { op: "exclude", id, on } | { op: "refresh" }
 //           → { ok, error?, state }
-//           | { op: "profiles", ids } → { ok, profiles: { [id]: { nick, picture } }, state }
-//   render  [2][state JSON], when a peer's push or request changed a circle
+//           | { op: "profiles", ids } → { ok, error?, profiles: { [id]: { nick, picture } } }
+//   render  { type: "state", ... }, when a peer's push or request changed a circle
 const OWNER = 2, ADMIN = 1;
 
 let ctx = null;
 let state = null;
-/** Persona profiles by id, nick and picture, asked of the guest once per id drawn. */
+/** Persona profiles by id, nick and picture, as last read. */
 const profiles = {};
 
-/** What an id is called: its persona's nick, or the nick its current key goes by, or the
- *  start of the id. */
-function nameOf(id, key) {
+/** What an id is called: its persona's nick, or the start of the id. */
+function nameOf(id) {
   if (state && id === state.me) return "you";
-  const nick = profiles[id]?.nick || (key && ctx?.nicks?.[key]);
+  const nick = profiles[id]?.nick;
   return nick ? `${nick} (${short(id)})` : short(id);
 }
 /** An id as a row shows it: its picture, and what it is called. */
-const named = (id, key, cls) => el("span", { className: cls }, avatar(profiles[id]?.picture), nameOf(id, key));
+const named = (id, cls) => el("span", { className: cls }, avatar(profiles[id]), nameOf(id));
 
-/** Ask for the profiles of ids drawn that none was asked for yet, or of all of them once they
- *  are `stale`, and draw again if any came or changed. */
-let asking = false, stale = false;
-async function askProfiles() {
-  if (!state || asking) return;
-  const drawn = state.circles.flatMap((c) => [...c.members, ...c.requests].map((m) => m.id));
-  const ids = [...new Set([state.me, ...drawn, ...state.excluded])]
-    .filter((id) => stale || !(id in profiles));
-  if (ids.length === 0) return;
-  asking = true;
-  stale = false;
-  try {
-    const before = JSON.stringify(ids.map((id) => profiles[id] ?? "unasked"));
-    const answer = await call({ op: "profiles", ids });
-    for (const id of ids) profiles[id] = answer.profiles?.[id] ?? null;
-    if (JSON.stringify(ids.map((id) => profiles[id])) !== before) draw();
-  } finally { asking = false; }
+/** Draw a state, and again with the profiles of everyone in it, read each time; without
+ *  them, if persona does not answer. */
+async function show(next) {
+  state = next;
+  draw();
+  const rows = state.circles.flatMap((c) => [...c.members, ...c.requests]);
+  const ids = [...new Set([state.me, ...rows.map((r) => r.id), ...state.excluded])];
+  const { profiles: got } = await app.call({ op: "profiles", ids }).catch(() => ({}));
+  if (!got) return;
+  Object.assign(profiles, got);
+  draw();
 }
-// A picture set on another node changes no context, so the profiles are asked for again now
-// and then.
-setInterval(() => { stale = true; void askProfiles().catch(() => {}); }, 5000);
 
 /** Call the guest, and draw the state it answers with, after the change or the error. */
 async function ask(request) {
   notice("");
   try {
-    const answer = await call(request);
+    const answer = await app.call(request);
     if (!answer.ok) notice(answer.error);
-    draw(answer.state);
+    await show(answer.state);
   } catch (e) {
     notice(String(e.message || e));
   }
 }
 
-function draw(next) {
-  if (next) state = next;
-  if (!state) return;
+function draw() {
   drawWho(state.me, profiles[state.me]);
   const list = $("circles");
   list.replaceChildren();
@@ -74,10 +62,9 @@ function draw(next) {
   for (const id of state.joining) {
     joining.append(el("li", {}, el("span", { className: "grow muted", textContent: `asked to join ${short(id)}; waiting for a member to let you in` })));
   }
-  $("excluded").replaceChildren(...state.excluded.map((id) => el("li", {}, named(id, null, "grow"),
+  $("excluded").replaceChildren(...state.excluded.map((id) => el("li", {}, named(id, "grow"),
     el("span", { className: "muted", textContent: "excluded: this node serves them nothing" }),
     button("Include", () => ask({ op: "exclude", id, on: false })))));
-  void askProfiles().catch(() => {});
 }
 
 function circleCard(c) {
@@ -103,7 +90,7 @@ function circleCard(c) {
   const members = el("ul", { className: "rows" });
   for (const m of c.members) {
     const row = el("li", {},
-      named(m.id, m.key, `grow ${m.id === state.me ? "me" : "peer"}`),
+      named(m.id, `grow ${m.id === state.me ? "me" : "peer"}`),
       el("span", { className: `badge ${m.role}`, textContent: m.role }),
       m.key ? "" : el("span", { className: "muted", textContent: "key not known yet" }),
       m.retired.length ? el("span", { className: "muted", textContent: `${m.retired.length} retired key(s)` }) : "");
@@ -128,7 +115,7 @@ function circleCard(c) {
     card.append(el("div", { className: "muted", textContent: "asking to join" }));
     const rows = el("ul", { className: "rows" });
     for (const r of c.requests) {
-      const row = el("li", {}, named(r.id, r.key, "grow peer"));
+      const row = el("li", {}, named(r.id, "grow peer"));
       if (r.banned) row.append(el("span", { className: "muted", textContent: "banned" }));
       else row.append(button("Accept", () => ask({ op: "accept", circle: c.id, knock: r.knock })));
       rows.append(row);
@@ -180,13 +167,8 @@ $("join").addEventListener("submit", (e) => {
 });
 $("refresh").addEventListener("click", () => ask({ op: "refresh" }));
 
-// A nick or a picture may have changed with the context: profiles are asked for again.
-app.onContext((c) => {
-  ctx = c;
-  stale = true;
-  ask({ op: "state" });
-});
-app.onRender((bytes) => {
-  if (bytes[0] === 2) draw(JSON.parse(dec.decode(bytes.subarray(1))));
-});
+app.onContext((c) => { ctx = c; ask({ op: "state" }); });
+app.on("state", (s) => run(() => show(s)));
+// A nick or a picture may have been set in Persona meanwhile.
+onShown(() => { if (ctx) ask({ op: "state" }); });
 app.ready();

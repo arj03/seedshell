@@ -3,16 +3,12 @@
 // service other apps use). Threadstore asks it `self`, `keyOf`, `admit` and `after`
 // (docs/THREADSTORE.md, Keys and trees), naming a key by the persona's epoch; `admit` says
 // whether an epoch is the author's current one, for refusing a retired key's new state.
-// The apps ask the rest too. app.json lists it after base.js.
+// The apps ask the rest too. app.json lists it after base.js, and requires the service, so
+// it is there whenever the app is.
 
 function personaNames(service = "persona") {
-  async function ask(request) {
-    try { return fromJson(await host.call(service, toJson(request))); } catch (e) {
-      if (/no realm claims/.test(String(e && e.message))) throw new Error(`names: ${service} answers who signs, and it is not installed`);
-      throw e;
-    }
-  }
-  const keyIn = (k) => (k ? { ref: k.epoch, epoch: k.epoch, key: fromHex(k.key) } : null);
+  const ask = async (request) => fromJson(await host.call(service, toJson(request)));
+  const keyIn = (k) => k && { ref: k.epoch, ...k };
   const names = {
     async self() {
       const key = await host.call("identity/hybrid-key", EMPTY);
@@ -53,6 +49,8 @@ function personaNames(service = "persona") {
     },
     async keys(id) { return (await ask({ op: "keys", id: toHex(id) })).map(keyIn); },
     async version() { return await ask({ op: "version" }); },
+    /** The profiles of the personas `ids` (hex), for a view to draw them by. */
+    async profiles(ids) { return await ask({ op: "profiles", ids }); },
   };
   return names;
 }

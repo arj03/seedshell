@@ -17,7 +17,7 @@ import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle
 import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { RtcNetwork } from "seedkernel-wasm/net-rtc";
 import { combineChannels } from "seedkernel-wasm/socket-seam";
-import { Peers, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
+import { Peers, REQUEST_MS, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
 import { MediaCalls } from "./media-rtc.js";
 import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal, toHex, fromHex } from "./app-api.js";
 import { guardView } from "./view-guard.js";
@@ -328,7 +328,7 @@ const { shell } = await host.standUp({
   transport: {
     channels: net,
     onStatus: (status) => onStatus(status),
-    config: { linkIdleTimeoutMs: 0, ...contactConfig },
+    config: { linkIdleTimeoutMs: 0, requestTimeoutMs: REQUEST_MS, ...contactConfig },
   },
   // The shell app's author and app come from the generated browser/shell-bundle.js.
   admit: admitGate([{ author: SHELL_AUTHOR_HEX, app: SHELL_APP }], pendingApprovals, digest),

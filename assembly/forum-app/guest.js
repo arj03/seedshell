@@ -46,29 +46,26 @@
 //   copies.js   who keeps what
 //   guest.js    this one: the view's calls and a peer's frames
 //
-// Names are persona's; circles, when installed, supplies circle spaces.
-
-/** Names for the view: each author's current peer key, for its nick in the context. */
-async function keysFor(ids) {
-  const out = {};
-  for (const id of ids) {
-    const k = await store.names.keyOf(fromHex(id)).catch(() => null);
-    if (k) out[id] = toHex(k.key.subarray(0, 32));
-  }
-  return out;
-}
+// Names are persona's, and circle spaces circles'.
 
 const views = {
   async spaces() {
     const me = await store.names.self();
     return { me: toHex(me.id), spaces: await spaces() };
   },
-  /** Catch up, and list the newest threads held: `count`, the threads the view shows, or a
-   *  page. Bodies missing are asked for again only as the list shows them. */
-  async open({ space, count = 0 }) {
+  /** List the newest threads held: `count`, the threads the view shows, or a page. It waits
+   *  on no peer, and nor does `thread`. */
+  async open({ space, count = 0 }) { return await listed(space, await spaceArg(space), count); },
+  /** Take from one linked `peer`, if it is a member, what is new in the space, and in `thread`
+   *  if one is named: `came`, whether anything did. A call for each, so one that never answers
+   *  holds up no other. Bodies missing are asked for again only as the list shows them. */
+  async catchUp({ space, thread, peer, count = 0 }) {
     const ctx = await spaceArg(space);
-    await catchUp(ctx, { bodies: [] });
-    return await listed(space, ctx, count);
+    const peers = (await linkedKeys(ctx)).filter((k) => toHex(k) === peer);
+    if (!peers.length) return { came: false };
+    if (thread) return { came: await catchUp(ctx, { peers, wanted: [thread] }) };
+    const came = await catchUp(ctx, { peers, bodies: [] });
+    return { came: (await fetchListed(ctx, peers, count)) || came };
   },
   /** List a page more than the view shows, `count`: of the threads held, and once those run
    *  out, of each member's newest not held yet, taken. */
@@ -76,27 +73,29 @@ const views = {
     const ctx = await spaceArg(space), held = new Set();
     for (const t of await store.threads(ctx)) if (t.held) held.add(toHex(t.thread));
     if (held.size < count + PAGE) await olderThreads(ctx);
+    await fetchListed(ctx, await linkedKeys(ctx), count + PAGE);
     return await listed(space, ctx, count + PAGE);
   },
   /** Take the whole space from now on, not only its newest threads. */
   async all({ space, count = 0 }) {
     const ctx = await spaceArg(space);
     readAll.add(space);
-    return await views.open({ space, count });
+    await catchUp(ctx, { bodies: [] });
+    await fetchListed(ctx, await linkedKeys(ctx), count);
+    return await listed(space, ctx, count);
   },
   async thread({ space, thread }) {
     const ctx = fromHex(space);
-    if (spaceOf(ctx) && (await amIn(ctx))) await catchUp(ctx, { wanted: [thread] });
     const posts = (await postsOf(ctx, fromHex(thread))).map((p) => {
       const { text, image } = readBody(p.body);
       return {
         id: toHex(p.id), link: toHex(p.link), author: toHex(p.author), time: p.time, kind: p.kind,
         parent: p.parent.author.some((x) => x) ? toHex(concat([p.parent.author, p.parent.id])) : null,
-        text, image: image ? { hash: toHex(image.hash), size: image.size, thumb: toHex(image.thumb) } : null,
+        text, image: image ? { hash: toHex(image.hash), size: image.size, thumb: image.thumb } : null,
         edited: !!p.edited, deleted: !!p.deleted,
       };
     });
-    return { space, thread, posts, keys: await keysFor([...new Set(posts.map((p) => p.author))]) };
+    return { space, thread, posts };
   },
   /** The image a post of the thread shows, when the view shows it: held, or fetched from the
    *  members linked. `image` is null when nobody linked has it. */
@@ -105,7 +104,7 @@ const views = {
     const post = (await postsOf(ctx, fromHex(thread))).find((p) => !p.deleted && toHex(readBody(p.body).image?.hash ?? EMPTY) === hash);
     if (!post) throw new Error("forum: no post of that thread shows that image");
     const bytes = await imageOf(ctx, readBody(post.body).image, post.author);
-    return { image: bytes ? toHex(bytes) : null };
+    return { image: bytes };
   },
   async start({ space, title, text, image, thumb }) {
     const ctx = await spaceArg(space);
@@ -133,7 +132,7 @@ const views = {
     return { space, thread };
   },
   /** Replace the text of one of this node's posts, and its image: kept unless `image` is
-   *  given, "" for none. A thread's start keeps its title unless a new one is given. */
+   *  given, null for none. A thread's start keeps its title unless a new one is given. */
   async edit({ space, thread, link, title, text, image, thumb }) {
     const { ctx, post } = await own(space, thread, link);
     const picture = image === undefined ? readBody(post.body).image : await imageArg(ctx, image, thumb);
@@ -146,17 +145,11 @@ const views = {
     return { space, thread };
   },
   /** The persona profiles of these authors, nick and picture, as the persona service has them. */
-  async profiles({ ids }) {
-    const asked = Array.isArray(ids) ? ids.filter((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)).slice(0, 256) : [];
-    try { return { profiles: fromJson(await host.call("persona", toJson({ op: "profiles", ids: asked }))) }; }
-    catch { return { profiles: {} }; }
-  },
+  async profiles({ ids }) { return { profiles: await store.names.profiles(ids) }; },
   /** Who keeps whose posts in the space, this node's own among them (`copiesOf`). */
   async copies({ space }) {
     const ctx = await spaceArg(space);
-    const out = await copiesOf(ctx);
-    const ids = [...new Set([...out.authors.map((a) => a.id), ...out.holders.map((h) => h.id).filter(Boolean)])];
-    return { space, ...out, keys: await keysFor(ids) };
+    return { space, ...(await copiesOf(ctx)) };
   },
   /** Keep one member's posts in the space for others, and the images they show, or stop: the
    *  member's backup on this node. Every thread with a post of theirs is taken at once. */
@@ -216,19 +209,18 @@ const views = {
 /** The space's newest `count` threads held, or a page, as the view lists them, with that
  *  count, which the view asks again from: a thread whose start is not held takes a place but
  *  is not shown. How many posts are unread; and whether there are older threads, held or to
- *  take. A body the list shows that is missing is asked for again, and the list made anew
- *  when one comes. */
+ *  take. */
 async function listed(space, ctx, count) {
   const all = await store.threads(ctx), n = Math.max(PAGE, count);
-  let page = await threadsOf(ctx, n, all);
-  const peers = page.missing.length ? await linkedKeys(ctx) : [];
-  if (peers.length && (await blobs.fetch(peers, ctx, page.missing, { pinned: true })).size) {
-    page = await threadsOf(ctx, n, all);
-  }
-  const { threads, more } = page;
+  const { threads, more } = await threadsOf(ctx, n, all);
   return { space, count: n, threads, unread: unread(all),
-    older: more || (await hasOlder(ctx, all)),
-    keys: await keysFor(threads.map((t) => t.author)) };
+    older: more || (await hasOlder(ctx, all)) };
+}
+
+/** Ask `peers` for the bodies missing that a list of `count` threads shows: whether one came. */
+async function fetchListed(ctx, peers, count) {
+  const { missing } = await threadsOf(ctx, Math.max(PAGE, count), await store.threads(ctx));
+  return missing.length > 0 && (await blobs.fetch(peers, ctx, missing, { pinned: true })).size > 0;
 }
 
 /** One of this node's own posts in a thread of a space it is in, as shown. */
@@ -244,7 +236,7 @@ async function own(space, thread, link) {
 
 guest.defer = true;
 
-guest.view = (bytes) => answerView(bytes, (ask) => {
+guest.view = (request) => answerView(request, (ask) => {
   if (!views[ask.op]) throw new Error(`forum: no call ${ask.op}`);
   return views[ask.op](ask);
 });
@@ -255,11 +247,11 @@ async function keepBody(ctx, body) {
 }
 
 /** A peer's frame: blobstore's request or threadstore's. A request is answered with its reply;
- *  a push that changed a space is a render for the view, [2][{ changed: space }]. */
+ *  a push that changed a space is a render for the view, `{ type: "changed", space }`. */
 guest.peer = async (caller, frame) => {
-  const blob = await blobs.onFrame(caller, frame);
-  if (blob !== false) return blob;
-  const r = await store.onFrame(caller, frame);
+  const m = peerJson(frame);
+  if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
+  const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
   if (r instanceof Uint8Array) return r;
-  return r && r.changed ? concat([u8(2), toJson({ changed: r.changed })]) : EMPTY;
+  return r && r.changed ? { type: "changed", space: r.changed } : null;
 };

@@ -1,7 +1,6 @@
-// What the views of persona, circles and forum share, put in front of each view's own
-// script, after app.js (which gives `app`): text to bytes and back, the DOM helpers, a call
-// of the guest in JSON, the notice line each view shows errors in, and a persona's picture.
-const enc = new TextEncoder(), dec = new TextDecoder();
+// What the views of chat, persona, circles and forum share, put in front of each view's own
+// script, after app.js (which gives `app`): the DOM helpers, the notice line a view shows
+// errors in, pictures made small enough to send, and a persona's picture.
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -10,10 +9,13 @@ const el = (tag, props = {}, ...kids) => {
 };
 /** The start of a key or id in hex, for showing it. */
 const short = (h, n = 8) => (h ? h.slice(0, n) : "?");
-/** Call the guest with a JSON request: its JSON answer, `{ ok, error?, ... }`. */
-const call = async (request) => JSON.parse(dec.decode(await app.call(enc.encode(JSON.stringify(request)))));
 const notice = (text) => { $("notice").textContent = text ?? ""; };
 const run = (fn) => fn().catch((e) => notice(String(e.message || e)));
+/** Call `fn` each time the view is shown: the shell hides the views not in front, and never
+ *  loads one again. */
+const onShown = (fn) => new IntersectionObserver((seen) => {
+  if (seen.at(-1).isIntersecting) fn();
+}).observe(document.body);
 /** Put `text` on the clipboard, from a click. A sandboxed view has no clipboard API, but it
  *  may still copy a selection. */
 function copyText(text) {
@@ -27,7 +29,7 @@ function copyText(text) {
 
 /** A picked image file as JPEG bytes of at most `maxBytes`, its longer side at most `side`
  *  pixels, or cropped to a centred square of `side` with `square`: smaller and rougher until
- *  it fits, or null if even the smallest does not. As chat makes its images. */
+ *  it fits, or null if even the smallest does not. */
 async function encodeJpeg(file, { side, maxBytes, square = false, minSide = Math.min(side, 48) }) {
   const bitmap = await createImageBitmap(file);
   const longer = Math.max(bitmap.width, bitmap.height), shorter = Math.min(bitmap.width, bitmap.height);
@@ -52,20 +54,19 @@ async function encodeJpeg(file, { side, maxBytes, square = false, minSide = Math
   }
 }
 
-/** An object URL for JPEG bytes given in hex, made once per picture. */
+/** An object URL for JPEG bytes. */
+const jpegUrl = (jpeg) => URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
+/** The same, made once per `key`, which names those bytes for good; null for none. */
 const pictureUrls = new Map();
-function pictureUrl(hex) {
-  if (!hex) return null;
-  let url = pictureUrls.get(hex);
-  if (!url) {
-    url = URL.createObjectURL(new Blob([fromHex(hex)], { type: "image/jpeg" }));
-    pictureUrls.set(hex, url);
-  }
-  return url;
+function pictureUrl(key, jpeg) {
+  if (!jpeg?.length) return null;
+  if (!pictureUrls.has(key)) pictureUrls.set(key, jpegUrl(jpeg));
+  return pictureUrls.get(key);
 }
 
-/** A small round picture of a persona, or nothing when it has none. */
-const avatar = (hex, cls = "avatar-sm") => (hex ? el("img", { className: cls, src: pictureUrl(hex), alt: "" }) : "");
+/** A small round picture of a persona's profile, or nothing when it has none. */
+const avatar = (profile, cls = "avatar-sm") => (profile?.picture
+  ? el("img", { className: cls, src: pictureUrl(profile.hash, profile.picture), alt: "" }) : "");
 
 /** The header's line saying who this node is: its persona's nick and picture, or, with no
  *  nick, the start of its id and where a nick comes from. */
@@ -74,5 +75,5 @@ function drawWho(id, profile) {
   const who = profile?.nick
     ? `you are ${profile.nick}`
     : `you are ${short(id)} · no nick: set one in the Persona app`;
-  $("who").replaceChildren(avatar(profile?.picture), who);
+  $("who").replaceChildren(avatar(profile), who);
 }

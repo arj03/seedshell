@@ -207,12 +207,14 @@ blob (BLOBSTORE.md): `[n u8][nick, UTF-8][picture, a JPEG or nothing]`.
 Under the `persona` protocol, by the transport's request and reply, beside threadstore's and
 blobstore's for the profiles; anyone linked may ask, since a log and a profile hold nothing
 private. The logs cannot be threadstore's, which checks every root by the key a log gives,
-so they have two frames of their own:
+so they have two messages of their own. Every frame is a message in JSON with bytes
+(`toJson`, guest-lib/base.js) that names its part by its key, threadstore's
+`{ threadstore: frame }` and blobstore's `{ blobs: frame }` among them:
 
 ```
-ASK       [0x30][id 32, zero: the asked node's own][from u32]
-          → [0] nothing known | [1][id 32][from u32][n u16] n × [length u32][record]
-PUSH      [0x31][id 32][from u32][n u16] n × [length u32][record]     one-way: a rotation
+{ ask: { id, from } }                 id 32 bytes, zero: the asked node's own
+  → {} nothing known | { id, from, records: [record bytes] }
+{ push: { id, from, records } }       one-way: a rotation
 ```
 
 - **Each peer newly linked** is asked for this node's own log, to catch up or learn it moved
@@ -232,12 +234,11 @@ In the bundle's own `fs` scope:
 | --- | --- |
 | `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
 | `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
-| `version` | `[n u32]`: moves whenever a record is learned |
 | `t.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
 | `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
 
 A `hold.` receipt is written each time the view asks who keeps this node's persona: every
-linked peer is asked for the log's last record (`ASK`) and what it holds of the profiles
+linked peer is asked for the log's last record (`ask`) and what it holds of the profiles
 (threadstore's `LIST`). A
 receipt shows a peer offline as of when it last answered, and goes after 30 days, so a peer
 gone for good stops counting. It is evidence of at least the record it named, not that no
@@ -245,14 +246,15 @@ newer one exists elsewhere.
 
 ## The service
 
-Other apps ask at `onApp`, in JSON with keys and ids in hex. Reads only:
+Other apps ask at `onApp`, in JSON with ids and peer keys in hex, and node keys and pictures
+as their bytes (`toJson`, guest-lib/base.js). Reads only:
 
 | Call | Answer |
 | --- | --- |
 | `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch |
 | `admit(id, epoch)` | true if that epoch is its current one, false if not, null if its log is not held here |
 | `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
-| `version()` | a count that moves whenever this node learns a record |
+| `version()` | a count that moves whenever this node learns a record; it starts anywhere when persona starts |
 | `fetch(id?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and answers the current key |
 | `keys(id)` | every node key the persona has had, by epoch |
 | `names()` | each persona's current node key with its nick |

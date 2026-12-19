@@ -2,7 +2,7 @@
   "app": "circles",
   "api": 3,
   "name": "Circles",
-  "version": "v3",
+  "version": "v4",
   "description": "shared members: circles kept in threadstore lanes, which other apps on the node ask about",
   "protocols": ["circles"],
   "services": ["circles"],

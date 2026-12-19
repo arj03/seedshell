@@ -4,17 +4,18 @@
 // by its hash, such as a signed post, is what makes it worth fetching: a blob is kept only when
 // its bytes hash to the hash asked for.
 //
-//   const blobs = Blobs.open({ protocol, mayRead(peer, context), cacheBytes });
+//   const blobs = Blobs.open({ send(peer, frame, reply), mayRead(peer, context), cacheBytes });
 //   blobs.keep(context, hash, bytes, pinned)   keep it for `context`, if the bytes are its
 //   blobs.get(context, hash)                   the bytes, when held for `context`, or null
 //   blobs.pin(context, hash, pinned)           hold it for good, or let it go to the cache
 //   blobs.drop(context, hash)                  `context` holds it no longer
 //   blobs.fetch(peers, context, hashes, { pinned })   those held, and the rest from peers
 //   blobs.ask(peer, context, hashes)           what one peer serves, checked and not kept
-//   blobs.onFrame(peer, frame)                 a peer's request: the reply, or false
+//   blobs.onFrame(peer, frame)                 a peer's request: the reply
 //
-// One request, under the app's protocol beside whatever else it speaks:
-//   BLOBS  [0x10][context length u8][context][n u16] n × [hash 32] → n × [length u32][bytes]
+// `send` is the app's: how a frame reaches a peer, and how the app tells its frames apart
+// from whatever else it speaks. One request:
+//   BLOBS  [context length u8][context][n u16] n × [hash 32] → n × [length u32][bytes]
 // A blob not held for the context, or that the peer may not read, is answered as empty.
 //
 //   x.<hash>               the bytes
@@ -24,9 +25,9 @@
 const Blobs = (() => {
   "use strict";
 
-  const BLOBS = 0x10, MAX_ANSWER = 1 << 20;
+  const MAX_ANSWER = 1 << 20;
 
-  function open({ protocol, mayRead = () => true, cacheBytes = 20 * 1024 * 1024, now = () => Date.now() }) {
+  function open({ send, mayRead = () => true, cacheBytes = 20 * 1024 * 1024, now = () => Date.now() }) {
     const data = (hash) => "x." + toHex(hash);
     const mark = (hash, context) => `xc.${toHex(hash)}.${context.length ? toHex(context) : "_"}`;
     let cache = null;              // hash (hex) -> { at, size }, and `bytes`, their total
@@ -104,9 +105,8 @@ const Blobs = (() => {
     }
 
     async function onFrame(peer, frame) {
-      if (frame[0] !== BLOBS) return false;
       try {
-        const r = new Reader(frame.subarray(1)), context = r.bytes(r.u8()), parts = [];
+        const r = new Reader(frame), context = r.bytes(r.u8()), parts = [];
         let may = false, size = 0;
         try { may = !!(await mayRead(peer, context)); } catch {}
         for (let n = r.u16(); n > 0; n--) {
@@ -125,7 +125,7 @@ const Blobs = (() => {
     async function ask(peer, context, hashes) {
       const out = new Map();
       try {
-        const got = await netSend(peer, protocol, concat([u8(BLOBS), u8(context.length), context, u16(hashes.length), ...hashes]), true);
+        const got = await send(peer, concat([u8(context.length), context, u16(hashes.length), ...hashes]), true);
         const r = new Reader(got.subarray(1));
         for (const hash of got[0] === 1 ? hashes : []) {
           const bytes = r.bytes(r.u32()).slice();
@@ -160,5 +160,5 @@ const Blobs = (() => {
     return { keep, get, pin, drop, fetch, ask, onFrame };
   }
 
-  return { open, BLOBS };
+  return { open };
 })();

@@ -10,13 +10,8 @@
 const PIPE_PROTO = APP.protocols[0];
 
 /** A wire frame is `[room 32][body]`. The pipe reads only the room; the body is the view's.
- *
- *  A view's call is `[ask u8][…]`: */
-const ASK_CAST = 1;      // [frame]          to every linked member of the frame's room
-const ASK_TELL = 2;      // [to 32][frame]   to one member of the frame's room
-
-/** Renders for the view. Type 0 is the context (context.js). */
-const RENDER_FRAME = 1;  // [from 32][frame]   a peer's frame
+ *  The view hands it `{ room, body }`, to cast to every linked member of the room, or
+ *  `{ room, to, body }`, to tell one member, ids in hex. */
 
 /** A frame's room id, in hex. */
 function roomOf(frame) {
@@ -29,23 +24,21 @@ function fromMember(caller, frame) {
   return frame.length >= 32 && inRoom(roomOf(frame), toHex(caller));
 }
 
-/** Pass a member's frame to the view as `[1][from 32][frame]`; drop anyone else's. */
+/** Pass a member's frame to the view as `{ type: "frame", from, room, body }`; drop anyone
+ *  else's. */
 function pipePeer(caller, frame) {
-  return fromMember(caller, frame) ? concat([[RENDER_FRAME], caller, frame]) : EMPTY;
+  if (!fromMember(caller, frame)) return null;
+  return { type: "frame", from: toHex(caller), room: roomOf(frame), body: frame.subarray(32) };
 }
 
 /** A call from the view: cast to every linked member of the frame's room, or tell one
  *  member. Fire-and-forget; send failures to individual peers are ignored. */
-async function pipeView(ask) {
-  const rest = ask.subarray(1);
-  if (ask[0] === ASK_CAST && rest.length >= 32) {
-    await Promise.all(linkedIn(roomOf(rest)).map((p) => netSend(fromHex(p), PIPE_PROTO, rest).catch(() => {})));
-  }
-  if (ask[0] === ASK_TELL && rest.length >= 64) {
-    const to = rest.subarray(0, 32), frame = rest.subarray(32);
-    if (inRoom(roomOf(frame), toHex(to))) await netSend(to, PIPE_PROTO, frame).catch(() => {});
-  }
-  return EMPTY;
+async function pipeView({ room, to, body }) {
+  if (!rooms.has(room) || !(body instanceof Uint8Array)) return null;
+  const frame = concat([fromHex(room), body]);
+  const peers = to === undefined ? linkedIn(room) : inRoom(room, to) ? [to] : [];
+  await Promise.all(peers.map((p) => netSend(fromHex(p), PIPE_PROTO, frame).catch(() => {})));
+  return null;
 }
 
 guest.peer = pipePeer;

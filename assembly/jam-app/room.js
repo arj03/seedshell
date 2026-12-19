@@ -7,7 +7,7 @@
 // given by assembly/view-lib/app.js and a head by node/shell.mjs:
 //   app.cast(room, ...)            a frame to every linked member of a room
 //   app.tell(room, to, ...)        a frame to one member of it
-//   app.call([3], bytes)           hash: what a block of these bytes is called, answered
+//   app.call({ hash: bytes })      what a block of these bytes is called, answered { id }
 // The guest is guest-lib/room-pipe.js, and what jam's guest.js adds to it.
 //
 // A FRAME names its room, which is the pipe's to read, and then is [type u8][body]. One
@@ -55,7 +55,6 @@
 // (FIND), a page at a time, and picks a title out of it (PICK). The node that has the file
 // cuts it as any added file is cut, and puts it in the room's list as a track of its own,
 // under the id the picker chose, which is how the picker knows it when it comes.
-const ASK_HASH = 3;
 const DOC = 1, WANT = 2, NACK = 3, BLOCK = 4, FIND = 5, FOUND = 6, PICK = 7, MISS = 8;
 
 /** The largest file taken. */
@@ -110,7 +109,7 @@ const tellDoc = (room, to, doc) => tellJson(room, to, DOC, doc);
 
 /** What a block of `bytes` is called. Our guest's to say, so the program in front of it and
  *  the guest never name one block two ways. */
-const hashOf = (bytes) => app.call([ASK_HASH], bytes).then(toHex);
+const hashOf = (bytes) => app.call({ hash: bytes }).then((a) => toHex(a.id));
 
 // ── who, and where ──────────────────────────────────────────────────────
 // All of it the shell's, heard in the context: this node's key and nick, who is linked, and

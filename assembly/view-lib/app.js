@@ -6,11 +6,11 @@
 //
 //   app.ready()                    the view is listening; the context arrives first, then
 //                                  anything that came in while it loaded
-//   app.call(...parts)             send bytes to the guest; returns a promise of its answer
-//   app.onRender(fn)               fn(bytes): renders not handled below
-//   app.onContext(fn)              fn(ctx): the node's context (render type 0)
+//   app.call(msg)                  ask the guest: a promise of its answer, or null for none
+//   app.on(type, fn)               fn(msg): a render `{ type, ... }` from the guest
+//   app.onContext(fn)              fn(ctx): the node's context
 //   app.onBoot(fn)                 fn(note): the note this app kept with the seed the node
-//                                  booted from (render type 255); at once if already heard
+//                                  booted from, as bytes; at once if already heard
 //   app.conv({ room } | { to })    which conversation is open (ids in hex), or none; calls
 //                                  started from the shell's call bar go there
 //   app.contact(peer)              ask the shell to make a known peer a contact
@@ -24,11 +24,14 @@
 //
 // The view side of guest-lib/room-pipe.js:
 //
-//   app.cast(room, ...parts)       send a frame to every linked member of a room
+//   app.cast(room, ...parts)       send a frame, the parts joined, to every linked member
+//                                  of a room
 //   app.tell(room, to, ...parts)   send a frame to one member
 //   app.onFrame(fn)                fn(from, room, body): a frame from a member of `room`
 //
-// Rooms and peers are identified by id in hex, as in the context.
+// Rooms and peers are identified by id in hex, as in the context. Between the view and the
+// guest a message is an object, as JSON in which any value may be bytes (`toJson`, as
+// guest-lib/base.js has it).
 
 function toHex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -44,19 +47,30 @@ function concat(...parts) {
   return out;
 }
 
-const app = (() => {
-  /** Render types defined by guest-lib: the context, a room-pipe frame
-   *  `[from 32][room 32][body]`, and the boot note. Other types (2 to 254) are the app's own. */
-  const RENDER_CONTEXT = 0, RENDER_FRAME = 1, RENDER_BOOT = 255;
-  /** room-pipe.js's calls: cast `[frame]` and tell `[to 32][frame]`, frame = `[room 32][body]`. */
-  const ASK_CAST = 1, ASK_TELL = 2;
+/** UTF-8 JSON to and from bytes, where a value may be bytes: a Uint8Array goes as
+ *  `{ $bytes: [offset, length] }` into a tail after one 0 byte, which JSON text never holds. */
+function toJson(v) {
+  const tail = [];
+  let n = 0;
+  const json = JSON.stringify(v, (k, x) => (x instanceof Uint8Array
+    ? (tail.push(x), { $bytes: [(n += x.length) - x.length, x.length] }) : x));
+  const text = new TextEncoder().encode(json);
+  return tail.length ? concat(text, [0], ...tail) : text;
+}
+function fromJson(b) {
+  const z = b.indexOf(0), tail = b.subarray(z + 1);
+  return JSON.parse(new TextDecoder().decode(z < 0 ? b : b.subarray(0, z)), (k, x) =>
+    (x && Array.isArray(x.$bytes) ? tail.subarray(x.$bytes[0], x.$bytes[0] + x.$bytes[1]) : x));
+}
 
-  const dec = new TextDecoder();
+const app = (() => {
   const bytesOf = (v) => (v instanceof Uint8Array ? v : new Uint8Array(v));
   const post = (msg) => window.parent.postMessage(msg, "*");
+  /** A message the guest sent: an object, or null for nothing. */
+  const read = (b) => (b.length === 0 ? null : fromJson(b));
 
-  /** Listeners. Context and frame renders go to their own listener, the rest to `render`. */
-  const heard = { render: null, context: null, frame: null, boot: null };
+  /** Listeners: renders by their type. */
+  const heard = { types: new Map(), context: null, boot: null };
   /** The last context, for `nameOf`. */
   let ctx = null;
   /** The boot note, once heard. It says how the node is now, not what just happened, so a
@@ -68,10 +82,10 @@ const app = (() => {
   /** Pending `keys` asks by id. */
   const keyAsks = new Map();
 
-  /** Send the concatenated parts to the guest's `ui` op. The shell answers every call, so
-   *  the promise always settles: with the guest's answer (possibly empty), or its error. */
-  function call(...parts) {
-    const bytes = concat(...parts);
+  /** Send a message to the guest's `ui` op. The shell answers every call, so the promise
+   *  always settles: with the guest's answer, or its error. */
+  function call(msg) {
+    const bytes = toJson(msg);
     return new Promise((resolve, reject) => {
       const id = nextCall++;
       calls.set(id, { resolve, reject });
@@ -88,7 +102,7 @@ const app = (() => {
       if (!waiting) return;
       calls.delete(msg.id);
       if (msg.payload === undefined) waiting.reject(new Error(String(msg.error ?? "the app's guest did not answer")));
-      else waiting.resolve(bytesOf(msg.payload));
+      else waiting.resolve(read(bytesOf(msg.payload)));
       return;
     }
     if (msg.type === "keys") {
@@ -100,22 +114,20 @@ const app = (() => {
       return;
     }
     if (msg.type !== "render") return;
-    const p = bytesOf(msg.payload);
-    if (p[0] === RENDER_CONTEXT) {
-      ctx = JSON.parse(dec.decode(p.subarray(1)));
+    const m = read(bytesOf(msg.payload));
+    if (m?.type === "context") {
+      ctx = m;
       heard.context?.(ctx);
-    } else if (p[0] === RENDER_BOOT) {
-      bootNote = p.subarray(1);
+    } else if (m?.type === "boot") {
+      bootNote = m.note;
       heard.boot?.(bootNote);
-    } else if (p[0] === RENDER_FRAME && p.length >= 65 && heard.frame) {
-      heard.frame(toHex(p.subarray(1, 33)), toHex(p.subarray(33, 65)), p.subarray(65));
-    } else if (heard.render) heard.render(p);
+    } else if (m) heard.types.get(m.type)?.(m);
   });
 
   return {
     ready: () => post({ type: "ready" }),
     call,
-    onRender: (fn) => { heard.render = fn; },
+    on: (type, fn) => { heard.types.set(type, fn); },
     onContext: (fn) => { heard.context = fn; },
     onBoot: (fn) => { heard.boot = fn; if (bootNote) fn(bootNote); },
     conv: (open = {}) => post({ type: "conv", room: open.room, to: open.to }),
@@ -129,8 +141,8 @@ const app = (() => {
     boot: (seed, note = new Uint8Array(0)) =>
       post({ type: "boot", seed: seed === null ? null : bytesOf(seed), note: bytesOf(note) }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.
-    cast: (room, ...parts) => { call([ASK_CAST], fromHex(room), ...parts).catch(() => {}); },
-    tell: (room, to, ...parts) => { call([ASK_TELL], fromHex(to), fromHex(room), ...parts).catch(() => {}); },
-    onFrame: (fn) => { heard.frame = fn; },
+    cast: (room, ...parts) => { call({ room, body: concat(...parts) }).catch(() => {}); },
+    tell: (room, to, ...parts) => { call({ room, to, body: concat(...parts) }).catch(() => {}); },
+    onFrame: (fn) => { heard.types.set("frame", (m) => fn(m.from, m.room, m.body)); },
   };
 })();

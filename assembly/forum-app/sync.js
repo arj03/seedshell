@@ -1,7 +1,7 @@
 // Forum's sync: the stores, which threads of a space this node takes, and catching up with
 // the members linked: their posts, then the bodies those name.
 
-const FORUM = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "forum";
+const FORUM = APP.protocols[0];
 
 /** How many of each member's newest threads in a space are taken, and at each page back, until
  *  all are asked for; and how many updates of a member's log are read, first and at each page
@@ -22,7 +22,7 @@ async function keeping() {
 const keepsAll = async (ctx) => ctx[0] === CIRCLE && (await keeping());
 
 const store = Threadstore.open({
-  protocol: FORUM,
+  send: sendAs(FORUM, "threadstore"),
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
   accepts: (author, ctx) => accepts(author, ctx),
@@ -30,7 +30,7 @@ const store = Threadstore.open({
   onPush: (peer, ctx, threads) => taken(peer, ctx, threads),
 });
 /** Bodies and images: blobs of a space, served to whoever may read it. */
-const blobs = Blobs.open({ protocol: FORUM, mayRead: (peer, ctx) => mayRead(peer, ctx) });
+const blobs = Blobs.open({ send: sendAs(FORUM, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
 
 /** A circle's members, by context in hex, as of the circles service's version. */
 const circleMembers = new Map();

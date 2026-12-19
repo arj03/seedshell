@@ -188,8 +188,8 @@ since who is in depends on every post.
 | --- | --- | --- |
 | threadstore's `READ`, `LIST` and `OLDER` on a circle's lanes, and blobstore's `BLOBS` for their bodies | as in threadstore and blobstore | members of that circle only, judged on the key the transport authenticated |
 | a push, one-way | the circle's thread has something new | sent to that circle's members, and to whom an accept lets in |
-| a knock, one-way: `[0x20][knock]` | kept for the view by a member of the circle, when it is fresh and from its joiner or a member | sent by the joiner, and by a member asked for the knocks it holds |
-| a knock ask, one-way: `[0x21][knock id 32 ..]` | the knocks held for each circle both are in, but those named, as knocks | sent to each peer linked, after catching up with it, naming the knocks held |
+| a knock, one-way: `{ knock }` | kept for the view by a member of the circle, when it is fresh and from its joiner or a member | sent by the joiner, and by a member asked for the knocks it holds |
+| a knock ask, one-way: `{ knocks: [knock id hex] }` | the knocks held for each circle both are in, but those named, as knocks | sent to each peer linked, after catching up with it, naming the knocks held |
 
 **A node catches up by asking what it may read.** When it links to a peer, it asks which lanes
 it may read, in every context, and syncs each circle where the peer's log or a lane of it goes

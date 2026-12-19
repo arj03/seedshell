@@ -37,6 +37,11 @@ export const friendlyRoom = (name) => name.replace(/-[0-9a-f]{32}$/, "") || name
 /** How long a dial waits for a link before giving up. The transport may answer sooner. */
 const DIAL_MS = 10_000;
 
+/** How long a peer's answer to a request is waited for (the transport's `requestTimeoutMs`):
+ *  less than the 5 s a call of a guest may take, so a peer that never answers costs the app
+ *  that answer, and not the call. */
+export const REQUEST_MS = 4000;
+
 const EMPTY = new Uint8Array(0);
 
 export class Peers {

@@ -10,9 +10,8 @@
 //   app.ready()                    this view is listening
 //   app.conv({ room })             the room open, which a call is then with
 //   app.onContext                  the node's context
-//   app.onFrame                    a peer's frame, from someone in its room
-//   app.onRender                   [2][from 32][room 32][id 32][bytes]: a peer's block,
-//                                  under the id our guest gave it
+//   app.onFrame                    a peer's frame, from someone in its room; a block comes
+//                                  as [4][id 32][bytes], under the id our guest gave it
 //
 // PLAYING is the room's, and listening is each node's own. `play` says which track, from
 // where, and whether it is running. A node that has tuned in asks for the piece the room
@@ -24,8 +23,6 @@
 // A LIBRARY is a member's, and this view is how a person looks through one: it asks for the
 // titles that match what was typed (FIND), shows the ones it is told of (FOUND), and asks
 // for one to be put in the room's list (PICK), to be played like any other track.
-const RENDER_BLOCK = 2;
-
 /** How far ahead of where it is sounding a node keeps its track decoded, in seconds. */
 const AHEAD_S = 8;
 /** The least of its track a node holds ahead of the room before it starts sounding, in
@@ -1223,7 +1220,9 @@ function onFrame(from, id, frame) {
   const room = rooms.get(id);
   if (!room || frame.length < 1) return;
   const body = frame.subarray(1);
-  if (frame[0] === NACK) onNack(room, from, idsOf(body));
+  if (frame[0] === BLOCK && body.length >= 32) {
+    onBlock(from, toHex(body.subarray(0, 32)), body.subarray(32));
+  } else if (frame[0] === NACK) onNack(room, from, idsOf(body));
   else if (frame[0] === FOUND) onFound(room, from, jsonOf(body));
   else if (frame[0] === MISS) onMiss(room, from, jsonOf(body));
   else memberFrame(room, from, frame);
@@ -1231,9 +1230,6 @@ function onFrame(from, id, frame) {
 
 app.onContext(onContext);
 app.onFrame(onFrame);
-app.onRender((p) => {
-  if (p[0] === RENDER_BLOCK && p.length >= 97) onBlock(toHex(p.subarray(1, 33)), toHex(p.subarray(65, 97)), p.subarray(97));
-});
 
 // ── what the user does ──────────────────────────────────────────────────
 form.addEventListener("submit", (e) => {

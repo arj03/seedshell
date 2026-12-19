@@ -35,9 +35,10 @@
 // [2][circle 32][joiner 32][epoch u32][expires u32][nonce 16][proof 32], then the joiner's
 // hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 121 bytes, `expires` in
 // Unix seconds and the proof H("circles-code-v1\0" ‖ secret ‖ joiner). Its id is SHA-256 of
-// the 121. Under this app's protocol, one-way, a knock travels to members as [0x20][knock],
-// and [0x21][knock id ..] asks a peer for the knocks it holds for the circles the asker is in,
-// but those named, which it sends as knocks.
+// the 121. Under this app's protocol, beside threadstore's and blobstore's frames (`peerJson`,
+// base.js), one-way, a knock travels to members as { knock }, and { knocks: [knock id hex] }
+// asks a peer for the knocks it holds for the circles the asker is in, but those named,
+// which it sends as knocks.
 //
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
 //   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
@@ -54,22 +55,22 @@
 // else. A keeper (node/keeper.mjs), a member that stores, is a peer that always has the
 // answer.
 
-const CIRCLES = APP.protocols && APP.protocols[0] ? APP.protocols[0] : "circles";
+const CIRCLES = APP.protocols[0];
 const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, UNBAN = 4;
 const OWNER_LIST = 3;
-const KNOCK_FRAME = 0x20, KNOCKS_ASK = 0x21, KNOCK_BODY = 121, KNOCK_SIG = 3373, ED = 32;
+const KNOCK_BODY = 121, KNOCK_SIG = 3373, ED = 32;
 const KNOCK_TTL = 7 * 24 * 3600;  // seconds
 const MAX_KNOCKS = 32, SECRET = 16;
 const DOMAIN_KNOCK = utf8Encode("circles-knock-v2\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
 const OWNER = 2, ADMIN = 1;
 const store = Threadstore.open({
-  protocol: CIRCLES,
+  send: sendAs(CIRCLES, "threadstore"),
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
   keeps: () => true,
   onPush: (peer, ctx) => taken(peer, ctx),
 });
-const blobs = Blobs.open({ protocol: CIRCLES, mayRead: (peer, ctx) => mayRead(peer, ctx) });
+const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
 // Threadstore keeps under t., tl., tc. and d., blobstore under x., xc. and xu.; beside them:
@@ -484,6 +485,9 @@ async function heldKnocks(h, state) {
   return out;
 }
 
+/** How this app's own messages go to a peer: a knock, as its bytes, and an ask for knocks. */
+const sendKnock = sendAs(CIRCLES, "knock"), sendKnocksAsk = sendAs(CIRCLES, "knocks");
+
 /** Hand `peer` the knocks held here for the circles both are in, but those in `skip` (hex). */
 async function handKnocks(peer, skip) {
   await loadIndex();
@@ -492,7 +496,7 @@ async function handKnocks(peer, skip) {
     const state = await circleState(fromHex(h));
     if (!state.members.has(me) || !state.members.has(toHex(them))) continue;
     for (const { k } of await heldKnocks(h, state)) {
-      if (!skip.has(toHex(k.id))) await netSend(peer, CIRCLES, concat([u8(KNOCK_FRAME), k.bytes])).catch(() => {});
+      if (!skip.has(toHex(k.id))) await sendKnock(peer, k.bytes).catch(() => {});
     }
   }
 }
@@ -500,8 +504,8 @@ async function handKnocks(peer, skip) {
 /** Ask `peers` for the knocks they hold for the circles this node is in, naming those held
  *  here, which they do not send again. */
 async function askKnocks(peers) {
-  const frame = concat([u8(KNOCKS_ASK), ...(await fs.list("k.")).map((key) => fromHex(key.slice(-64)))]);
-  await Promise.all(peers.map((p) => netSend(p, CIRCLES, frame).catch(() => {})));
+  const held = (await fs.list("k.")).map((key) => key.slice(-64));
+  await Promise.all(peers.map((p) => sendKnocksAsk(p, held).catch(() => {})));
 }
 
 /** This node's own knock on circle `h`, while it is fresh; dropped once it expires. */
@@ -520,7 +524,7 @@ async function knockAt(peers) {
     const h = key.slice(2);
     if (circles.has(h) && (await circleState(fromHex(h))).members.has(me)) { await fs.delete(key); continue; }
     const k = await waiting(h);
-    if (k) await Promise.all(peers.map((p) => netSend(p, CIRCLES, concat([u8(KNOCK_FRAME), k.bytes])).catch(() => {})));
+    if (k) await Promise.all(peers.map((p) => sendKnock(p, k.bytes).catch(() => {})));
   }
 }
 
@@ -561,7 +565,7 @@ async function createCircle(name) {
 async function knock(circle, secret, ttl) {
   const bytes = await makeKnock(circle, secret, ttl);
   await fs.put("j." + toHex(circle), bytes);
-  await Promise.all(linked().map((p) => netSend(p, CIRCLES, concat([u8(KNOCK_FRAME), bytes])).catch(() => {})));
+  await Promise.all(linked().map((p) => sendKnock(p, bytes).catch(() => {})));
 }
 
 /** Publish posts in this node's own lane of `circle`, and tell the members. A post extends
@@ -688,13 +692,13 @@ async function snapshot() {
   return out;
 }
 
-/** A render of the state, type 2: type 0 is the context and 1 a room-pipe frame (view-lib). */
-const render = async () => concat([Uint8Array.of(2), toJson(await snapshot())]);
+/** A render of the state, `{ type: "state", ... }`. */
+const render = async () => ({ type: "state", ...(await snapshot()) });
 
 const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
 
-/** The view's calls, each answered with the state it draws, after the change or the error. */
-guest.view = async (bytes) => answerView(bytes, async (ask) => {
+/** A change the view asks for, or a catch-up; `state` is neither. */
+async function act(ask) {
   await loadIndex();
   const known = () => {
     if (!isId(ask.circle) || !circles.has(ask.circle)) throw new Error("circles: not a circle this node knows");
@@ -717,17 +721,18 @@ guest.view = async (bytes) => answerView(bytes, async (ask) => {
     if (ask.on) { excluded.add(k); await fs.put("e." + k, new Uint8Array(0)); }
     else { excluded.delete(k); await fs.delete("e." + k); }
     changed();
-  } else if (ask.op === "profiles") {
-    // The members' persona profiles, nick and picture, for the view to draw them by.
-    const ids = Array.isArray(ask.ids) ? ask.ids.filter(isId).slice(0, 256) : [];
-    try { return { profiles: fromJson(await host.call("persona", toJson({ op: "profiles", ids }))) }; }
-    catch { return { profiles: {} }; }
   } else if (ask.op === "refresh" || ask.op === "keep") {
     // `keep` is a keeper's call, made by its script: the same catch-up, from every linked peer.
     await sync(linked());
     await askKnocks(linked());
   }
-}, async () => ({ state: await snapshot() }));
+}
+
+/** The view's calls: `profiles`, the personas' nicks and pictures, or one answered with the
+ *  state the view draws, after the change or the error. */
+guest.view = async (request) => (request.op === "profiles"
+  ? await answerView(request, async ({ ids }) => ({ profiles: await store.names.profiles(ids) }))
+  : { ...(await answerView(request, act)), state: await snapshot() });
 
 guest.defer = true;
 
@@ -747,15 +752,16 @@ guest.context = async (ctx, met) => {
  *  request is answered with its reply; a knock kept, or a push that changed a circle, is a
  *  render for the view. */
 guest.peer = async (caller, frame) => {
-  if (frame[0] === KNOCKS_ASK && frame.length % 32 === 1) {
-    const skip = new Set();
-    for (let o = 1; o < frame.length; o += 32) skip.add(toHex(frame.subarray(o, o + 32)));
-    return (await handKnocks(caller, skip).catch(() => {}), EMPTY);
+  const m = peerJson(frame);
+  if (Array.isArray(m?.knocks)) {
+    await handKnocks(caller, new Set(m.knocks)).catch(() => {});
+    return null;
   }
-  if (frame.length && frame[0] === KNOCK_FRAME) return (await takeKnock(caller, frame.subarray(1)).catch(() => false)) ? await render() : EMPTY;
-  const blob = await blobs.onFrame(caller, frame);
-  if (blob !== false) return blob;
-  const r = await store.onFrame(caller, frame);
+  if (m?.knock) {
+    return (await takeKnock(caller, m.knock).catch(() => false)) ? await render() : null;
+  }
+  if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
+  const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
   if (r instanceof Uint8Array) return r;
   return r && r.changed ? await render() : EMPTY;
 };

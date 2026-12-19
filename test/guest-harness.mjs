@@ -128,20 +128,21 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
   };
   const { Threadstore, Blobs } = (patch ? drivers(patch) : plain)(host, ...prelude, netSend);
   const self = { name, key: kp.publicKey, fs: store, host, Threadstore, Blobs, calls: () => calls, verifies: () => verifies };
+  const send = (peer, frame, reply) => netSend(peer, app, frame, reply);
   self.open = (more = {}) => Threadstore.open({
-    protocol: app,
+    send,
     mayRead: mayRead ? (peer, author, context) => mayRead(self, peer, author, context) : undefined,
     names: (names ?? ownKeys(net))(self),
     ...options,
     ...more,
   });
   self.store = self.open();
-  self.blobs = Blobs.open({ protocol: app, mayRead: mayRead ? (peer, context) => mayRead(self, peer, null, context) : undefined, ...blobs });
+  // An app names whose a frame is; here blobstore's are told by a first byte of 0xff.
+  const sendBlobs = (peer, frame, reply) => send(peer, Uint8Array.from([0xff, ...frame]), reply);
+  self.blobs = Blobs.open({ send: sendBlobs, mayRead: mayRead ? (peer, context) => mayRead(self, peer, null, context) : undefined, ...blobs });
   /** A peer's frame, as an app answers it: blobstore's request, else threadstore's. */
-  self.onFrame = async (peer, frame) => {
-    const blob = await self.blobs.onFrame(peer, frame);
-    return blob === false ? await self.store.onFrame(peer, frame) : blob;
-  };
+  self.onFrame = async (peer, frame) => (frame[0] === 0xff
+    ? await self.blobs.onFrame(peer, frame.subarray(1)) : await self.store.onFrame(peer, frame));
   net.add(self);
   return self;
 }

@@ -117,7 +117,7 @@ test("a blob pinned nowhere is in a cache of those kept last, and the oldest go 
   await n.blobs.keep(CTX, x.hash, x.bytes);
   assert.equal(await has(b), true, "back in the cache as kept now");
   // The cache is read again from storage after a restart.
-  n.blobs = n.Blobs.open({ protocol: "forum", cacheBytes: 3000, now: () => clock });
+  n.blobs = n.Blobs.open({ cacheBytes: 3000, now: () => clock });
   clock += 1000;
   const y = kb(10);
   await n.blobs.keep(CTX, y.hash, y.bytes);
@@ -148,9 +148,9 @@ test("a context that drops a blob holds it no longer, and it goes once none does
   assert.deepEqual(n.fs.list("forum.x"), [], "nothing of it is left");
 });
 
-test("a malformed request gets nothing, and a frame not its own is left to the app", async () => {
+test("a malformed request gets nothing", async () => {
   const net = network();
   const n = node(net, { name: "n" });
-  assert.deepEqual(await n.blobs.onFrame(n.key, Uint8Array.of(0x10, 5, 1)), new Uint8Array(0));
-  assert.equal(await n.blobs.onFrame(n.key, Uint8Array.of(1, 0)), false);
+  assert.deepEqual(await n.blobs.onFrame(n.key, Uint8Array.of(5, 1)), new Uint8Array(0));
+  assert.deepEqual(await n.blobs.onFrame(n.key, "no bytes"), new Uint8Array(0));
 });

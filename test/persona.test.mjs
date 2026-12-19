@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
+import { toJson, fromJson } from "../node/json.mjs";
 import { PersonaPhrase as P, keysWith, bootFrom } from "./persona-seed.mjs";
 
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -28,19 +29,20 @@ async function personaNode(name, root, epoch) {
   return n;
 }
 /** The view's call for where this node stands. */
-const status = async (n) => JSON.parse(text(await n.ui("persona", new TextEncoder().encode(JSON.stringify({ op: "status" })))));
-/** The guest's answer to `boot`: a render for the view, [2][status]. */
+const status = async (n) => fromJson(await n.ui("persona", toJson({ op: "status" })));
+/** The guest's answer to `boot`: a render for the view, `{ type: "status", ... }`. */
 const rendered = (r) => {
-  assert.equal(r[0], 2);
-  return JSON.parse(text(r.subarray(1)));
+  const s = fromJson(r);
+  assert.equal(s.type, "status");
+  return s;
 };
 /** The `boot` op again, as the shell sends it when it installs the app again. */
 const boot = async (n, note) => rendered(await n.op("persona", "boot", note));
 /** A call of the persona service, as threadstore's names make it: JSON, keys and ids in hex. */
-const ask = async (n, request) => JSON.parse(text(await n.op("probe", "ask", new TextEncoder().encode(JSON.stringify(request)))));
+const ask = async (n, request) => fromJson(await n.op("probe", "ask", toJson(request)));
 const keyOf = async (n, id, epoch = null) => {
   const k = await ask(n, { op: "keyOf", id: hex(id), epoch });
-  return k ? { epoch: k.epoch, ed: k.key.slice(0, 64) } : null;
+  return k ? { epoch: k.epoch, ed: hex(k.key.subarray(0, 32)) } : null;
 };
 const idOf = (n, key) => ask(n, { op: "idOf", peer: hex(key) });
 const admit = (n, id, epoch) => ask(n, { op: "admit", id: hex(id), epoch });
@@ -115,7 +117,7 @@ test("a node booted from no phrase is a persona of its own key; a key two person
   await plain.context();
   await asker.context();
   const got = await ask(asker, { op: "fetch", peer: plain.me });
-  assert.deepEqual([got.epoch, got.key.slice(0, 64)], [0, plain.me]);
+  assert.deepEqual([got.epoch, hex(got.key.subarray(0, 32))], [0, plain.me]);
   const id = await idOf(asker, plain.key);
   assert.ok(id, "the peer's persona, of its own key");
   assert.deepEqual(await keyOf(asker, Buffer.from(id, "hex")), { epoch: 0, ed: plain.me });
@@ -159,12 +161,12 @@ test("a record signed again over the same body is no fork: a reloaded node's own
 });
 
 /** The view's call that signs this node's persona's profile. */
-const setProfile = async (n, nick, picture = "") =>
-  JSON.parse(text(await n.ui("persona", new TextEncoder().encode(JSON.stringify({ op: "profile", nick, picture })))));
+const setProfile = async (n, nick, picture = null) =>
+  fromJson(await n.ui("persona", toJson({ op: "profile", nick, picture })));
 /** What the shell asks for the context's nicks: `{ [key]: nick }`. */
 const names = async (n) => JSON.parse(text(await n.op("persona", "names")));
-/** A picture as the view makes one: JPEG bytes, in hex. */
-const JPEG = hex(cat([0xff, 0xd8, 0xff, 0xe0], Buffer.alloc(200, 7)));
+/** A picture as the view makes one: JPEG bytes. */
+const JPEG = cat([0xff, 0xd8, 0xff, 0xe0], Buffer.alloc(200, 7));
 
 test("a persona's nick and picture: signed by its key, kept by peers, and back after a reload and a move", async () => {
   const root = await rootOf(7);
@@ -181,14 +183,15 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
   assert.deepEqual(await names(a), { [a.me]: "ann" });
   // A peer is pushed it, and checks it against the persona's key before it names the key.
   await until(async () => (await names(b))[a.me] === "ann", 8000, "the pushed profile");
-  assert.deepEqual(await ask(b, { op: "profiles", ids: [hex(a.boot.id)] }), { [hex(a.boot.id)]: { nick: "ann", picture: JPEG } },
-    "another app on the node asks the service for the profile, picture and all");
+  const { nick, picture, hash } = (await ask(b, { op: "profiles", ids: [hex(a.boot.id)] }))[hex(a.boot.id)];
+  assert.deepEqual([nick, picture, hash.length], ["ann", JPEG, 64],
+    "another app on the node asks the service for the profile, picture and all, named by its hash");
   // A node of no phrase is a persona of its own key, with a profile like any other.
   const own = await setProfile(b, "bob");
   assert.deepEqual([own.ok, own.profile.nick], [true, "bob"]);
   await until(async () => (await names(a))[b.me] === "bob", 8000, "bob's pushed profile");
   assert.equal((await setProfile(a, "x".repeat(33))).ok, false, "a nick is at most 32 characters");
-  assert.equal((await setProfile(a, "ann", "00")).ok, false, "a picture is a JPEG");
+  assert.equal((await setProfile(a, "ann", Uint8Array.of(0))).ok, false, "a picture is a JPEG");
 
   // A change is the newest, and replaces the one held.
   await setProfile(a, "annie", JPEG);
@@ -202,7 +205,7 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
   await link(again, b);
   await again.context();
   await until(async () => (await status(again)).profile?.nick === "annie", 8000, "the profile back from the peer");
-  assert.equal((await status(again)).profile.picture, JPEG);
+  assert.deepEqual((await status(again)).profile.picture, JPEG);
 
   // A new device moves the persona to the next epoch: it gets the profile back and signs it
   // again with the new key, which the peer then names.
@@ -233,8 +236,8 @@ test("a profile a peer offers of a stranger is kept only once an app asks for it
   await peer.context();
   assert.deepEqual(await names(victim), {}, "victim does not keep a third-party profile offered by peer");
   const spamId = (await status(spammer)).self;
-  assert.deepEqual(await ask(victim, { op: "profiles", ids: [spamId] }),
-    { [spamId]: { nick: "spam", picture: null } }, "a profile asked for is fetched from a linked peer");
+  const spam = (await ask(victim, { op: "profiles", ids: [spamId] }))[spamId];
+  assert.deepEqual([spam.nick, spam.picture], ["spam", null], "a profile asked for is fetched from a linked peer");
 });
 
 test("who keeps a persona: a peer that holds its history to the newest step, and its profile", async () => {
@@ -244,7 +247,7 @@ test("who keeps a persona: a peer that holds its history to the newest step, and
   await link(a, b);
   await a.context();
   await b.context();
-  const copies = async (n) => JSON.parse(text(await n.ui("persona", new TextEncoder().encode(JSON.stringify({ op: "copies" })))));
+  const copies = async (n) => fromJson(await n.ui("persona", toJson({ op: "copies" })));
   // Linked, b holds a's log, since each peer's own is asked for, and no profile yet.
   const held = (await copies(a)).holders.map((h) => [h.peer, h.log, h.profile]);
   assert.deepEqual(held, [[b.me, "current", false]]);
