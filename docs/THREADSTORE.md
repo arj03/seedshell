@@ -48,7 +48,10 @@ update has no time, so threads are in order of age within one tree's log, and on
 Where keys come from, and how and why they change, is not threadstore's. A root names its key
 with `ref`, 4 bytes that mean nothing here, and threadstore asks the application's `names`:
 
-- `self()`: this node's author, and the `ref` and public key it signs with;
+- `self()`: this node's author, and the `ref` and public key it signs with, and `held`, why
+  it may not sign yet, if it may not;
+- `compared({ context, peer, theirs, mine, at })`: told, while `held`, how many updates a peer
+  has of this author's trees, how many are here, and when the newest post here was;
 - `keyOf(author, ref, peer)`: that public key, or none, with the peer that sent the root, in
   case it has to be asked;
 - `admit(author, ref, peer)`: whether `ref` is the author's current epoch, to refuse a retired
@@ -76,6 +79,11 @@ names, the seal of what the new key inherits.
 an earlier key in a context, and none under its current key, starts one with no posts, whose
 root closes the old tree where it ends. So a context the author never writes in again still
 has its old history sealed, and a reader new to it takes that history from anyone.
+
+**A restored author is held first.** It has only what the peers it meets have, and the first
+may be behind: sealed there, or written on from there, the later posts would be lost. So
+while `self()` says `held`, nothing is signed, neither a post nor a seal, and what is synced
+is compared with each peer's `LIST`. The next sync once it is not held seals the old tree.
 
 **A seal vouches only for what the new key has seen.** Posts the old key made that no peer
 the new node synced from held are past the close: a reader that holds them keeps them, and a
@@ -319,7 +327,8 @@ checking, saving and every rule above are the driver's. What it builds from them
 - **A fork at the same count goes unseen.** A peer at the asker's count names the tree
   without its root, and the lanes it sends do not prove under the asker's, as any made up
   would not. Two devices that write under one key while apart make such a fork, and each
-  reader keeps whichever history it took first.
+  reader keeps whichever history it took first. [CIRCLE-STATE](CIRCLE-STATE.md) has a way to
+  show it, and to know how far others have got, not built.
 - **A copy waits for a peer that reaches back.** A peer whose log begins after the asker's ends
   sends nothing of the tree, and "all" does not backfill a log held from past 0: the
   application does it with OLDER.

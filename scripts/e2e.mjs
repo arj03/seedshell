@@ -16,8 +16,9 @@
 // booted from its phrase, given a nick, a circle the other tab and the keeper ask to join
 // and are let into, threads in the room and the circle, a post edited and one deleted, who
 // keeps the circle's posts, a reload that keeps everything, a forum cleared that gets its
-// posts back from the other tab, and both tabs clearing their circles and forum at once,
-// which get the circle's thread back from the keeper alone. Run it after a change to the
+// posts back from the other tab, both tabs clearing their circles and forum at once,
+// which get the circle's thread back from the keeper alone, and the persona restored from its
+// phrase in the other tab, which writes once it is confirmed. Run it after a change to the
 // shell or a view:
 //
 //   npm run e2e            (after `npm run build`)
@@ -1384,6 +1385,31 @@ try {
     await openThread(tab, "Circle only");
     await waitFor(`${tab.name}: with its text`, async () => (await postsShown(tab)) === "Just us.");
   }
+
+  // 38. E restores D's persona from its phrase and moves it there. E's Persona app shows when
+  //     the newest posts found were and who has the same, and no app writes until E says they
+  //     are the latest
+  await openApp(E, "Persona");
+  await persona(E, `${click("restore")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
+  await waitFor("E: finds D's persona by its phrase", async () => persona(E, `${shown("found")} && ${shown("move")}`), 60000);
+  await persona(E, click("move"), true);
+  await waitFor("E: comes back as D's persona, and asks whether its posts are its latest", async () =>
+    (await page(E, "JSON.parse(localStorage.getItem('shell.seed') ?? '{}').note?.slice(0, 64)")) === personaId
+    && persona(E, shown("latest")), 60000);
+  await waitFor("E: the circle's thread is found, with no app opened, and the keeper has the same", async () => {
+    await persona(E, click("latest-again"));
+    return /Forum · [^·]+ · \S+ has the same/.test(await persona(E, text("latest-list")));
+  }, 30000);
+  await openApp(E, "Forum");
+  await waitFor("E: the forum offers the circle", async () => (await spaceNames(E)).includes("◯ friends"), 30000);
+  await pickSpace(E, "◯ friends");
+  await startThread(E, "Too soon", "Not yet.");
+  await waitFor("E: the forum writes nothing, and says why", async () =>
+    (await forum(E, "document.body.textContent")).includes("confirm your latest posts in the Persona app first"));
+  await persona(E, click("confirm"));
+  await waitFor("E: confirmed, it asks no more", async () => persona(E, `!${shown("latest")}`));
+  await startThread(E, "Moved", "Same me.");
+  await waitFor("E: and the forum writes", async () => (await postsShown(E)) === "Same me.", 30000);
   check(threwIn(D, E).length === 0, "D, E: no page or view threw");
 
 } catch (err) {

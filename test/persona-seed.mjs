@@ -18,8 +18,9 @@ export const keysWith = (sodium) => async (seeds) => seeds.map((seed) => {
 });
 
 /** What booting from the phrase at `epoch` takes: the node's identity, and the note the view
- *  keeps with its seed for the persona app. */
-export async function bootFrom(sodium, root, epoch) {
+ *  keeps with its seed for the persona app. A later epoch is always a restored persona's. */
+export async function bootFrom(sodium, root, epoch, restored = epoch > 0) {
   const plan = await PersonaPhrase.plan(root, epoch, keysWith(sodium));
-  return { ...plan, identity: deriveNodeKey(sodium, plan.seed), note: PersonaPhrase.note(plan) };
+  const note = PersonaPhrase.note(plan, restored);
+  return { ...plan, identity: deriveNodeKey(sodium, plan.seed), note };
 }

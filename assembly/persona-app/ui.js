@@ -3,13 +3,14 @@
 // typed: the view derives the epoch's seed and what the guest needs from it (phrase.js),
 // asks the shell for the public keys only its crypto derives (`app.keysOf`), and asks the
 // shell to restart the browser as the node that seed gives (`app.boot`), keeping a note for the
-// guest: [persona id][epoch][next key's hash]. The shell hands the note to the guest after
-// every boot, and the guest signs this node's record if it is its to sign.
+// guest: [persona id][epoch][next key's hash][restored]. The shell hands the note to the guest
+// after every boot, and the guest signs this node's record if it is its to sign.
 //
 // It is also where the persona's profile is set: a nick, and a small picture, cut here to a
 // square JPEG of at most PICTURE_BYTES, which the guest signs with the persona's key.
 //
-//   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture }
+//   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
+//           { op: "confirm" }, a restored persona's posts here are its latest
 //   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
 //           from a peer
 /** A persona id as this view shows it: its first 16 digits. */
@@ -65,7 +66,23 @@ function draw() {
   show("create-pane", creating);
   show("restore-pane", restoring);
   if (restoring) drawFound();
+  drawLatest(chosen ? null : s.latest);
   drawProfile(s);
+}
+
+/** After a restore, until the user confirms: the newest posts each app found, and who has the
+ *  same (`latest`, the guest's `latestFound`), or null. */
+const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your profile" };
+function drawLatest(latest) {
+  $("latest").hidden = !latest;
+  if (!latest) return;
+  $("latest-none").hidden = latest.length > 0;
+  $("latest-list").replaceChildren(...latest.map(({ app: of, at, mine, peers }) => {
+    const has = (n) => (n === mine ? "has the same" : n < mine ? "has an older copy" : "has more");
+    const who = peers.map((p) => `${p.nick ?? short(p.peer)} ${has(p.theirs)}`);
+    const when = at ? new Date(at).toLocaleString() : "not here yet";
+    return el("li", {}, [APP_NAMES[of] ?? of, when, ...who].join(" · "));
+  }));
 }
 
 /** On restoring one: what the linked peers know of the persona the words make. */
@@ -117,6 +134,11 @@ async function showCopies() {
       since(h)].filter(Boolean).join(" · "))));
 }
 $("copies-again").addEventListener("click", () => run(showCopies));
+$("latest-again").addEventListener("click", () => run(refresh));
+$("confirm").addEventListener("click", () => run(async () => {
+  status = await ask({ op: "confirm" });
+  draw();
+}));
 
 /** What the words give, derived once per change of them: the KDF is slow on purpose. */
 async function derive(words, created) {
@@ -133,7 +155,7 @@ async function derive(words, created) {
 /** Ask the shell to restart as the persona's node at `epoch`. */
 async function start(epoch) {
   const plan = await PersonaPhrase.plan(chosen.root, epoch, app.keysOf);
-  app.boot(plan.seed, PersonaPhrase.note(plan));
+  app.boot(plan.seed, PersonaPhrase.note(plan, !chosen.created));
   notice("The shell asks you to confirm, then the browser restarts as this persona.");
 }
 
@@ -200,6 +222,7 @@ window.addEventListener("message", (e) => {
 });
 
 app.onContext(() => run(refresh));
+app.onShown(() => run(refresh));
 app.on("changed", () => run(refresh));
 app.on("status", (s) => { status = s; draw(); });
 app.ready();

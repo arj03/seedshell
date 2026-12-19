@@ -28,6 +28,7 @@ const MAX_NICK = 32, MAX_PICTURE = 16 * 1024;
 // ---- what this node knows -------------------------------------------------------------------
 //   log.<persona id>   the log: its records end to end, each [length u32][record]
 //   fork.<persona id>  [index u32][record]: a second record at an index held, the proof of a fork
+//   confirmed          once the user has said a restored persona's posts here are its latest
 // and threadstore's (t., tl., tc., d.) and blobstore's (x., xc., xu.) for the profiles.
 
 const logs = new Map();       // persona id hex -> { id, records: [record], frozen: index | null }
@@ -36,6 +37,10 @@ let named = new Map();        // peer key hex -> Set of persona id hex naming it
 // from before this one restarted does not meet it again.
 let version = Math.floor(Math.random() * 0x100000000);
 let self = null;              // { id, epoch, next } as the shell said
+let held = null;              // why no app may write yet: restored, and not confirmed
+// What the apps found peers to have of a restored persona's posts, by app and context:
+// { app, at, mine, peers: peer hex -> updates }, `at` the newest post here, in ms.
+const latest = new Map();
 let myKey = null;
 let ready = null;
 
@@ -205,8 +210,9 @@ const store = Threadstore.open({
     async self() {
       const id = idOf(myKey.subarray(0, ED)), k = id && keyOf(id, null);
       if (!k || !equal(k.key, myKey)) throw new Error("this node does not hold its persona's key");
-      return { id, ref: k.epoch, key: myKey };
+      return { id, ref: k.epoch, key: myKey, held };
     },
+    async compared(found) { noteLatest({ app: PERSONA, ...found }); },
     keyOf: profileKeyOf,
     async admit(id, ref, from) {
       const cur = await profileKeyOf(id, null, from);
@@ -273,8 +279,14 @@ async function syncProfiles(peers) {
  *  tree, is posted again in the new one, so that it counts, and the peers hear of the move. */
 async function republish() {
   const me = await store.names.self().catch(() => null), p = me && (await newestPost(me.id));
-  const body = p && p.ref < me.ref && (await blobs.get(PROFILES, p.bodyHash));
+  const body = p && !me.held && p.ref < me.ref && (await blobs.get(PROFILES, p.bodyHash));
   if (body) await publishProfile(body);
+}
+
+/** The nick of the persona whose current key is `peer`, in hex, or null. */
+async function nickOf(peer) {
+  const who = idOf(fromHex(peer));
+  return (who && (await profileOf(who))?.nick) || null;
 }
 
 /** Each named persona's current key → its nick, for the `names` service: the key the
@@ -442,13 +454,44 @@ async function copies() {
   }));
   const holders = [];
   for (const k of await fs.list("hold.")) {
-    const peer = k.slice(5), got = fromJson(await fs.get(k)), who = idOf(fromHex(peer));
+    const peer = k.slice(5), got = fromJson(await fs.get(k));
     if (now - got.at > RECEIPT_AGE) { await fs.delete(k); continue; }
     if (!got.log && !got.profile) continue;
-    const nick = who ? (await profileOf(who))?.nick ?? null : null;
-    holders.push({ peer, nick, live: live.has(peer), ...got });
+    holders.push({ peer, nick: await nickOf(peer), live: live.has(peer), ...got });
   }
   return { records: lastOf(log) + 1, holders };
+}
+
+// ---- a restored persona's latest posts ------------------------------------------------------
+//
+// A node restored from the phrase has only what the peers it meets hold, and any of them may
+// be behind. So no app signs (`held`, in the key threadstore asks for) until the user, shown
+// the newest posts found and who has the same, says they are the latest.
+
+function noteLatest({ app, context, peer, theirs, mine, at }) {
+  const key = `${app}.${context}`, peers = latest.get(key)?.peers;
+  latest.set(key, { app, at, mine, peers: { ...peers, [peer]: theirs } });
+}
+
+/** What was found, newest first, each peer with its nick. */
+async function latestFound() {
+  const out = [];
+  for (const { app, at, mine, peers } of latest.values()) {
+    const having = [];
+    for (const [peer, theirs] of Object.entries(peers)) {
+      having.push({ peer, nick: await nickOf(peer), theirs });
+    }
+    out.push({ app, at, mine, peers: having });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+/** The user says so: the apps may write, and close the old key's trees as they next sync. */
+async function confirmLatest() {
+  await fs.put("confirmed", EMPTY);
+  held = null;
+  await syncProfiles(context.linked.map(fromHex));
+  await republish();
 }
 
 async function status() {
@@ -456,18 +499,23 @@ async function status() {
   return {
     ...(await standing()), self: mine ? toHex(mine) : null,
     profile: mine ? profileJson(await profileOf(mine)) : null,
+    latest: mine && held ? await latestFound() : null,
   };
 }
 
-/** The view's calls: `status`; `find`, which asks linked peers for a persona's log and
- *  answers its current epoch; and `profile`, which signs this node's persona's profile:
- *  `nick`, and `picture`, a small JPEG's bytes, or none. And a keeper's (node/keeper.mjs):
- *  `keep`, which asks linked peers for the newer records of every persona in `ids`, and what
- *  is new of the profiles, so this node holds them to serve to whoever recovers one on a new
- *  device. */
+/** The view's calls: `status`; `confirm`, a restored persona's latest; `find`, which asks
+ *  linked peers for a persona's log and answers its current epoch; and `profile`, which
+ *  signs this node's persona's profile: `nick`, and `picture`, a small JPEG's bytes, or
+ *  none. And a keeper's (node/keeper.mjs): `keep`, which asks linked peers for the newer
+ *  records of every persona in `ids`, and what is new of the profiles, so this node holds
+ *  them to serve to whoever recovers one on a new device. */
 async function view(ask) {
   if (ask.op === "status") return await status();
   if (ask.op === "copies") return await copies();
+  if (ask.op === "confirm") {
+    await confirmLatest();
+    return await status();
+  }
   if (ask.op === "profile") {
     await signProfile(ask.nick, ask.picture instanceof Uint8Array ? ask.picture : EMPTY);
     return await status();
@@ -514,7 +562,10 @@ guest.boot = async (note) => {
     await ownPersona();
     return { type: "status", ...(await status()) };
   }
-  if (note.length !== 68) return EMPTY;
+  if (note.length < 68) return EMPTY;
+  if (note[68] === 1 && !(await fs.get("confirmed"))) {
+    held = "confirm your latest posts in the Persona app first";
+  }
   self = { id: note.slice(0, 32), epoch: readU32(note, 32), next: note.slice(36, 68) };
   const now = await standing();
   return { type: "status", ...(await status()), ...now };
@@ -532,7 +583,14 @@ async function onApp(app, body) {
   await load();
   const ask = fromJson(body);
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
-  if (ask.op === "keyOf") return toJson(keyOf(id, ask.epoch ?? null));
+  if (ask.op === "keyOf") {
+    const k = keyOf(id, ask.epoch ?? null);
+    return toJson(k && equal(k.key, myKey) ? { ...k, held } : k);
+  }
+  if (ask.op === "compared") {
+    noteLatest(ask);
+    return toJson(true);
+  }
   if (ask.op === "admit") {
     const log = id && logs.get(toHex(id));
     if (!log || !log.records.length) return toJson(null);

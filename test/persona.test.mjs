@@ -20,8 +20,8 @@ const persona = await appBundle("persona");
 /** An app that asks the persona service, as threadstore's names do: op `ask` hands its bytes on. */
 const probe = probeOf("persona");
 
-async function personaNode(name, root, epoch) {
-  const boot = root ? await bootFrom(sodium, root, epoch) : null;
+async function personaNode(name, root, epoch, restored) {
+  const boot = root ? await bootFrom(sodium, root, epoch, restored) : null;
   const n = await standUp(name, boot ? { identity: boot.identity } : {});
   n.booted = rendered(await n.install(persona, { note: boot?.note }));
   await n.install(probe);
@@ -44,6 +44,7 @@ const keyOf = async (n, id, epoch = null) => {
   const k = await ask(n, { op: "keyOf", id: hex(id), epoch });
   return k ? { epoch: k.epoch, ed: hex(k.key.subarray(0, 32)) } : null;
 };
+const keyOfRaw = (n) => ask(n, { op: "keyOf", id: hex(n.boot.id), epoch: null });
 const idOf = (n, key) => ask(n, { op: "idOf", peer: hex(key) });
 const admit = (n, id, epoch) => ask(n, { op: "admit", id: hex(id), epoch });
 
@@ -213,13 +214,31 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
   await link(fresh, b);
   await fresh.context();
   assert.equal((await status(fresh)).state, "current");
-  await fresh.context();
+  // It signs nothing until its user, shown what was found and who has the same, confirms it.
+  const { profile, latest: [found] } = await status(fresh);
+  assert.deepEqual([profile.nick, profile.epoch, found.app], ["annie", 0, "persona"]);
+  assert.deepEqual(found.peers, [{ peer: b.me, nick: "bob", theirs: found.mine }]);
+  assert.match((await setProfile(fresh, "too soon")).error, /confirm your latest posts/);
+  const confirmed = fromJson(await fresh.ui("persona", toJson({ op: "confirm" })));
+  assert.deepEqual([confirmed.ok, confirmed.latest], [true, null]);
   await until(async () => (await status(fresh)).profile?.epoch === 1, 8000, "the profile signed again at epoch 1");
   assert.equal((await status(fresh)).profile.nick, "annie");
   await until(async () => (await names(b))[fresh.me] === "annie", 8000, "the peer names the new key");
   assert.equal((await names(b))[a.me], undefined, "and not the retired one");
 });
 
+
+test("only a persona restored from its phrase waits to be confirmed, and once", async () => {
+  const root = await rootOf(10);
+  assert.equal((await status(await personaNode("made", root, 0))).latest, null);
+  const again = await personaNode("restored", root, 0, true);
+  assert.deepEqual((await status(again)).latest, []);
+  assert.ok((await keyOfRaw(again)).held, "which the apps hear with its key");
+  await again.ui("persona", toJson({ op: "confirm" }));
+  await boot(again, again.boot.note);
+  assert.equal((await status(again)).latest, null);
+  assert.equal((await keyOfRaw(again)).held, null);
+});
 
 test("a profile a peer offers of a stranger is kept only once an app asks for it", async () => {
   const victim = await personaNode("victim", null, 0);

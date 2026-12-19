@@ -188,11 +188,12 @@ async function taken(peer, ctx, threads) {
   return (await read(ctx, [peer], threads)) ? { changed: toHex(ctx) } : null;
 }
 
-/** Peers newly linked: catch up on the spaces shared with them. */
+/** Peers newly linked: catch up on the spaces shared with them, the circles they just gave
+ *  back among them. */
 guest.context = async (_, peers) => {
   if (peers.length === 0) return;
   const keeps = await keeping();
-  for (const sp of await spaces()) {
+  for (const sp of await spaces(true)) {
     if (keeps && sp.kind === "room") continue;
     const ctx = fromHex(sp.context), members = await membersOf(ctx);
     const shared = peers.filter((p) => members.some((m) => m.key && equal(m.key, p)));

@@ -317,6 +317,37 @@ test("a new key seals its old tree as it syncs it back, so a reader new to both 
   assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
 });
 
+for (const [which, ref] of [["the same key", FIRST], ["its next key", LATER]]) {
+  test(`an author restored on ${which}, held, loses nothing to a stale peer met first`, async () => {
+    const { P, names, become } = keyed();
+    const net = network();
+    const [old, stale, whole, late] = ["old device", "stale", "whole", "late"]
+      .map((name) => node(net, { name, names }));
+    await become(old, FIRST);
+    const T = await thread(old, "T");
+    await sync(stale, old, "all");
+    await say(old, T, "T 2");
+    await sync(whole, old, "all");
+    unlink(net, old);
+    const seed = sha(enc(ref === FIRST ? "old device" : "new device"));
+    const next = node(net, { name: "restored", seed, names });
+    await become(next, ref);
+    const me = await next.store.names.self(), found = [];
+    me.held = "not yet";
+    next.store.names.compared = async (f) => { found.push([f.peer, f.theirs, f.mine]); };
+    await sync(next, stale, "all");
+    await assert.rejects(say(next, T, "too soon"), /not yet/);
+    await sync(next, whole, "all");
+    await sync(next, stale, "all");
+    assert.deepEqual(found,
+      [[hex(stale.key), 1, 1], [hex(whole.key), 2, 2], [hex(stale.key), 1, 2]]);
+    me.held = null;
+    await say(next, T, "T 3");
+    await sync(late, next, "all");
+    assert.deepEqual(await texts(late, P, T), ["T 1", "T 2", "T 3"]);
+  });
+}
+
 test("before the close, a stolen old key adds nothing either, and the old key's history comes", async () => {
   const { P, names, become } = keyed();
   const net = network();

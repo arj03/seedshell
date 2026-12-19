@@ -41,9 +41,10 @@ and **Continue**, which asks the linked peers where the persona is. Then either 
 again** (the same key: this browser forgot it) or **Move it to this device**: the persona's
 next key, which it committed to when it was made, after which the old one counts for nothing.
 The new node fetches the log from the witness and signs its record. The forum gets your own
-posts back from the members who hold them, thread by thread, and fetches your part of a
-thread before you write in it again. Write in a thread only while someone who has your posts
-there is linked: if nobody linked has them, what you write now takes their place.
+posts back from the members who hold them, thread by thread. The Persona app then asks **Is
+this your latest?**: it shows when your newest post in each app was, and which peers have the
+same. You can read meanwhile, but write nothing until you say yes. If a newer post is missing,
+link to a peer that has it first: what you wrote after the ones shown may otherwise be lost.
 
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under
@@ -164,7 +165,7 @@ The designs left the exact bytes open; these are they. Threadstore's are in THRE
 | Persona requests | `{ ask: { id, from } }`, the id zero for the peer's own → `{}` or `{ id, from, records }`; one-way `{ push: { id, from, records } }` (PERSONA.md). A persona of a node's own key is record 0 with `next` zero, which no key hashes to, so it never rotates. |
 | Persona profile | a threadstore post in the persona's tree under the context `profiles`, its body a blob: `[n u8][nick, UTF-8, ≤ 32 characters][picture, a JPEG ≤ 16 KB, or none]`. The newest by the key's epoch, then time, counts. |
 | Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `keyOf`, `admit`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
-| Persona boot note | `[persona id 32][epoch u32][next 32]`, kept by the shell with the seed and handed back at the `boot` op. |
+| Persona boot note | `[persona id 32][epoch u32][next 32][restored u8]`, the last 1 after **Restore from phrase** and missing from a note 0.5.0 kept, kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
 | Knock | `[2][circle 32][joiner id 32][epoch u32][expires u32][nonce 16][proof 32]`, then the joiner's hybrid signature at that epoch over `"circles-knock-v2\0" ‖ those 121 bytes`. Its id is SHA-256 of the 121 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
 | Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
@@ -263,9 +264,9 @@ node a view's seed gives, which the user confirms. The shell keeps the seed with
 the app and hands the note back at the `boot` op after every boot. Everything persona is the
 app's: the Persona view derives the persona id, the epoch's seed and the next key's hash from
 the phrase (`phrase.js`, by WebCrypto, with the public keys asked of the shell), asks for the
-boot with the note `[persona id][epoch][next]`, and the guest, handed the note, signs the
-node's record if it is its to sign. The phrase lives in the view alone, while it is shown or
-typed.
+boot with the note `[persona id][epoch][next][restored]`, and the guest, handed the note,
+signs the node's record if it is its to sign. The phrase lives in the view alone, while it is
+shown or typed.
 
 ## Keeper mode
 
@@ -341,6 +342,8 @@ directory: its `keep` asks too.
 Each design keeps its own: [PERSONA](PERSONA.md#open-questions),
 [CIRCLES](CIRCLES.md#open-questions), [FORUM](FORUM.md#open-questions),
 [THREADSTORE](THREADSTORE.md#open-questions) and [BLOBSTORE](BLOBSTORE.md#open-questions).
+[CIRCLE-STATE](CIRCLE-STATE.md) is a whole design not built yet: how a circle's members know
+how far the others have got.
 
 ## Troubleshooting
 

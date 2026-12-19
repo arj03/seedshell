@@ -173,12 +173,15 @@ test("an owner's new device seals its old lane, so a newcomer still reads the ci
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
   await letIn(ann, id, owner);
 
-  // The owner's phrase boots a new device at epoch 1, which takes the circle back from Ann and
-  // seals the old key's lane, writing nothing in the circle.
+  // The owner's phrase boots a new device at epoch 1, which takes the circle back from Ann and,
+  // once confirmed, seals the old key's lane, writing nothing in the circle.
   const moved = await circleNode("owner-new", { root, epoch: 1 });
   await mesh(ann, moved);
   const has = async () => (await ui(moved, { op: "refresh" })).circles.find((c) => c.id === id);
   await until(async () => (await has())?.rank === 2, 8000, "the new device has the circle");
+  await assert.rejects(ui(moved, { op: "code", circle: id }), /confirm your latest posts/);
+  await moved.ui("persona", enc({ op: "confirm" }));
+  await ui(moved, { op: "refresh" });
   await ui(ann, { op: "refresh" });
 
   // Bob, new to both, meets only Ann, who lets him in. He knows the owner is at epoch 1, and
@@ -188,6 +191,22 @@ test("an owner's new device seals its old lane, so a newcomer still reads the ci
   await letIn(bob, id, ann);
   assert.equal((await circleOf(bob, id)).name, "friends");
   await until(async () => (await membersOf(bob, id)).join() === [moved.me, ann.me, bob.me].sort().join(), 8000, "bob sees the owner by its new key");
+});
+
+test("a circle comes back though Circles heard of the peer before the persona had its key", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(12)), 1000);
+  const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(ann, id, owner);
+
+  // Circles is told of Ann first, and cannot ask her yet; told again, it does.
+  const moved = await circleNode("owner-new", { root, epoch: 1 });
+  moved.apps = new Map([...moved.apps].reverse());
+  await mesh(ann, moved);
+  assert.equal(await circleOf(moved, id), undefined);
+  await moved.context();
+  assert.equal((await circleOf(moved, id))?.rank, 2);
 });
 
 test("a new code voids the old one and the requests made with it; a joiner has one request", async () => {

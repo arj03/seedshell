@@ -311,7 +311,17 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   await new Promise((r) => setTimeout(r, 300));
   const again = await forum(fresh, { op: "spaces" });
   assert.equal(again.me, annId);
-  await forum(fresh, { op: "reply", space: roomSpace, thread, text: "Got it. Same me." });
+  // It may read, and writes once its user confirms what was found: the post, and Bob has it.
+  const reply = () =>
+    forum(fresh, { op: "reply", space: roomSpace, thread, text: "Got it. Same me." });
+  await assert.rejects(reply(), /confirm your latest posts in the Persona app/);
+  const { latest } = dec(await fresh.ui("persona", enc({ op: "status" })));
+  const found = latest.find((l) => l.app === "forum");
+  const [post] = (await forum(fresh, { op: "thread", space: roomSpace, thread })).posts;
+  assert.equal(found.at, post.time);
+  assert.deepEqual(found.peers.map((p) => [p.peer, p.theirs]), [[bob.me, found.mine]]);
+  await fresh.ui("persona", enc({ op: "confirm" }));
+  await reply();
   await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the new device's post");
   const posts = (await forum(bob, { op: "thread", space: roomSpace, thread })).posts;
   assert.deepEqual(posts.map((p) => p.author), [annId, annId], "both posts are the persona's");

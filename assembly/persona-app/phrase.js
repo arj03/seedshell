@@ -88,8 +88,10 @@ const PersonaPhrase = (() => {
     return { epoch: n, seed: seeds[2], id, next: await nextHash(kAfter) };
   }
 
-  /** The note the persona app keeps with the seed: [id 32][epoch u32][next 32]. */
-  const note = (p) => concat(p.id, u32(p.epoch), p.next);
+  /** The note the persona app keeps with the seed: [id 32][epoch u32][next 32][restored u8],
+   *  `restored` where the persona may have posts this node has to get back. */
+  const note = (p, restored) =>
+    concat(p.id, u32(p.epoch), p.next, Uint8Array.of(restored ? 1 : 0));
 
   return { newPhrase, normalise, root, seed, nextHash, recordBody, plan, note, ROUNDS };
 })();

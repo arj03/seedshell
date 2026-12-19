@@ -9,9 +9,9 @@ const contextOf = (kind, id) => concat([u8(kind), id]);
 const circles = async (request) => fromJson(await host.call("circles", toJson(request)));
 
 /** The spaces this node can open: the rooms it is in, and the circles it is in. */
-async function spaces() {
+async function spaces(caughtUp = false) {
   const out = context.rooms.map((r) => ({ kind: "room", context: toHex(contextOf(ROOM, fromHex(r.id))), name: r.name, members: r.members.length }));
-  for (const c of await circles({ op: "circles" })) {
+  for (const c of await circles({ op: "circles", caughtUp })) {
     out.push({ kind: "circle", context: "02" + c.id, name: c.name || "circle", members: null });
   }
   return out;

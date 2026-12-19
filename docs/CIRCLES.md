@@ -165,7 +165,8 @@ that epoch's key. Its new node, syncing the circle back, starts a tree there und
 that closes the old key's tree where it ends, even with no post (THREADSTORE.md, Keys and
 trees), and its next post goes in that tree. The circle reads a writer's posts from all its trees.
 Once a node knows a writer is at a later epoch, it refuses a new tree, post or knock signed at
-an earlier one; what was already accepted stays good as history, bounded by the close.
+an earlier one; what was already accepted stays good as history, bounded by the close. A
+restored writer closes nothing until its user confirms what was found (PERSONA.md, Rotating).
 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
 syncs a circle before it writes in it.
@@ -246,7 +247,7 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 
 | Call | Answer |
 | --- | --- |
-| `circles()` | the circles this node is in: owner, id and name |
+| `circles(caughtUp?)` | the circles this node is in: owner, id and name; with `caughtUp`, once the peers just linked have been asked for theirs |
 | `members(circle)` | each member's id, current peer key and retired peer keys, after local exclusions |
 | `isMember(circle, peer key)` | whether this is the current peer key of a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |
@@ -294,6 +295,10 @@ it also runs the persona bundle.
   What it leaves open: a removal the target was told of can stop counting later (its author
   unmade as an admin), which the target cannot see. That is harmless: it knocks, a member that
   holds it in drops the knock, and its next sync, which members still serve it, shows it in.
+- **Knowing the circle is caught up.** A node cannot tell whether it holds the newest of every
+  lane, or how many members it has checked with. [CIRCLE-STATE](CIRCLE-STATE.md) is the
+  design for it, not built: one hash over all the members' trees, which makes the circle a
+  small blockchain that needs no consensus.
 - **Declining a knock.** A knock no one accepts expires, but a member has no way to decline
   one that others see, and that declining is not a ban: until it expires it waits, and takes
   one of the circle's 32 places.

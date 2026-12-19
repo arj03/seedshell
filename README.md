@@ -35,6 +35,8 @@ the seedkernel surface). Persona, circles and forum have a design each, which sa
 have their shape: [PERSONA](docs/PERSONA.md), [CIRCLES](docs/CIRCLES.md),
 [FORUM](docs/FORUM.md), and the two stores circles and forum keep their data in,
 [THREADSTORE](docs/THREADSTORE.md) and [BLOBSTORE](docs/BLOBSTORE.md).
+[CIRCLE-STATE](docs/CIRCLE-STATE.md) is a design not built yet: one hash over the trees of a
+circle's members, so that they can tell when they are behind.
 
 ## Quick start
 

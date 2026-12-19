@@ -41,7 +41,8 @@
 // which it sends as knocks.
 //
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
-//   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
+//   { op: "circles", caughtUp }        → [{ owner, id, name }], the circles this node is in;
+//                                        with `caughtUp`, once the peers just linked are asked
 //   { op: "members", circle }          → [{ id, key: current peer key or null, retired: [key] }]
 //   { op: "isMember", circle, peer }   → true | false
 //   { op: "version" }                  → n, which moves whenever any circle's members change
@@ -401,7 +402,8 @@ async function sync(peers, only = null) {
     const of = only ? new Map([[toHex(only), true]]) : await listedBy(p);
     for (const [h, more] of of) {
       const circle = fromHex(h);
-      const came = more && (await store.sync([p], circle, "all")).changed.length > 0;
+      // With nothing more to take, no peer is asked, but a tree of an old key is still closed.
+      const came = (await store.sync(more ? [p] : [], circle, "all")).changed.length > 0;
       const bodies = await fetchBodies(circle, [p]);
       if (!came && !bodies) continue;
       moved = true;
@@ -595,8 +597,8 @@ async function accept(circle, knockId) {
     throw new Error("circles: that request does not check");
   }
   if (state.banned.has(toHex(k.joiner))) throw new Error("circles: that id is banned; an admin or the owner lifts the ban first");
-  await fs.delete(`k.${toHex(circle)}.${knockId}`);
   if (!state.members.has(toHex(k.joiner))) await write(circle, [{ kind: ACCEPT, body: k.bytes }], [from]);
+  await fs.delete(`k.${toHex(circle)}.${knockId}`);
 }
 
 /** Kick or ban `target` (id hex): only from a rank above its own, or a plain member kicking
@@ -735,14 +737,17 @@ guest.defer = true;
 /** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
  *  node is in and it does not know, catch up on every circle from them, and ask them for the
  *  knocks they hold. A key no peer knew is asked again, of them too. */
-guest.context = async (ctx, met) => {
+async function catchUp(met) {
   await loadIndex();
   if (met.length === 0) return;
   asking.clear();
   await knockAt(met);
   await sync(met);
   await askKnocks(met);
-};
+}
+/** The last catch-up, which the service's `caughtUp` waits for. */
+let catchingUp = Promise.resolve();
+guest.context = (ctx, met) => (catchingUp = catchUp(met));
 
 /** A peer's frame: a knock, an ask for knocks, or blobstore's or threadstore's. A
  *  request is answered with its reply; a knock kept, or a push that changed a circle, is a
@@ -774,6 +779,7 @@ async function onApp(app, body) {
   }
   const me = toHex((await store.names.self()).id);
   if (ask.op === "circles") {
+    if (ask.caughtUp) await catchingUp;
     const out = [];
     for (const h of circles.keys()) {
       const st = await circleState(fromHex(h));

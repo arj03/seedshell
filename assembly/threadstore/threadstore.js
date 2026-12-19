@@ -17,12 +17,15 @@
 //     send(peer, frame, reply),          how a frame reaches a peer: the app's, which says how
 //                                        its own frames are told apart from this one's; with
 //                                        `reply`, its answer as netSend gives it
-//     names: { self(), keyOf(author, ref, peer), admit(author, ref, peer), after(author, a, b) },
+//     names: { self(), keyOf(author, ref, peer), admit(author, ref, peer), after(author, a, b),
+//              compared(found) },
 //                                        who signs. A root names its key by `ref`, 4 bytes
 //                                        that mean nothing here: self() answers { id, ref,
-//                                        key }, keyOf { key } or null, admit whether ref is
-//                                        the author's current epoch, and after whether key
-//                                        a came after key b
+//                                        key, held }, keyOf { key } or null, admit whether
+//                                        ref is the author's current epoch, and after whether
+//                                        key a came after key b. `held` is why this node may
+//                                        not sign yet, if it may not, and until it may,
+//                                        compared() hears what peers have of its trees
 //     mayRead(peer, author, context),    whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
 //     keeps(context),                    whether this node keeps all there, every log from 0
@@ -719,7 +722,8 @@ const Threadstore = (() => {
           }
         } catch (e) { faults.push({ peer, why: e.message }); }
       }
-      if (self) await seal(self, context).catch((e) => faults.push({ why: e.message }));
+      if (self?.held) await each(peers, (p) => list(p, context).catch(() => {}));
+      else if (self) await seal(self, context).catch((e) => faults.push({ why: e.message }));
       return { changed, faults };
     }
 
@@ -809,7 +813,26 @@ const Threadstore = (() => {
         const c = r.bytes(r.u8()).slice(), author = r.bytes(32).slice(), ref = r.u32(), thread = r.bytes(32).slice();
         out.push({ context: c, author, ref, thread: equal(thread, ZERO32) ? null : thread, start: r.u32(), end: r.u32(), count: r.u32() });
       }
+      const me = await names.self().catch(() => null);
+      if (me?.held) await compare(me, peer, out);
       return out;
+    }
+
+    /** Tell the names how many updates `peer` has of this author's trees in each context, by
+     *  the `rows` it listed, beside how many are here, and when the newest post here was. */
+    async function compare(me, peer, rows) {
+      const theirs = new Map();                              // context hex -> updates
+      for (const { context, author, thread, end } of rows) {
+        if (thread || !equal(author, me.id)) continue;
+        const c = toHex(context);
+        theirs.set(c, (theirs.get(c) ?? 0) + end);
+      }
+      for (const [context, count] of theirs) {
+        const own = (await trees(fromHex(context))).filter((h) => equal(h.author, me.id));
+        const newest = (await posts(me.id, fromHex(context))).at(-1);
+        await names.compared({ context, peer: toHex(peer), theirs: count,
+          mine: own.reduce((n, h) => n + h.end, 0), at: newest?.time ?? null });
+      }
     }
 
     async function push(peers, context, threads) {
@@ -858,6 +881,7 @@ const Threadstore = (() => {
 
     /** Add `made` to this node's lanes in tree `t`, an update of each lane to its log, and sign. */
     async function sign(t, me, context, made) {
+      if (me.held) fail(me.held);
       if (t.root && t.log.end !== t.root.count) {
         fail("sync first: this node does not have the end of its own log");
       }

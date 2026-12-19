@@ -109,12 +109,27 @@ makes the same record with another signature, and that is no fork. The copy held
 2. The new node boots with `seed_n`.
 3. Its persona bundle signs record n, naming its own key and `H(K(n+1))`, and pushes it to the
    peers linked.
-4. It fetches back what the persona wrote, each before it writes in it again.
+4. It fetches back what the persona wrote, and signs nothing more until the user, shown the
+   newest posts found and who has the same, says they are the latest.
 5. Peers that learn of the rotation retire the old epoch: they refuse anything new signed at
    it, and keep what it signed before as history.
 
 A planned move to a new device is the same steps, and so is a routine rotation that only
 limits how long one key is in use.
+
+**A restored persona is confirmed first.** A node restored from the phrase, under the same key
+or the next, has only what the peers it meets hold, and nobody can prove that is all. A peer
+that is behind would have it write on from an old copy, or close the old key's tree there, and
+the later posts would be lost. So the Persona app asks first. For each app and context it
+shows when the newest post found was, and which peers have the same, an older copy, or more
+than could be fetched. The user knows when they last wrote, which no peer does. A space
+none of the peers linked so far has is not shown: first read after the user confirms, it is
+closed at what the first peer has.
+
+Until they confirm it, the service says `held` with this node's key, and threadstore signs
+nothing in any app: reading works, and writing is refused with the reason. It holds only after
+**Restore from phrase**, which the boot note says: not for a new persona, the browser's own
+key, or a restart.
 
 **The next key need not come from the phrase.** `next` is any key's hash. The phrase is the
 default because it needs nothing else. The alternatives:
@@ -235,6 +250,7 @@ In the bundle's own `fs` scope:
 | `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
 | `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
 | `t.`, `tl.`, `tc.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles |
+| `confirmed` | empty: the user has said a restored persona's posts here are its latest |
 | `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
 
 A `hold.` receipt is written each time the view asks who keeps this node's persona: every
@@ -247,11 +263,12 @@ newer one exists elsewhere.
 ## The service
 
 Other apps ask at `onApp`, in JSON with ids and peer keys in hex, and node keys and pictures
-as their bytes (`toJson`, browser/bytes.js). Reads only:
+as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
 
 | Call | Answer |
 | --- | --- |
-| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch |
+| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch; and for this node's own, `held`: why no app may sign yet, or null |
+| `compared(app, context, peer, theirs, mine, at)` | keeps what an app found a peer to have of a restored persona's posts, for the view |
 | `admit(id, epoch)` | true if that epoch is its current one, false if not, null if its log is not held here |
 | `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
 | `version()` | a count that moves whenever this node learns a record; it starts anywhere when persona starts |

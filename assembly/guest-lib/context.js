@@ -18,14 +18,22 @@ const answer = (m) => (m instanceof Uint8Array ? m : m ? toJson(m) : EMPTY);
 let context = { me: HOST.identity, nick: "", rooms: [], linked: [], contacts: [], nicks: {} };
 /** Joined rooms: room id hex → Set of member keys. */
 let rooms = new Map();
+/** The linked peers `guest.context` has been told of. */
+let known = new Set();
 
 /** The `ctx` op: keep the context, tell `guest.context`, and pass the whole context on to
  *  the view as `{ type: "context", ... }`, so guest and view always see the same context. */
 async function setContext(json) {
-  const was = new Set(context.linked);
   context = fromJson(json);
   rooms = new Map(context.rooms.map((r) => [r.id, new Set(r.members)]));
-  await guest.context(context, context.linked.filter((p) => !was.has(p)).map(fromHex));
+  const met = context.linked.filter((p) => !known.has(p));
+  known = new Set(context.linked);
+  try {
+    await guest.context(context, met.map(fromHex));
+  } catch (e) {
+    for (const p of met) known.delete(p);      // told of again with the next context
+    throw e;
+  }
   return { type: "context", ...context };
 }
 
@@ -49,7 +57,8 @@ function linkedIn(room) {
  *    guest.view(msg)             a `call` from the app's view. The answer is the call's
  *                                reply.
  *    guest.context(ctx, met)     the context changed, after it is kept; `met` are the peers
- *                                linked since the last one, as 32-byte keys. Answers nothing.
+ *                                linked since the last one it took, as 32-byte keys. Answers
+ *                                nothing.
  *    guest.boot(note)            the boot note (app-api.js `boot`). The answer is a render;
  *                                by default `{ type: "boot", note }`, or nothing for an
  *                                empty one.
