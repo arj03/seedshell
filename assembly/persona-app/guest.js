@@ -28,7 +28,7 @@ const MAX_NICK = 32, MAX_PICTURE = 16 * 1024;
 // ---- what this node knows -------------------------------------------------------------------
 //   log.<persona id>   the log: its records end to end, each [length u32][record]
 //   fork.<persona id>  [index u32][record]: a second record at an index held, the proof of a fork
-// and threadstore's (t., d.) and blobstore's (x., xc., xu.) for the profiles.
+// and threadstore's (t., tl., tc., d.) and blobstore's (x., xc., xu.) for the profiles.
 
 const logs = new Map();       // persona id hex -> { id, records: [record], frozen: index | null }
 let named = new Map();        // peer key hex -> Set of persona id hex naming it at any epoch

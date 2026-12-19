@@ -12,9 +12,9 @@
 // one (assembly/radio-app/head.js). This file is what the head is handed: the directory,
 // as a library of titles.
 //
-// The room defaults to `global` and the relay to the one `npm run relay` starts, which are
-// where a tab of the shell is by default. The node's key is kept in `radio.key`, so the
-// radio is the same peer each time it is started.
+// The room defaults to `global`, which a tab of the shell joins by default. The relay has no
+// default: `--relay` is its whole URL, as it prints it. The node's key is kept in `radio.key`,
+// so the radio is the same peer each time it is started.
 
 import { existsSync, readFileSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";

@@ -4,7 +4,7 @@
 // host's `standUp` assembly + its boot-selected transport + consent-gated app install +
 // protocol dispatch — minus the browser-only WebRTC/DOM. Two shells link through
 // injected ChannelFactory sinks (the shape RtcNetwork implements), the real chat app
-// round-trips messages through the shell's two ops (browser/app-api.js), a later build of
+// round-trips messages through the shell's ops (browser/app-api.js), a later build of
 // it replaces it in place, and the shell app (the page's boot bundle, assembly/shell-app)
 // carries a notice, a call signal and an offer, each under its own claim. Run it after a
 // seedkernel update:
@@ -42,7 +42,7 @@ const {
 } = await import("seedkernel-wasm/bundle");
 const { signBundle, authorBundle, guestOpFraming, hybridAuthorKeysFromSeed }
   = await import("seedkernel-wasm/bundle-author");
-// The shell's contract with its apps: the gate, the consent digest, the context and the two
+// The shell's contract with its apps: the gate, the consent digest, the context and the
 // ops. The same module the browser shell runs, so what is exercised here is its contract.
 const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, installRefusal, readNames, removalRefusal }
   = await import("../browser/app-api.js");
@@ -313,7 +313,7 @@ try {
 } catch (err) { fail("transport handshake", err); }
 
 // 5. dispatch: A's view hands its guest a frame, the guest sends it to the room's members,
-//    and B's guest draws it — every step through the shell's two ops (app-api.js), with
+//    and B's guest draws it — every step through the shell's ops (app-api.js), with
 //    the shell reading none of the bytes.
 const ROOM = toHex(new Uint8Array(32).fill(5));     // a room both nodes are in
 const STRAY = toHex(new Uint8Array(32).fill(6));    // one only A is in
@@ -355,7 +355,7 @@ try {
 
 // 5b. the upgrade: a later build of chat replaces it under the same label on both shells,
 //     with no change to the shell — a new guest and view, driven through the same
-//     two ops. The author's own next version installs as it is, as shell.js
+//     ops. The author's own next version installs as it is, as shell.js
 //     `applyAppBundle` does for one dropped over an app already installed.
 try {
   const next = authorBundle(sodium, authorA, { ...chatSource, version: 2 });
