@@ -3,7 +3,7 @@
 // one comes from a member of the room it names. An app that names no guest gets this one
 // (after net.js and context.js). The view side is assembly/view-lib/app.js.
 //
-// On the wire a message is `{ room, msg }` (`toJson`, base.js), the room by its id in hex.
+// On the wire a message is `{ room, msg }` (`toJson`, bytes.js), the room by its id in hex.
 // The pipe reads only the room; `msg`, an object, is the view's. An app needing more can
 // list its own guest after this file, and wrap `guest.peer` or `guest.view`.
 

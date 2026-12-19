@@ -12,7 +12,7 @@
  *  frame says only which protocol it is. */
 const CHAT = "chat";
 
-/** A chat message on the wire is `toJson`'s (base.js): `{ room, text }` to a room, by its id
+/** A chat message on the wire is `toJson`'s (bytes.js): `{ room, text }` to a room, by its id
  *  on the relay, or `{ to, text }` to one peer, by its key, with `image`, a JPEG's bytes, in
  *  place of `text` for a picture. There is no message for a name: what a peer calls itself
  *  is the shell's, and reaches a view in the node's context. */

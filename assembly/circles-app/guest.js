@@ -43,7 +43,6 @@
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
 //   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
 //   { op: "members", circle }          → [{ id, key: current peer key or null, retired: [key] }]
-//   { op: "keys", circle }             → { current: [key], retired: [key] }
 //   { op: "isMember", circle, peer }   → true | false
 //   { op: "version" }                  → n, which moves whenever any circle's members change
 // Changes are this app's own: its view's, at onHost. No app call reaches one.
@@ -629,17 +628,15 @@ async function unban(circle, target) {
   await write(circle, [{ kind: UNBAN, parent: fromHex(link), body: idList(knocks) }]);
 }
 
-/** The owner's whole list again, with one change: a name, a new code, or an admin named or
- *  not. An admin named must be a member; one unnamed keeps its kicks and bans standing, since
+/** The owner's whole list again, with one change: a new code, or an admin named or not. An admin named must be a member; one unnamed keeps its kicks and bans standing, since
  *  the owner makes them again as its own. */
 async function ownerEdit(circle, change) {
   const state = await circleState(circle);
   const { me } = await standing(state);
-  if (me !== toHex(state.owner)) throw new Error("circles: only the owner names admins and the circle");
-  let admins = state.named.slice(), name = state.name, secret = state.secret;
+  if (me !== toHex(state.owner)) throw new Error("circles: only the owner makes a new code or an admin");
+  let admins = state.named.slice(), secret = state.secret;
   const items = [];
-  if (change.op === "name") name = String(change.name);
-  else if (change.op === "code") secret = await newSecret();
+  if (change.op === "code") secret = await newSecret();
   else if (change.on) {
     if (!state.members.has(change.id) || change.id === me) throw new Error("circles: only a member is made an admin");
     if (!admins.includes(change.id)) admins.push(change.id);
@@ -652,7 +649,7 @@ async function ownerEdit(circle, change) {
       if ((k && state.rank(toHex(k.target)) === 0) || (p.kind === BAN && bansStanding.has(toHex(p.link)))) items.push({ kind: p.kind, body: p.body });
     }
   }
-  items.unshift({ kind: LIST, parent: state.lists ? state.lists.link : undefined, body: ownerListBody(name, admins.map(fromHex), secret) });
+  items.unshift({ kind: LIST, parent: state.lists ? state.lists.link : undefined, body: ownerListBody(state.name, admins.map(fromHex), secret) });
   await write(circle, items);
 }
 
@@ -715,7 +712,6 @@ async function act(ask) {
   else if (ask.op === "kick" || ask.op === "ban") await remove(known(), who(), ask.op === "ban");
   else if (ask.op === "unban") await unban(known(), who());
   else if (ask.op === "admin") await ownerEdit(known(), { op: "admin", id: who(), on: !!ask.on });
-  else if (ask.op === "name") await ownerEdit(known(), { op: "name", name: ask.name });
   else if (ask.op === "exclude") {
     const k = who();
     if (ask.on) { excluded.add(k); await fs.put("e." + k, new Uint8Array(0)); }
@@ -788,7 +784,6 @@ async function onApp(app, body) {
   const circle = isId(ask.circle) && circles.has(ask.circle) ? fromHex(ask.circle) : null;
   const ms = circle ? await keysOf(circle) : [];
   if (ask.op === "members") return toJson(ms.map((m) => ({ id: toHex(m.id), key: m.current ? toHex(m.current) : null, retired: m.retired.map(toHex) })));
-  if (ask.op === "keys") return toJson({ current: ms.filter((m) => m.current).map((m) => toHex(m.current)), retired: ms.flatMap((m) => m.retired.map(toHex)) });
   if (ask.op === "isMember") return toJson(ms.some((m) => m.current && toHex(m.current) === ask.peer));
   throw new Error("circles: no such call");
 }

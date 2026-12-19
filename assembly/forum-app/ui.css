@@ -45,7 +45,6 @@ form.reply { margin: 0.5em 0 0.2em; padding: 0.5em; border: 1px solid var(--line
 .tree .edited { font-style: italic; }
 .tree .actions { display: flex; gap: 0.3em; margin-top: 0.2em; }
 .tree .actions button { font-size: 0.75em; padding: 0.05em 0.45em; background: none; }
-.tree .toggle { font-size: 0.75em; padding: 0 0.4em; background: none; }
 .post-image { display: block; max-width: min(100%, 28em); max-height: 20em; margin-top: 0.35em; border-radius: 6px; border: 1px solid var(--line); cursor: zoom-in; }
 
 /* the emoji picker, as jam's */

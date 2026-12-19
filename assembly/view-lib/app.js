@@ -1,6 +1,7 @@
-// Shared view source: hex helpers and `app`, the view's interface to the shell (which is
-// only postMessage; see browser/app-api.js). A view includes it with a script tag before its
-// own scripts (`../view-lib/app.js`), and the builder inlines it into the page.
+// Shared view source: `app`, the view's interface to the shell (which is only postMessage;
+// see browser/app-api.js). A view includes it with a script tag before its own scripts
+// (`../view-lib/app.js`), and the builder inlines it into the page, after browser/bytes.js
+// (`toHex`, `fromHex`, `concat`, `toJson`, `fromJson`).
 //
 // Core interface:
 //
@@ -30,38 +31,7 @@
 //   app.onFrame(fn)                fn(from, room, msg): one from a member of `room`
 //
 // Rooms and peers are identified by id in hex, as in the context. Between the view and the
-// guest a message is an object, as JSON in which any value may be bytes (`toJson`, as
-// guest-lib/base.js has it).
-
-function toHex(bytes) {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-function fromHex(hex) {
-  return Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
-}
-/** Concatenate byte arrays (or plain arrays of bytes) into a new buffer. */
-function concat(...parts) {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
-
-/** UTF-8 JSON to and from bytes, where a value may be bytes: a Uint8Array goes as
- *  `{ $bytes: [offset, length] }` into a tail after one 0 byte, which JSON text never holds. */
-function toJson(v) {
-  const tail = [];
-  let n = 0;
-  const json = JSON.stringify(v, (k, x) => (x instanceof Uint8Array
-    ? (tail.push(x), { $bytes: [(n += x.length) - x.length, x.length] }) : x));
-  const text = new TextEncoder().encode(json);
-  return tail.length ? concat(text, [0], ...tail) : text;
-}
-function fromJson(b) {
-  const z = b.indexOf(0), tail = b.subarray(z + 1);
-  return JSON.parse(new TextDecoder().decode(z < 0 ? b : b.subarray(0, z)), (k, x) =>
-    (x && Array.isArray(x.$bytes) ? tail.subarray(x.$bytes[0], x.$bytes[0] + x.$bytes[1]) : x));
-}
+// guest a message is an object, as JSON in which any value may be bytes (`toJson`).
 
 const app = (() => {
   const bytesOf = (v) => (v instanceof Uint8Array ? v : new Uint8Array(v));

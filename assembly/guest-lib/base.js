@@ -1,8 +1,9 @@
 // Guest source for a guest that keeps data: integers as bytes, a reader, the app's fs,
-// SHA-256, JSON, and the answer to a view's call. Listed right after net.js (`netSend`,
-// `toHex`, `fromHex`, `concat`, `EMPTY`), which comes after seedkernel's op-frame prelude
-// (`readOp`, `utf8Encode`, `utf8Decode`). Persona, circles and forum use it, and so do
-// threadstore's and blobstore's drivers.
+// SHA-256, messages of an app's peers, and the answer to a view's call. Listed after
+// browser/bytes.js (`toHex`, `fromHex`, `concat`, `EMPTY`, `toJson`, `fromJson`) and net.js
+// (`netSend`), which come after seedkernel's op-frame prelude (`readOp`, `utf8Encode`,
+// `utf8Decode`). Persona, circles and forum use it, and so do threadstore's and blobstore's
+// drivers.
 
 const ZERO32 = new Uint8Array(32);
 
@@ -57,21 +58,6 @@ const fs = {
   },
 };
 
-/** UTF-8 JSON to and from bytes, where a value may be bytes: for views, and for the calls one
- *  app here makes of another. A Uint8Array goes as `{ $bytes: [offset, length] }` into a
- *  tail after one 0 byte, which JSON text never holds; with none, it is plain JSON. */
-function toJson(v) {
-  const tail = [];
-  let n = 0;
-  const json = JSON.stringify(v, (k, x) => (x instanceof Uint8Array
-    ? (tail.push(x), { $bytes: [(n += x.length) - x.length, x.length] }) : x));
-  return tail.length ? concat([utf8Encode(json), [0], ...tail]) : utf8Encode(json);
-}
-function fromJson(b) {
-  const z = b.indexOf(0), tail = b.subarray(z + 1);
-  return JSON.parse(utf8Decode(z < 0 ? b : b.subarray(0, z)), (k, x) =>
-    (x && Array.isArray(x.$bytes) ? tail.subarray(x.$bytes[0], x.$bytes[0] + x.$bytes[1]) : x));
-}
 /** What an app's peers send each other is a message (`toJson`), read here; null for a frame
  *  that is none. An app whose parts share its protocol names each part by a key, such as
  *  `{ threadstore: frame }`, so they agree on nothing but their names. */

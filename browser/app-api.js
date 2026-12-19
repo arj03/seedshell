@@ -25,8 +25,11 @@
 // installed and run like any other, with no view, and the shell never calls its guest. That
 // is a bundle that serves other apps, such as storage, built by whoever wrote it.
 //
-// No imports: both the browser and the offline builder load this file. What only seedkernel
-// knows, which names are its host services, the caller passes in.
+// It imports nothing of seedkernel's: both the browser and the offline builder load this
+// file. What only seedkernel knows, which names are its host services, the caller passes in.
+
+import { toHex, fromHex } from "./bytes.js";
+export { toHex, fromHex };
 
 /** The contract version. An app's manifest names the version it was built for
  *  (`guest.config.shell.api`), and the shell refuses any other. */
@@ -217,12 +220,4 @@ export function contextJson({ me, nick, rooms, linked, contacts, nicks }) {
         contacts: sorted(contacts),
         nicks: Object.fromEntries([...nicks].sort(([a], [b]) => (a < b ? -1 : 1))),
     });
-}
-
-/** Bytes to lowercase hex and back. */
-export function toHex(bytes) {
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-export function fromHex(hex) {
-    return Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
 }

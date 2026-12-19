@@ -31,7 +31,7 @@ import { loadCrypto } from "seedkernel-wasm";
 import { NodeFs } from "seedkernel-wasm/fs-node";
 import { hostNode, identityAt, relayAt } from "./shell.mjs";
 import { ROOM_NAME_RE } from "../browser/peers.js";
-import { toJson as enc, fromJson as dec } from "./json.mjs";
+import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** Installed in this order: persona serves names to the other two, circles serves forum. */

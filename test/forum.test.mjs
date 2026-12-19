@@ -9,7 +9,7 @@ import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
 import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
 
-import { toJson as enc, fromJson as dec } from "../node/json.mjs";
+import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
 const bundles = {};
 for (const label of ["persona", "circles", "forum"]) bundles[label] = await appBundle(label);

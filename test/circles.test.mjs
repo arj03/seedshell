@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
 import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
 
-import { toJson as enc, fromJson as dec } from "../node/json.mjs";
+import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
 const circlesBlob = await appBundle("circles");
 /** Persona answers who signs a circle's trees: every app on threadstore asks it. */
@@ -36,6 +36,13 @@ const ui = async (n, request) => {
 const circleOf = async (n, id) => (await ui(n, { op: "state" })).circles.find((c) => c.id === id);
 const codeOf = async (n, id) => (await circleOf(n, id)).code;
 const membersOf = async (n, id) => ((await circleOf(n, id))?.members ?? []).map((m) => m.key).sort();
+/** A call of the circles service, as another app on the node makes it. */
+const service = async (n, request) => dec(await n.op("probe", "ask", enc(request)));
+/** A circle as plain peer keys, out of its members as the service answers them. */
+const keysIn = async (n, id) => {
+  const members = await service(n, { op: "members", circle: id });
+  return { current: members.map((m) => m.key).filter(Boolean), retired: members.flatMap((m) => m.retired) };
+};
 /** Link every pair, and tell each node its context. */
 async function mesh(...nodes) {
   for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) await link(nodes[i], nodes[j]);
@@ -76,8 +83,7 @@ test("nobody is in without asking: a joiner knocks, any member lets it in, and r
   assert.equal(await circleOf(eve, id), undefined, "eve is told nothing");
 
   // The circle as plain keys, for any app on the node.
-  const service = async (n, request) => dec(await n.op("probe", "ask", enc(request)));
-  assert.equal((await service(bob, { op: "keys", circle: id })).current.length, 3);
+  assert.equal((await keysIn(bob, id)).current.length, 3);
   assert.equal(await service(bob, { op: "isMember", circle: id, peer: ann.me }), true);
   assert.equal(await service(bob, { op: "isMember", circle: id, peer: eve.me }), false);
   assert.deepEqual((await service(eve, { op: "circles" })), []);
@@ -148,17 +154,16 @@ test("a member's new device: the service's version moves, and it hands out the n
   await mesh(owner, ann);
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
   await letIn(ann, id, owner);
-  const service = async (n, request) => dec(await n.op("probe", "ask", enc(request)));
-  await until(async () => (await service(owner, { op: "keys", circle: id })).current.includes(ann.me), 8000, "ann's key");
+  await until(async () => (await keysIn(owner, id)).current.includes(ann.me), 8000, "ann's key");
   const before = await service(owner, { op: "version" });
 
   // Ann's phrase boots a new device at epoch 1, which rotates her persona. Nothing in the
   // circle changes, but the key an app holds for her does.
   const fresh = await circleNode("ann-new", { root, epoch: 1 });
   await mesh(owner, fresh);
-  await until(async () => (await service(owner, { op: "keys", circle: id })).current.includes(fresh.me), 8000, "her new key");
+  await until(async () => (await keysIn(owner, id)).current.includes(fresh.me), 8000, "her new key");
   assert.notEqual(await service(owner, { op: "version" }), before, "an app holding the keys is told to take them again");
-  assert.ok((await service(owner, { op: "keys", circle: id })).retired.includes(ann.me), "the old key is retired");
+  assert.ok((await keysIn(owner, id)).retired.includes(ann.me), "the old key is retired");
 });
 
 test("an owner's new device seals its old lane, so a newcomer still reads the circle", async () => {

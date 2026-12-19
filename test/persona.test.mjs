@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
-import { toJson, fromJson } from "../node/json.mjs";
+import { toJson, fromJson } from "../browser/bytes.js";
 import { PersonaPhrase as P, keysWith, bootFrom } from "./persona-seed.mjs";
 
 const hex = (b) => Buffer.from(b).toString("hex");

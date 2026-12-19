@@ -46,7 +46,7 @@ const { signBundle, authorBundle, guestOpFraming, hybridAuthorKeysFromSeed }
 // ops. The same module the browser shell runs, so what is exercised here is its contract.
 const { APP_API, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, admitGate, appFacts, bundleDigest, contextJson, installRefusal, readNames, removalRefusal, toHex, fromHex }
   = await import("../browser/app-api.js");
-const { toJson, fromJson } = await import("../node/json.mjs");
+const { toJson, fromJson } = await import("../browser/bytes.js");
 // An app's source directory, read the way scripts/build-app-bundle.mjs reads it: the same
 // guest sources, view and module, so this test signs the bytes the builder would.
 const { readAppSource, guestLib } = await import("./app-source.mjs");

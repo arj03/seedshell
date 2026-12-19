@@ -44,6 +44,7 @@ import {
   APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
   admitGate, appFacts, bundleDigest, installRefusal, toHex, fromHex,
 } from "../browser/app-api.js";
+import * as bytes from "../browser/bytes.js";
 import { Peers, REQUEST_MS } from "../browser/peers.js";
 import { SHELL_OP_TELL, SHELL_PROTO } from "../browser/shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "../browser/shell-bundle.js";
@@ -184,96 +185,62 @@ const nameOf = (facts) => [facts.name, facts.version].filter(Boolean).join(" ");
 /** The `boot` op (app-api.js). A headless node's key is its own, so the note is empty. */
 const tellBooted = (guest) => guest.invoke(writeOp(APP_OP_BOOT, new Uint8Array(0)));
 
-/** Run a node hosting the app in `bundle` (.skb bytes). `head` lists the head's script
- *  paths in order; `grants` are extra globals for it. It runs alone, so it may require no
- *  other app's service, and nobody has a nick. The node uses `identity`, stores in `fs` (in
- *  memory if not given), registers on `relay` (`ws[s]://<key>@host[:port]`, `relaySecret` in
- *  hex if private) and joins `rooms`. `say` receives status messages. Returns
- *  `{ key, close }`. */
-export async function hostApp({ sodium, identity, relay, relaySecret = null, rooms, bundle, head, grants = {}, fs = null, say = console.log }) {
-  const node = await standNode({ sodium, identity, fs, say, onContext: () => void tellContext() });
-  const { shell, peers } = node;
-
-  // ── the app, and its head ─────────────────────────────────────────────────
-  const { facts } = node.admit(bundle);
-  // A head drives its app through the shell's two ops, which a bundle with no `shell` entry
-  // does not answer.
-  if (!facts.speaksShell) throw new Error(`${facts.name} has no shell entry, so there is nothing for a head to drive`);
-  // A guest's answer to a one-way peer frame is render bytes for the head; its answer to a
-  // request is the peer's reply, and the head never sees it (§12.10).
-  const guest = await shell.install(bundle, { onInbound: (claim, from, answer, oneWay) => { if (oneWay) render(answer); } });
-
-  // The head's `window`. Its parent is this shell: what the head posts goes to `fromHead`,
-  // and `toHead` delivers messages to its listeners as if from the parent.
+/** Run a node hosting one app, in `bundle` (.skb bytes), behind a head. `head` lists the
+ *  head's script paths in order, and `grants` are extra globals for it; the rest is as
+ *  `hostNode` takes it. The app runs alone, so it may require no other app's service, and
+ *  nobody has a nick. Returns `{ key, close }`. */
+export async function hostApp({ bundle, head, grants = {}, say = console.log, ...options }) {
   const listeners = [];
-  const parent = { postMessage: (msg) => queueMicrotask(() => fromHead(msg)) };
   const toHead = (msg) => {
     for (const fn of listeners) {
-      try { fn({ source: parent, data: msg }); }
-      catch (err) { say(`${facts.name}'s head: ${err.stack ?? err}`); }
+      try { fn({ source: parent, data: msg }); } catch (err) { say(`the head: ${err.stack ?? err}`); }
     }
   };
-  const window = { parent, addEventListener: (type, fn) => { if (type === "message") listeners.push(fn); } };
-
-  let ready = false;
+  let node = null, live = false, context = null;
   const queued = [];
-  /** Deliver a guest's render to the head. Before it's ready, renders are queued, except
-   *  context renders, since it gets a fresh context on ready. */
-  function render(payload, isContext = false) {
-    if (payload.length === 0) return;
-    if (ready) { toHead({ type: "render", payload }); return; }
-    if (isContext) return;
-    queued.push(payload);
-    if (queued.length > MAX_QUEUED_RENDERS) queued.shift();
-  }
-
-  /** Once the head is ready, tell the guest the context if it changed (peers.js
-   *  `tellContext`), and the head the answer. */
-  const telling = { told: null, busy: false, again: false };
-  async function tellContext() {
-    if (!ready) return;
-    await peers.tellContext(telling, (bytes) => guest.invoke(bytes), {
-      deliver: (answer) => render(answer, true),
-      failed: (err) => say(`${facts.name}: ${err.message}`),
-    });
-  }
-
+  /** A render for the head. Until it is ready, they wait: the last context, then the rest. */
+  const onRender = (_, payload, isContext) => {
+    if (live) toHead({ type: "render", payload });
+    else if (isContext) context = payload;
+    else if (queued.push(payload) > MAX_QUEUED_RENDERS) queued.shift();
+  };
   /** Handle a message from the head, as the page handles a view's: `ready`, and `call`
    *  (answered under its id). `conv` and `contact` don't apply here. */
-  function fromHead(msg) {
+  const fromHead = (msg) => {
     if (msg?.type === "ready") {
-      ready = true;
-      void tellContext().then(() => { for (const p of queued.splice(0)) render(p); });
+      live = true;
+      for (const payload of [context, ...queued.splice(0)]) if (payload) toHead({ type: "render", payload });
     } else if (msg?.type === "call") {
-      guest.invoke(writeOp(APP_OP_UI, msg.bytes)).then((payload) => toHead({ type: "answer", id: msg.id, payload }), (err) => {
-        say(`${facts.name}: ${err.message}`);
+      node.invoke(node.apps[0], APP_OP_UI, msg.bytes).then((payload) => toHead({ type: "answer", id: msg.id, payload }), (err) => {
+        say(`${node.apps[0]}: ${err.message}`);
         toHead({ type: "answer", id: msg.id, error: err.message });
       });
     }
-  }
+  };
+  // The head's `window`. Its parent is this shell: what the head posts goes to `fromHead`,
+  // and `toHead` delivers messages to its listeners as if from the parent.
+  const parent = { postMessage: (msg) => queueMicrotask(() => fromHead(msg)) };
+  const window = { parent, addEventListener: (type, fn) => { if (type === "message") listeners.push(fn); } };
 
-  // Told how the node booted before the head can ask for the context, and its answer queued.
-  try { render(await tellBooted(guest)); } catch (err) { say(`${facts.name}: ${err.message}`); }
-
-  // The head's scripts share this process's global scope, as a page's scripts share the
-  // page's, so a process runs one head.
-  Object.assign(globalThis, { window, ...grants });
-  for (const path of [VIEW_LIB, ...head]) {
-    try { runInThisContext(readFileSync(path, "utf8"), { filename: path }); }
-    catch (err) { say(`${facts.name}'s head: ${err.stack ?? err}`); throw err; }
-  }
-
-  // ── the relay and its rooms ───────────────────────────────────────────────
-  await node.join({ relay, relaySecret, rooms, named: nameOf(facts) });
-  return { key: peers.me, close: () => node.close() };
+  const { key, close } = await hostNode({
+    ...options, say, bundles: [bundle], onRender,
+    // The head's scripts share this process's global scope, as a page's scripts share the
+    // page's, so a process runs one head.
+    ready: (hosted) => {
+      node = hosted;
+      Object.assign(globalThis, bytes, { window, ...grants });
+      for (const path of [VIEW_LIB, ...head]) runInThisContext(readFileSync(path, "utf8"), { filename: path });
+    },
+  });
+  return { key, close };
 }
 
 /** Run a node hosting the apps in `bundles` (.skb bytes each), installed in order, so an app
  *  that serves another goes before it. None has a head: each that speaks the shell's ops is
  *  told an empty `boot` once installed, then the context whenever it changes, and
  *  `invoke(label, op, bytes)` calls an app's guest with an op, `ui` say, and answers its
- *  answer. `onRender(label, bytes)` receives what a guest renders: its answers to `boot`, to
- *  the context and to one-way peer frames.
+ *  answer. `onRender(label, bytes, isContext)` receives what a guest renders: its answers to
+ *  `boot`, to the context and to one-way peer frames.
  *
  *  An app that requires an app service none before it serves is refused, and the node with
  *  it. One that serves `names` names peers, as in the page.
@@ -320,7 +287,7 @@ export async function hostNode({ sodium, identity, relay, relaySecret = null, ro
   async function tellContext(app) {
     if (!app.facts.speaksShell) return;
     await peers.tellContext(app, (bytes) => app.guest.invoke(bytes), {
-      deliver: (answer) => { if (answer.length) onRender(app.label, answer); },
+      deliver: (answer) => { if (answer.length) onRender(app.label, answer, true); },
       failed: (err) => say(`${app.facts.name}: ${err.message}`),
       // What a names app calls peers may change with who is linked.
       done: () => { if (servesNames(app)) void peers.rename(); },

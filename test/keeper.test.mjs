@@ -21,7 +21,7 @@ import { hostNode, identityAt } from "../node/shell.mjs";
 import { sodium, until, appBundle } from "./nodes.mjs";
 import { KEEPER_APPS, startKeeper } from "../node/keeper.mjs";
 
-import { toJson as enc, fromJson as dec } from "../node/json.mjs";
+import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const bundles = await Promise.all(KEEPER_APPS.map(appBundle));
 const ROOM = "keeper-test", ROOM2 = "keeper-knock-test";
 const quiet = () => {};

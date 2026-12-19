@@ -9,7 +9,7 @@ const OP_UI = "ui";
 const OP_BOOT = "boot";
 const OP_NAMES = "names";
 
-/** What a handler answers, as bytes: an object for the view through `toJson` (base.js), so
+/** What a handler answers, as bytes: an object for the view through `toJson` (bytes.js), so
  *  any of its values may be bytes; bytes, such as a peer's reply, as they are; or nothing. */
 const answer = (m) => (m instanceof Uint8Array ? m : m ? toJson(m) : EMPTY);
 

@@ -55,7 +55,7 @@ One file beside the app's sources. Every path in it is relative to it, and only 
 | `protocols` | The protocol ids the app claims. A peer's frame under one of them reaches its guest, and they are the only ids its guest may send under. The builder tells the guest them too, as `APP.protocols`, since a guest is handed its config and not its manifest's claims. Left out, the one id the label spells, which is what chat and jam claim. |
 | `services` | The local service ids the app claims: other apps on the node that require one of them call its guest. Each id has one holder on a node. May be left out. |
 | `requires` | Everything its guest reaches: `_net` (the network), `identity` (signing as this node, in its own scope), `fs` (a keyspace of its own), `timer` (one wake), or a service id another app claims. The shell grants no other host service, and the consent row shows the list. An app reaching another app's service is installed only once an app serving it is, and an app another stands on is removed only after it. Left out, `_net`. |
-| `guest` | The guest's source files, joined in order behind seedkernel's op-frame and guest-lib's prelude (`net.js`, `base.js`, `context.js`), which the builder puts in front. A library two apps share is one more path. Left out, the guest is the room pipe (`guest-lib/room-pipe.js`). |
+| `guest` | The guest's source files, joined in order behind seedkernel's op-frame and the prelude (`browser/bytes.js`, and guest-lib's `net.js`, `base.js` and `context.js`), which the builder puts in front. A library two apps share is one more path. Left out, the guest is the room pipe (`guest-lib/room-pipe.js`). |
 | `ui` | The view, an HTML page, with any stylesheets and scripts it names. Left out for an app with nothing to show. |
 | `modules` | Pure WASM modules, by the name the guest calls each, each a built `.wasm`. May be left out. |
 
@@ -90,10 +90,11 @@ A caller the guest defines no entrypoint for is refused, so a guest never tells 
 apart: what reaches `onApp` came from an app on this node, and what reaches `onPeer` from a
 peer. An install is refused when the guest cannot serve what its manifest claims: `onPeer`
 for its protocols, `onApp` or `onHost` for its services, and `onHost` for the timer.
-The builder puts guest-lib's prelude in front of every app's guest: `net.js` (`netSend`,
-`toHex`, `fromHex`, `concat`, `EMPTY`), `base.js` (integers as bytes, `Reader`, `fs`,
-`sha256`, `toJson`, `fromJson`, `answerView`) and `context.js`, which defines `onHost` and
-`onPeer`, so a guest is written as what it does with each caller:
+The builder puts a prelude in front of every app's guest: `browser/bytes.js` (`toHex`,
+`fromHex`, `concat`, `EMPTY`, `toJson`, `fromJson`), and guest-lib's `net.js` (`netSend`),
+`base.js` (integers as bytes, `Reader`, `fs`, `sha256`, `peerJson`, `sendAs`,
+`answerView`) and `context.js`, which defines `onHost` and `onPeer`, so a guest is written
+as what it does with each caller:
 
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: its reply as bytes, a render, or null
@@ -107,7 +108,7 @@ guest.defer = true;                  // every entrypoint defers, to wait on peer
 **Between a view and its guest a message is an object, in which any value may be bytes.**
 It travels as UTF-8 JSON, with each Uint8Array in it replaced by `{ $bytes: [offset,
 length] }` into a tail after one 0 byte, which JSON text never holds; one with no bytes is
-plain JSON (`toJson` and `fromJson`, base.js and view-lib alike). So audio and images
+plain JSON (`toJson` and `fromJson`, `browser/bytes.js`). So audio and images
 never become text. A guest answers a view with an object, and renders to it an object with
 a `type`, such as notes' `{ type: "changed", room }`. The calls one app makes of another
 use the same `toJson`, which is how Persona's pictures reach forum's view as bytes. Only
@@ -248,7 +249,7 @@ never hold different pictures.
 
 A view need not write any of that. `assembly/view-lib/app.js`, named in a script tag ahead
 of the view's own (`<script src="../view-lib/app.js"></script>`), is the same door as one
-object, with `toHex`, `fromHex` and `concat` beside it:
+object, with `toHex`, `fromHex`, `concat`, `toJson` and `fromJson` (`browser/bytes.js`) beside it:
 
 | | |
 | --- | --- |

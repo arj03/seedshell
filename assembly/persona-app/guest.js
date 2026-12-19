@@ -373,9 +373,9 @@ async function standing() {
   if (log && log.frozen !== null) return { ...out, state: "frozen", at: log.frozen };
   if (have > self.epoch) {
     if (!equal(log.records[self.epoch].key, myKey)) return { ...out, state: "conflict", why: "another key holds this epoch" };
-    return { ...out, state: have === self.epoch + 1 ? "current" : "rotated", current: have - 1 };
+    return { ...out, state: have === self.epoch + 1 ? "current" : "rotated" };
   }
-  if (have < self.epoch) return { ...out, state: "waiting", have, why: "the log up to the epoch before is not here yet" };
+  if (have < self.epoch) return { ...out, state: "waiting", why: "the log up to the epoch before is not here yet" };
   // This node's key may belong to no other persona.
   const naming = named.get(toHex(myKey.subarray(0, ED)));
   if (naming && [...naming].some((x) => x !== h)) return { ...out, state: "refused", why: "another persona names this node's key" };
@@ -454,8 +454,8 @@ async function copies() {
 async function status() {
   const mine = idOf(myKey.subarray(0, ED));
   return {
-    ...(await standing()), self: mine ? toHex(mine) : null, me: toHex(myKey.subarray(0, ED)),
-    profile: mine ? profileJson(await profileOf(mine)) : null, personas: logs.size,
+    ...(await standing()), self: mine ? toHex(mine) : null,
+    profile: mine ? profileJson(await profileOf(mine)) : null,
   };
 }
 
@@ -549,7 +549,6 @@ async function onApp(app, body) {
     const log = logs.get(ask.id);
     return toJson(log ? log.records.slice(0, lastOf(log) + 1).map((r) => ({ epoch: r.n, key: r.key })) : []);
   }
-  if (ask.op === "names") return toJson(await names());
   if (ask.op === "profiles") {
     const ids = [...new Set((Array.isArray(ask.ids) ? ask.ids.slice(0, 1024) : [])
       .filter((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)))];

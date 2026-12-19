@@ -208,7 +208,7 @@ Under the `persona` protocol, by the transport's request and reply, beside threa
 blobstore's for the profiles; anyone linked may ask, since a log and a profile hold nothing
 private. The logs cannot be threadstore's, which checks every root by the key a log gives,
 so they have two messages of their own. Every frame is a message in JSON with bytes
-(`toJson`, guest-lib/base.js) that names its part by its key, threadstore's
+(`toJson`, browser/bytes.js) that names its part by its key, threadstore's
 `{ threadstore: frame }` and blobstore's `{ blobs: frame }` among them:
 
 ```
@@ -247,7 +247,7 @@ newer one exists elsewhere.
 ## The service
 
 Other apps ask at `onApp`, in JSON with ids and peer keys in hex, and node keys and pictures
-as their bytes (`toJson`, guest-lib/base.js). Reads only:
+as their bytes (`toJson`, browser/bytes.js). Reads only:
 
 | Call | Answer |
 | --- | --- |
@@ -257,7 +257,6 @@ as their bytes (`toJson`, guest-lib/base.js). Reads only:
 | `version()` | a count that moves whenever this node learns a record; it starts anywhere when persona starts |
 | `fetch(id?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and answers the current key |
 | `keys(id)` | every node key the persona has had, by epoch |
-| `names()` | each persona's current node key with its nick |
 | `profiles(ids)` | the profiles of these personas: nick and picture, fetched from linked peers when not held |
 
 - **Live and past questions use different calls.** `idOf` answers only for a current key: the

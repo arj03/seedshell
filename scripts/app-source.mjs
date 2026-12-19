@@ -33,11 +33,14 @@ const APP_LABEL = /^[A-Za-z0-9_-]{1,64}$/;
 /** Read as LF: these bytes are signed, and must not depend on the checkout's line endings. */
 const lf = (path) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
 
+/** browser/bytes.js as a plain script, in front of every app's guest and of view-lib/app.js. */
+const BYTES = lf(join(dirname(fileURLToPath(import.meta.url)), "../browser/bytes.js")).replace(/^export /gm, "");
+
 /** A file from assembly/guest-lib. */
 const GUEST_LIB = join(dirname(fileURLToPath(import.meta.url)), "../assembly/guest-lib");
 export const guestLib = (name) => lf(join(GUEST_LIB, name));
 
-/** What every app's guest stands on, in front of its own files: the network, bytes and fs,
+/** What every app's guest stands on, after `BYTES` and before its own files: the network, fs,
  *  then the node's context and the entrypoints. A boot bundle's guest is its files alone. */
 const PRELUDE = ["net.js", "base.js", "context.js"];
 
@@ -62,7 +65,7 @@ function readView(rel, text) {
       return `<style>\n${beside(href, "</style")}</style>`;
     })
     .replace(/<script\b([^>]*?)\s*\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
-      (tag, before, src, after) => `<script${before}${after}>\n${beside(src, "</script")}</script>`);
+      (tag, before, src, after) => `<script${before}${after}>\n${src.endsWith("view-lib/app.js") ? BYTES : ""}${beside(src, "</script")}</script>`);
 }
 
 /** Everything `authorBundle` needs for the app in `appDir` except `version` (the author's
@@ -77,7 +80,7 @@ export async function readAppSource(appDir, guestOpFraming) {
   const protocols = app.protocols ?? [app.app];
   const modules = Object.entries(app.modules ?? {})
     .map(([name, rel]) => ({ name, wasm: new Uint8Array(readFileSync(join(appDir, rel))) }));
-  const guest = [...(app.boot ? [] : PRELUDE.map(guestLib)),
+  const guest = [...(app.boot ? [] : [BYTES, ...PRELUDE.map(guestLib)]),
     ...(app.guest ? app.guest.map(text) : [guestLib("room-pipe.js")])];
 
   const source = {

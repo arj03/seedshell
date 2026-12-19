@@ -29,7 +29,7 @@ export const sha = (b) => new Uint8Array(createHash("sha256").update(b).digest()
 const flat = (v) => (Array.isArray(v) ? Uint8Array.from(Buffer.concat(v.map((p) => Buffer.from(p)))) : new Uint8Array(v));
 
 /** The drivers as a factory: each node gets its own copy bound to its own host, with what the
- *  guest prelude gives them (seedkernel's op-frame, guest-lib/net.js). `patch` ([from, to])
+ *  guest prelude gives them (seedkernel's op-frame, browser/bytes.js, guest-lib/net.js). `patch` ([from, to])
  *  changes threadstore's source. */
 function drivers(patch) {
   let store = THREADSTORE;

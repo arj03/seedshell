@@ -248,12 +248,11 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 | --- | --- |
 | `circles()` | the circles this node is in: owner, id and name |
 | `members(circle)` | each member's id, current peer key and retired peer keys, after local exclusions |
-| `keys(circle)` | the circle as plain peer keys: every member's current key, and every member's retired keys |
 | `isMember(circle, peer key)` | whether this is the current peer key of a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |
 
-`keys` hands out plain keys, so an app that only takes sets of keys needs to know nothing of
-circles, ids or personas: it takes the sets again whenever `version()` has moved.
+An app that only takes sets of keys has them from `members`, and takes them again whenever
+`version()` has moved.
 
 **Changes are the circles app's own.** Creating a circle, knocking, accepting, kicking,
 banning and naming admins happen at `onHost`, from its view or the operator. No app call
