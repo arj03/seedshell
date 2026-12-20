@@ -50,9 +50,9 @@ own key: its record 0 commits to a next key of zero, which no key hashes to, so 
 rotates. A node that takes a phrase later is a new persona under a new key, and what it wrote
 before stays under its old id.
 
-**One node key, one persona.** A persona is not a set of devices: someone with two devices has
-two personas, and linking them is a layer above. A persona is the same everywhere it is used,
-so two apps that both see it can tell; two unlinked names are two personas.
+**One node key, one persona.** A persona is not a set of devices yet (Several devices, below):
+someone with two devices has two personas. A persona is the same everywhere it is used, so two
+apps that both see it can tell; two unlinked names are two personas.
 
 ## Keys from the phrase
 
@@ -330,6 +330,61 @@ as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
 
 The bundle needs `identity`, `fs` and `_net`, all of which seedshell grants. Seedkernel needs
 no change for personas: every record is signed by a node with its own key.
+
+## Several devices
+
+Not built. Today one device writes as a persona at a time. But everything names the persona's
+id and not its key, so a persona could have a list of devices, each with a key of its own. The
+list would be a post in the persona's public tree, as its profile is, signed by its main key,
+the one from the phrase, and the newest one would count. Each device would write its own
+trees, which threadstore keeps side by side, so two that write at once make no fork.
+
+A circle of devices looks tempting, as circles have members, admins and an owner already. But
+Ann would then be a circle inside her friends' circle, and that raises questions:
+
+- If Ann is an admin there, is her phone one too?
+- If her phone bans someone and she then removes the phone, does the ban still count?
+- If two friends hold different versions of Ann's circle, who do they each think is in theirs?
+
+With a flat list none of these come up. The friends' circle has one member, Ann, whichever
+device she uses, and what any of them signs is Ann's. So the list would hold devices only,
+never a persona or a circle.
+
+**Each device looks after its own history.** A device that changes its key signs its own posts
+again under the new one, but for those the user leaves out, as a persona that moves does now.
+The others keep their keys and their trees, so they can write on before they hear of it, and
+what they wrote while away is not lost.
+
+**The list keeps each device's keys in order,** the newest one current. That order is what says
+a new key takes the place of an old one, and the older keys still check what they signed. Only
+the main key needs its next one fixed in advance, as nothing stands above it. For the others
+the main device's word is enough, so changing their keys takes no phrase.
+
+**A root's `ref` would name the device, and which of its keys,** 2 bytes each. The main device
+is device 0 and its keys are the epochs, so every `ref` there is today keeps its meaning. A key
+comes `after` the earlier ones of the same device, and no others.
+
+**A new device makes its own key,** and only the public half leaves it. It restarts with that
+key and signs a request to be a device of the persona, as nobody may list a key whose holder
+did not ask. It cannot use the key it had, as a browser's own key is a persona already, and a
+key that two personas name is nobody's. The user carries the request's hash to the main device
+by any channel, the request itself comes over a link, and the main device puts it on the list.
+
+**A stolen or lost device is the same step:** the phone, or the one bought in its place, asks
+with a new key, and the main device lists it as the next key of that device, not as a new one.
+It gets the device's posts back from peers, the user leaves out the thief's, and the old key
+counts no more. What no peer had yet is lost, so a phone still in hand syncs first.
+
+**A device removed from the list** adds nothing more, and what it wrote stays, as for one that
+was sold.
+
+**What is left to build.** In a trial with a laptop, a phone and a tablet, threadstore did all
+this with one change: it remembers one key that started over for each author, and has to
+remember one for each device, or an author's own devices take old trees back from a peer that
+is behind. The rest is Persona's:
+- to take a device's request, and to keep the list;
+- to compare keys of one device only, where it compares whole refs today;
+- to `admit` a new key only once the list that names it is here.
 
 ## Open questions
 
