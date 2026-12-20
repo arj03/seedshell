@@ -350,6 +350,13 @@ With a flat list none of these come up. The friends' circle has one member, Ann,
 device she uses, and what any of them signs is Ann's. So the list would hold devices only,
 never a persona or a circle.
 
+**The master is the phrase, not a device.** The main device is only the one that holds the
+main key now. It keeps the list, but it cannot choose the next main key: that comes from the
+phrase, which is kept on no device. So when the main device is lost or stolen, the user enters
+the phrase on another, which becomes the main one, and the old key counts no more. The user can
+then undo what a thief did from any device, including adding new devices. Whoever has the
+phrase has the persona with all its devices, so it is the one thing to guard.
+
 **Each device looks after its own history.** A device that changes its key signs its own posts
 again under the new one, but for those the user leaves out, as a persona that moves does now.
 The others keep their keys and their trees, so they can write on before they hear of it, and
@@ -357,8 +364,8 @@ what they wrote while away is not lost.
 
 **The list keeps each device's keys in order,** the newest one current. That order is what says
 a new key takes the place of an old one, and the older keys still check what they signed. Only
-the main key needs its next one fixed in advance, as nothing stands above it. For the others
-the main device's word is enough, so changing their keys takes no phrase.
+the main key needs its next one fixed in advance, as no other device can vouch for it. For the
+others the main device's word is enough, so changing their keys takes no phrase.
 
 **A root's `ref` would name the device, and which of its keys,** 2 bytes each. The main device
 is device 0 and its keys are the epochs, so every `ref` there is today keeps its meaning. A key
@@ -384,7 +391,8 @@ remember one for each device, or an author's own devices take old trees back fro
 is behind. The rest is Persona's:
 - to take a device's request, and to keep the list;
 - to compare keys of one device only, where it compares whole refs today;
-- to `admit` a new key only once the list that names it is here.
+- to `admit` a new key only once the list that names it is here;
+- to undo what a thief did from any device, including adding new devices.
 
 ## Open questions
 
