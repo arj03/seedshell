@@ -8,7 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
+import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
+import { author, sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
 import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
@@ -164,6 +165,30 @@ test("a member's new device: the service's version moves, and it hands out the n
   await until(async () => (await keysIn(owner, id)).current.includes(fresh.me), 8000, "her new key");
   assert.notEqual(await service(owner, { op: "version" }), before, "an app holding the keys is told to take them again");
   assert.ok((await keysIn(owner, id)).retired.includes(ann.me), "the old key is retired");
+});
+
+test("a request to join that was lost is heard once the joiner refreshes", async () => {
+  const [owner, joiner] = [await circleNode("owner"), await circleNode("joiner")];
+  await mesh(owner, joiner);
+  const { id, code } = (await ui(owner, { op: "create", name: "friends" })).circles[0];
+  // The owner's Circles is away: what stands in for it counts the frames, and keeps none.
+  const away = authorBundle(sodium, author, {
+    app: "circles", version: 1, modules: [], protocols: ["circles"], services: ["circles"],
+    guestRequires: [], guestConfig: {},
+    guestSource: `${guestOpFraming()}
+let lost = 0;
+function onPeer() { lost++; return new Uint8Array(0); }
+function onHost() { return Uint8Array.of(lost); }`,
+  }).blob;
+  await owner.install(away, { replaces: "circles" });
+  await ui(joiner, { op: "knock", code });
+  await until(async () => (await owner.op("circles", "lost"))[0] > 0, 8000, "the request is lost");
+  await owner.install(circlesBlob, { replaces: "circles" });
+  await owner.context();
+
+  await ui(joiner, { op: "refresh" });
+  const requests = async () => (await circleOf(owner, id)).requests.map((r) => r.key);
+  await until(async () => (await requests())[0] === joiner.me, 8000, "the owner hears it");
 });
 
 test("an owner's new device takes back what a thief did, and a newcomer reads the circle", async () => {

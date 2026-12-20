@@ -58,13 +58,17 @@ That one step handles three problems:
 
 You need the phrase, and a peer or [keeper](docs/SOCIAL.md#keeper-mode) that has your history.
 
-Few systems without a server can do this. In Scuttlebutt, a lost or stolen key means
+This works because you may rewrite your own history here, once with each new key. That is a
+trade-off: a post you signed is not there for good, since you can leave it out when you move.
+
+Other systems choose differently. In Scuttlebutt a feed can only be added to, so nobody can
+change what was said. But then a lost or stolen key means
 [a new identity](https://ssbc.github.io/scuttlebutt-protocol-guide/), and a forked feed is
 [irrecoverable](https://github.com/ssbc/ssb-db2#preventing-forking-feeds). Nostr has
 [no way to replace a key](https://nostrcg.github.io/devguide/guides/key-management). Bluesky
 can replace one, through [a central directory](https://web.plc.directory/spec/v0.1/did-plc)
-that keeps the order of the changes. Here the peers check it themselves, and the relay only
-connects them. Committing to the next key in advance is an idea from
+that keeps the order of the changes. Here the peers check the new key themselves, and the
+relay only connects them. Committing to the next key in advance is an idea from
 [KERI](https://arxiv.org/abs/1907.02143).
 
 ## Quick start

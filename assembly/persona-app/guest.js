@@ -232,7 +232,12 @@ const store = Threadstore.open({
   },
   accepts: takesProfile,
   keeps: () => true,
-  onPush: (peer, ctx) => equal(ctx, PROFILES) && syncProfiles([peer]),
+  // A peer not known may have got Persona after it was linked: its log comes first.
+  onPush: async (peer, ctx) => {
+    if (!equal(ctx, PROFILES)) return false;
+    if (!idOf(peer)) await askPeer(peer, ZERO32);
+    return await syncProfiles([peer]);
+  },
 });
 const blobs = Blobs.open({ send: sendAs(PERSONA, "blobs") });
 

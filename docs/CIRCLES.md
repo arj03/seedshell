@@ -200,12 +200,13 @@ a knock of its own can do.
 **Joining:**
 
 1. A member gives the joiner the circle's code, by whatever channel they share.
-2. The joiner's node signs a knock and sends it to every peer it is linked to, and to each it
-   links to later, until it is in or the knock expires. A member keeps the knock, if it is
-   fresh, proves the code, and comes from the joiner or a member, and shows it in its view. A node linking to a peer
-   asks it for the knocks it holds for circles both are in, so a knock left with a keeper
-   reaches a member that comes online later. Any other peer drops it, and so does a member
-   that holds the joiner in already.
+2. The joiner's node signs a knock and sends it to every peer it is linked to, to each it
+   links to later, and to all again when the joiner refreshes, until it is in or the knock
+   expires. A member keeps the knock, if it is fresh, proves the code, and comes from the
+   joiner or a member, and shows it in its view. A node linking to a peer asks it for the
+   knocks it holds for circles both are in, so a knock left with a keeper reaches a member
+   that comes online later. Any other peer drops it, and so does a member that holds the
+   joiner in already.
 3. Any member accepts it: an accept post in that member's lane, pushed to the members linked
    and to the joiner.
 4. The joiner, pushed a circle it does not know, asks that peer which lanes it may read, which

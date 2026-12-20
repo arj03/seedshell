@@ -264,6 +264,16 @@ test("a profile a peer offers of a stranger is kept only once an app asks for it
   assert.deepEqual([spam.nick, spam.picture], ["spam", null], "a profile asked for is fetched from a linked peer");
 });
 
+test("a peer linked before it has Persona is named once it has a profile", async () => {
+  const [ann, bob] = [await personaNode("ann", null, 0), await standUp("bob")];
+  await link(ann, bob);
+  await ann.context();
+  await bob.install(persona);
+  await bob.context();
+  await setProfile(bob, "bob");
+  await until(async () => (await names(ann))[bob.me] === "bob", 8000, "ann names bob");
+});
+
 test("who keeps a persona: a peer that holds its history to the newest step, and its profile", async () => {
   const root = await rootOf(8);
   const a = await personaNode("a", root, 0);

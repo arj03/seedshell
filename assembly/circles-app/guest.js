@@ -721,6 +721,7 @@ async function act(ask) {
     changed();
   } else if (ask.op === "refresh" || ask.op === "keep") {
     // `keep` is a keeper's call, made by its script: the same catch-up, from every linked peer.
+    await knockAt(linked());                  // again, as one sent before may have been lost
     await sync(linked());
     await askKnocks(linked());
   }

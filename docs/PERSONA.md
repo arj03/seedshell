@@ -258,7 +258,8 @@ so they have two messages of their own. Every frame is a message in JSON with by
 
 - **Each peer newly linked** is asked for this node's own log, to catch up or learn it moved
   on, for its own log, so its profile is taken as a linked peer's, and for what is new of the
-  profiles kept here.
+  profiles kept here. One that pushes its profile and is not known, as it got Persona after it
+  was linked, is asked for its own log then.
 - **A log is fetched** when an app asks for it (`fetch`), when a profile tree comes of a
   persona whose key is not held, and from where the log held ends when a rotation is pushed
   past it.
