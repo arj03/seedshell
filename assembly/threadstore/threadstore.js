@@ -665,7 +665,7 @@ const Threadstore = (() => {
               : newLog(`d.${t.tag}.log`, UPDATE, from, updates.before);
             await append(log, updates.items, nodes, end);
             Object.assign(t, { root, log, checked: N < 0 ? from : t.checked });
-            ctx.took += 1 + updates.items.length;
+            took += 1 + updates.items.length;
           }
           // A lane's posts make the top in its update, which is in the log held; and they
           // extend the lane held.
@@ -692,7 +692,7 @@ const Threadstore = (() => {
               t.lanes.set(s.thread, lane);
               written.set(s.thread, lane);
               if (posts.length) ctx.changed.push({ context, author, ref: root.ref, thread: fromHex(s.thread) });
-              ctx.took += posts.length;
+              took += posts.length;
             } catch (e) { ctx.faults.push({ peer, author, thread: fromHex(s.thread), why: e.message }); }
           }
           if (moves || written.size) await save(t, [...written.values()]);
@@ -702,15 +702,17 @@ const Threadstore = (() => {
     }
 
     const met = new Map();                        // the peers synced from while held, by hex
+    let took = 0;                                 // updates and posts taken, by any sync
     /** Take from each of `peers` what is new in `context`: with `what` a list of threads, every
      *  author's lane in them; "logs", every tree's log; "all", the logs and every lane they show
      *  to be behind. A log or lane not held comes whole, or its last `tail` items, and this
      *  node's own logs come whole. A peer is asked again while its answer says there is more,
-     *  or for "all" a lane is behind, and only while something comes. Answers { changed, faults }. */
+     *  or for "all" a lane is behind, and only while something comes, to this sync or another
+     *  beside it. Answers { changed, faults }. */
     async function sync(peers, context = EMPTY, what = "all", { tail = 0 } = {}) {
       const changed = [], faults = [], self = await names.self().catch(() => null), keeper = !!(await keeps(context));
       for (const peer of peers) {
-        const ctx = { peer, context, keeper, changed, faults, took: 0, replaces: new Set() };
+        const ctx = { peer, context, keeper, changed, faults, replaces: new Set() };
         try {
           // Where the peer this author chose has another history, it is asked as if none were
           // here, and its copy replaces this one as it comes.
@@ -718,6 +720,7 @@ const Threadstore = (() => {
             if (l.other) ctx.replaces.add(prefix(l.author, l.ref, context));
           }
           for (let first = true, more = false; ; first = false) {
+            const before = took;
             const held = [], hs = (await trees(context)).filter((h) => !ctx.replaces.has(h.p));
             const asks = new Map(Array.isArray(what) ? what.map((th) => [toHex(th), []]) : []);
             for (const h of hs) {
@@ -739,10 +742,10 @@ const Threadstore = (() => {
             const reply = await request(peer, READ, [named(context), u32(keeper ? 0 : tail), u8(keeper || !Array.isArray(what) ? 1 : 0), u16(held.length), ...held,
               u16(asks.size), ...[...asks].flatMap(([th, list]) => [fromHex(th), u16(list.length), ...list])]);
             if (!reply.length) break;
-            const r = new Reader(reply), took = ctx.took;
+            const r = new Reader(reply);
             more = r.u8() === 1;
             for (let n = r.u16(); n > 0; n--) await take(r, ctx);
-            if (ctx.took === took) break;
+            if (took === before) break;
           }
         } catch (e) { faults.push({ peer, why: e.message }); }
       }

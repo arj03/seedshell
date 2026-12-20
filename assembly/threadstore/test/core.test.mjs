@@ -231,6 +231,19 @@ test("a keeper takes only what starts at 0, from holders of parts, and they add 
   assert.deepEqual(await everything(keeper, A), all);
 });
 
+test("a sync ends with all it asked for, where another took the log meanwhile", async () => {
+  const net = network();
+  const author = node(net, { name: "author" }), reader = node(net, { name: "reader" });
+  const T = await thread(author, "T"), A = await idOf(author), answer = author.store.onFrame;
+  author.store.onFrame = async (peer, frame) => {
+    author.store.onFrame = answer;
+    await sync(reader, author, "logs");
+    return await answer(peer, frame);
+  };
+  await sync(reader, author, "all");
+  assert.deepEqual(await texts(reader, A, T), ["T 1"]);
+});
+
 // ---- keys -------------------------------------------------------------------------------------
 
 // Three names for keys. Their numbers say nothing: only `after` says which is after which.
