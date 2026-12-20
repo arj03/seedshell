@@ -107,7 +107,10 @@ of the author's tree: a post's id covers neither the posts before it nor its pla
 
 ### What it does not do
 
-- **Choose between the branches of a fork.** It shows that there are two.
+- **Choose between the branches of a fork.** It shows that there are two. Their author chooses
+  one, and it is everybody's once they confirm it under their next key
+  ([PERSONA](PERSONA.md)). [2P-BFT-Log](https://arxiv.org/abs/2307.08381) (Lavoie, 2023) keeps
+  the author from going on instead, which is harsh where the cause was two honest devices.
 - **Show a head nobody has passed on.**
 - **Work in a room,** which has no fixed members. There, heads could only pass between peers.
 
@@ -200,10 +203,6 @@ older node. It would sync as any update does, but `threads()` would list it.
 
 ## Open questions
 
-- **What happens once a fork is found?** The state only shows it.
-  [2P-BFT-Log](https://arxiv.org/abs/2307.08381) (Lavoie, 2023) has every correct replica
-  agree on the earliest point of the fork, with the proof, and keeps the author from going on.
-  That is harsh where the cause was two honest devices of one member.
 - **How many members are enough,** to say a restored member is caught up? More than half of
   the others is a start, but one who is gone for good never answers, so the user has to be
   able to go on anyway.

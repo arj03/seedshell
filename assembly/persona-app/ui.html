@@ -20,6 +20,8 @@
     <p id="standing" class="muted"></p>
     <div class="inline" id="active" hidden>
       <button id="copy" class="small">Copy persona id</button>
+      <button id="move-on" class="small"
+              title="If someone else may have this key, or another device writes with it">Move to its next key</button>
       <button id="forget" class="small" title="Go back to this browser's own key; the phrase can restore the persona with a peer or keeper that holds its history">Stop using it in this browser</button>
     </div>
     <div class="inline" id="start" hidden>
@@ -36,6 +38,17 @@
       they are gone for everyone who learns of your new key. They are in the order they were
       signed, the last first, as whoever writes a post sets its time. If some are not here yet,
       link to a peer that has them first, or they go too. You can only do this now.</p>
+    <div id="latest-two">
+      <p>There are two versions of your posts, probably because two devices used the same key.
+        You see one of them here. The buttons below show you another: the browser restarts, and
+        you can switch back until you confirm.</p>
+      <p>Did you restore with <b>Use it here again</b>? Then also press <b>Move to its next
+        key</b>. Otherwise some people will keep seeing the other version.</p>
+      <p id="latest-waiting">Waiting for the version from <b id="latest-waiting-for"></b>. You
+        need to be linked to them. Press <b>Look again</b> to see if it has arrived. Until then
+        you see the version you had.</p>
+      <div class="inline" id="latest-use"></div>
+    </div>
     <ul id="latest-list" class="copies-list"></ul>
     <button id="latest-older" class="small">Show older</button>
     <p id="latest-none">None yet: link to someone who has them.</p>
@@ -109,8 +122,9 @@
       <p class="muted"><b>Use it here again</b> if this browser had it and forgot it: the same key
         as before. <b>Move it to this device</b> if it lives on another one now, or someone may
         have its key: this device gets the persona's next key, and the other device's key stops
-        counting. Either way the browser restarts as the persona, after the shell asks you to
-        confirm.</p>
+        counting. Your posts come from the peers linked: if only one device has them all, move
+        on another one, with that one open and linked. Either way the browser restarts as the
+        persona, after the shell asks you to confirm.</p>
     </div>
   </section>
 

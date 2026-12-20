@@ -51,6 +51,13 @@ device**. **Is this your latest?** then also lists your posts in each app, the l
 the app and the time. Untick those you did not write. They are gone for everyone who learns of
 your new key, and the thief can write no more as you. You can only do it then.
 
+**When two devices used the same key,** there may be two versions of your posts. Press **Move
+to its next key**, or restore on a new device, and **Is this your latest?** says which peers
+have another version than the one shown. Press **Use Bob's version** to see his: the browser
+restarts with it, and you can switch back the same way. Then say which is your latest, and
+everyone gets that one. Your posts come from the peers linked, so if only one device has them
+all, move on another one, with that one open.
+
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under
 **Join a circle** and **Ask to join**; their request reaches the members they are linked to,

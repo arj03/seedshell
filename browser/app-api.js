@@ -102,7 +102,7 @@ export function readNames(bytes, me) {
  *  (deriveNodeKey). What a seed is for is the app's: the shell knows only that one app chose
  *  this node's key, and which. A view may also ask the public node keys of up to
  *  MAX_KEY_SEEDS seeds (`keys`), which only the shell's crypto can derive. */
-export const MAX_BOOT_NOTE = 1024;
+export const MAX_BOOT_NOTE = 4096;
 export const MAX_KEY_SEEDS = 16;
 
 /** Renders held for a view (or head) that is not ready yet. Bounded because peer frames keep

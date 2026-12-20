@@ -40,9 +40,15 @@ let version = Math.floor(Math.random() * 0x100000000);
 let self = null;              // { id, epoch, next } as the shell said
 let held = null;              // why no app may write yet: restored, and not confirmed
 let leftOut = [];             // the ids of an earlier key's posts the user says are not theirs
+// While held, the peer whose version of the posts the user chose, { peer, of }, `of` the keys
+// in `latest` where it had another. The boot note ends with it, after its first NOTE bytes.
+let use = null;
+let bootNote = EMPTY;
+const NOTE = 69;
 // What the apps found peers to have of a restored persona's posts, by app and context:
-// { app, at, mine, posts, whole, peers: peer hex -> updates }, `at` the newest post here, in
-// ms, and `posts` those that can be left out, { id, time }, as signed.
+// { app, at, mine, posts, whole, peers: peer hex -> { theirs, other } }, `at` the newest post
+// here, in ms, `posts` those that can be left out, { id, time }, as signed, and of each peer
+// how many updates it has, and whether it has another history.
 const latest = new Map();
 let myKey = null;
 let ready = null;
@@ -213,7 +219,7 @@ const store = Threadstore.open({
     async self() {
       const id = idOf(myKey.subarray(0, ED)), k = id && keyOf(id, null);
       if (!k || !equal(k.key, myKey)) throw new Error("this node does not hold its persona's key");
-      return { id, ref: k.epoch, key: myKey, held, leftOut };
+      return { id, ref: k.epoch, key: myKey, held, leftOut, use: use?.peer };
     },
     async compared(found) { noteLatest({ app: PERSONA, ...found }); },
     keyOf: profileKeyOf,
@@ -470,11 +476,13 @@ async function copies() {
 // A node restored from the phrase has only what the peers it meets hold, and any of them may
 // be behind. So no app signs (`held`, in the key threadstore asks for) until the user, shown
 // the newest posts found and who has the same, says they are the latest. Those a thief signed
-// with the key before are left out then (`leftOut`), and only then.
+// with the key before are left out then (`leftOut`), and only then. Where a peer has another
+// version, the user may choose it (`use`): the browser restarts, and as each app meets that
+// peer, its copy replaces the one here. They confirm nothing until all of it came.
 
-function noteLatest({ app, context, peer, theirs, ...found }) {
+function noteLatest({ app, context, peer, theirs, other, ...found }) {
   const key = `${app}.${context}`, peers = latest.get(key)?.peers;
-  latest.set(key, { app, ...found, peers: { ...peers, [peer]: theirs } });
+  latest.set(key, { app, ...found, peers: { ...peers, [peer]: { theirs, other } } });
 }
 
 /** What was found, newest first, each peer with its nick. */
@@ -482,12 +490,24 @@ async function latestFound() {
   const out = [];
   for (const { peers, ...found } of latest.values()) {
     const having = [];
-    for (const [peer, theirs] of Object.entries(peers)) {
-      having.push({ peer, nick: await nickOf(peer), theirs });
+    for (const [peer, has] of Object.entries(peers)) {
+      having.push({ peer, nick: await nickOf(peer), ...has });
     }
     out.push({ ...found, peers: having });
   }
   return out.sort((a, b) => b.at - a.at);
+}
+
+/** The peer whose version the user chose, while some of it is still to come, or null. */
+async function waitingFor() {
+  const came = (key) => latest.get(key)?.peers[use.peer]?.other === false;
+  return use && !use.of.every(came) ? { peer: use.peer, nick: await nickOf(use.peer) } : null;
+}
+
+/** The boot note with `peer`'s version chosen, or with null the one that is here. */
+function noteFor(peer) {
+  const of = [...latest.keys()].filter((key) => latest.get(key).peers[peer]?.other);
+  return concat([bootNote.subarray(0, NOTE), peer ? toJson({ peer, of }) : EMPTY]);
 }
 
 /** The user says so, but for the posts `out`: the apps may write, and a new key starts over
@@ -495,7 +515,7 @@ async function latestFound() {
 async function confirmLatest(out = []) {
   await fs.put("leftout", toJson(out));
   leftOut = out;
-  held = null;
+  held = use = null;
   const peers = context.linked.map(fromHex);
   await syncProfiles(peers);
   await republish();
@@ -508,18 +528,21 @@ async function status() {
     ...(await standing()), self: mine ? toHex(mine) : null,
     profile: mine ? profileJson(await profileOf(mine)) : null,
     latest: mine && held ? await latestFound() : null,
+    waiting: await waitingFor(), chose: bootNote.slice(NOTE),
   };
 }
 
 /** The view's calls: `status`; `confirm`, a restored persona's latest but for the posts
- *  `leftOut`; `find`, which asks linked peers for a persona's log and answers its current
- *  epoch; and `profile`, which signs this node's persona's profile: `nick`, and `picture`,
- *  a small JPEG's bytes, or none. And a keeper's (node/keeper.mjs): `keep`, which asks linked
- *  peers for the newer records of every persona in `ids`, and what is new of the profiles, so
- *  this node holds them to serve to whoever recovers one on a new device. */
+ *  `leftOut`; `use`, which answers the note to restart with for `peer`'s version of them;
+ *  `find`, which asks linked peers for a persona's log and answers its current epoch; and
+ *  `profile`, which signs this node's persona's profile: `nick`, and `picture`, a small JPEG's
+ *  bytes, or none. And a keeper's (node/keeper.mjs): `keep`, which asks linked peers for the
+ *  newer records of every persona in `ids`, and what is new of the profiles, so this node holds
+ *  them to serve to whoever recovers one on a new device. */
 async function view(ask) {
   if (ask.op === "status") return await status();
   if (ask.op === "copies") return await copies();
+  if (ask.op === "use") return { note: noteFor(ask.peer) };
   if (ask.op === "confirm") {
     await confirmLatest(ask.leftOut);
     return await status();
@@ -571,10 +594,14 @@ guest.boot = async (note) => {
     return { type: "status", ...(await status()) };
   }
   if (note.length < 68) return EMPTY;
+  bootNote = note.slice();
   if (note[68] === 1) {
     const said = await fs.get("leftout");
     if (said) leftOut = fromJson(said);
-    else held = "confirm your latest posts in the Persona app first";
+    else {
+      held = "confirm your latest posts in the Persona app first";
+      use = note.length > NOTE ? fromJson(note.slice(NOTE)) : null;
+    }
   }
   self = { id: note.slice(0, 32), epoch: readU32(note, 32), next: note.slice(36, 68) };
   const now = await standing();
@@ -595,7 +622,8 @@ async function onApp(app, body) {
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
   if (ask.op === "keyOf") {
     const k = keyOf(id, ask.epoch ?? null);
-    return toJson(k && equal(k.key, myKey) ? { ...k, held, leftOut } : k);
+    const mine = k && equal(k.key, myKey);
+    return toJson(mine ? { ...k, held, leftOut, use: use?.peer } : k);
   }
   if (ask.op === "compared") {
     noteLatest(ask);

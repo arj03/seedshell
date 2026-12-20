@@ -333,6 +333,57 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   assert.deepEqual(posts.map((p) => p.author), [annId, annId], "both posts are the persona's");
 });
 
+test("a key used on two devices: its user takes one version or the other, and confirms it", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(12)), 1000);
+  const [bob, cat] = [await full("bob"), await full("cat")];
+  // Ann's two devices write apart: Bob reads the one, and Cat the other.
+  for (const [device, reader, title] of [["laptop", bob, "Blue"], ["phone", cat, "Red"]]) {
+    const ann = await full(device, root, 0);
+    await together([ann, reader]);
+    await forum(ann, { op: "start", space: roomSpace, title, text: `Paint it ${title}.` });
+    await until(async () => (await titles(reader, roomSpace)).includes(title), 8000, title);
+  }
+  const fresh = await full("ann-new", root, 1);
+  const rooms = [{ id: ROOM, name: "town", members: [fresh.me, bob.me, cat.me] }];
+  for (const n of [bob, cat]) {
+    await link(fresh, n);
+    await n.context({ rooms });
+  }
+  await fresh.context({ rooms });
+  const persona = async (request) => dec(await fresh.ui("persona", enc(request)));
+  const found = async () =>
+    (await persona({ op: "status" })).latest.find((l) => l.app === "forum")?.peers ?? [];
+  const other = async () => (await found()).filter((p) => p.other).map((p) => p.peer);
+  await until(async () => (await other()).length === 1, 8000, "one of them has another version");
+
+  // She takes the other version, and goes back, and takes it again.
+  const first = (await other())[0] === cat.me ? [cat, bob, cat] : [bob, cat, bob];
+  for (const peer of first) {
+    const { note } = await persona({ op: "use", peer: peer.me });
+    for (const label of ["persona", "circles", "forum"]) {
+      await fresh.install(bundles[label], label === "persona" ? { note } : {});
+    }
+    assert.equal((await persona({ op: "status" })).waiting.peer, peer.me, "it is still to come");
+    await fresh.context({ rooms });
+    const came = async () => !(await persona({ op: "status" })).waiting;
+    await until(came, 8000, `${peer.name}'s version`);
+    assert.deepEqual(await titles(fresh, roomSpace), [peer === cat ? "Red" : "Blue"]);
+    assert.deepEqual(await other(), [peer === cat ? bob.me : cat.me], "the other is offered");
+  }
+  assert.equal((await persona({ op: "use", peer: null })).note.length, fresh.boot.note.length);
+
+  // Once she confirms, everyone has that one, with its text.
+  await persona({ op: "confirm", leftOut: [] });
+  const title = first[0] === cat ? "Red" : "Blue";
+  await forum(fresh, { op: "open", space: roomSpace });
+  for (const n of [bob, cat]) {
+    await until(async () => (await titles(n, roomSpace)).join() === title, 8000, n.name);
+    const { threads } = await forum(n, { op: "open", space: roomSpace });
+    const { posts } = await forum(n, { op: "thread", space: roomSpace, thread: threads[0].thread });
+    assert.deepEqual(posts.map((p) => p.text), [`${title}\nPaint it ${title}.`], n.name);
+  }
+});
+
 test("a member whose forum never answers holds up neither reading nor writing", async () => {
   const [ann, bob] = [await full("ann", null, 0, { requestMs: 700 }), await full("bob", null, 0, { requestMs: 700 })];
   // Mute runs persona, and an app that takes every forum request and answers none.

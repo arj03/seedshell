@@ -1242,9 +1242,11 @@ async function tellBooted(rec) {
 
 /** An app asks to restart the browser's node as the one `msg.seed` gives, or, for null, as
  *  the browser's own again. The user decides: the key is who this node is to every peer and
- *  app. */
+ *  app. With no seed named, the app that gave the one in use changes its note alone, and the
+ *  user is not asked. */
 function bootFromSeed(rec, msg) {
-  const seed = msg.seed;
+  const same = msg.seed === undefined && booted?.app === rec.key;
+  const seed = same ? fromHex(booted.seed) : msg.seed;
   const note = msg.note instanceof Uint8Array ? msg.note : EMPTY;
   // A boot not done is never silent: the view is told why (`boot-refused`), as the log is.
   const refuse = (why) => {
@@ -1264,7 +1266,7 @@ function bootFromSeed(rec, msg) {
       "from a seed it gives, kept on this device. Peers and apps will know this browser by that key."
     : `${rec.name} asks to restart this browser as its own key, ` +
       "forgetting the seed it gave and what was kept for it.";
-  if (!confirm(asked)) return refuse("you declined");
+  if (!same && !confirm(asked)) return refuse("you declined");
   forgetSeed();
   if (seed) {
     const keep = { seed: toHex(seed), app: rec.key, note: toHex(note) };

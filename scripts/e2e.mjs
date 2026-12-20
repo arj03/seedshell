@@ -194,6 +194,7 @@ function send(method, params = {}, sessionId) {
 // What the pages logged as an error, the frames that run in a process of their own, and
 // the files a view saved.
 const errors = [];
+let dialogs = 0;   // how many confirm()s were asked
 const logged = new Set();
 const frames = new Map(); // tab session → sessions of its out-of-process frames
 const owners = new Map(); // frame session → its tab's session, kept after it detaches
@@ -212,7 +213,10 @@ listeners.push((m) => {
     for (const [tab, list] of frames) frames.set(tab, list.filter((s) => s !== m.params.sessionId));
   }
   // A confirm() is answered yes: removing an app asks.
-  if (m.method === "Page.javascriptDialogOpening") void send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
+  if (m.method === "Page.javascriptDialogOpening") {
+    dialogs++;
+    void send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId).catch(() => {});
+  }
   if (m.method === "Runtime.exceptionThrown") {
     const error = m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text;
     errors.push(error);
@@ -1408,6 +1412,7 @@ try {
     (await forum(E, "document.body.textContent")).includes("confirm your latest posts in the Persona app first"));
   //     The last post the forum lists, which started the circle's thread, is left out.
   await persona(E, "[...document.querySelectorAll('#latest-list label')].find((l) => l.textContent.includes('Forum')).click()");
+  check(!(await persona(E, shown("latest-two"))), "E: and says nothing of another version, as there is none");
   await persona(E, click("confirm"));
   await waitFor("E: confirmed, it asks no more", async () => persona(E, `!${shown("latest")}`));
   await startThread(E, "Moved", "Same me.");
@@ -1415,6 +1420,45 @@ try {
   await back(E);
   await pickSpace(E, "◯ friends");
   await waitFor("E: without the thread left out", async () => (await threadTitles(E)) === "Moved", 30000);
+  // 39. where a peer has another version of the posts, as the view is told here, one click
+  //     restarts the browser with it, on the same key and without asking
+  const booted = async () => JSON.parse(await page(E, "localStorage.getItem('shell.seed')"));
+  const before = await booted(), confirms = dialogs, peer = "ab".repeat(32);
+  const tail = Buffer.from(JSON.stringify({ peer, of: [] })).toString("hex");
+  const found = { app: "forum", at: 1, mine: 1, posts: [], whole: true,
+    peers: [{ peer, nick: "bob", theirs: 1, other: true }] };
+  const hand = (waiting) => {
+    const told = { type: "status", state: "current", id: personaId, epoch: 1,
+      latest: [found], waiting };
+    return page(E, `document.querySelector('.app-frame[title="Persona UI"]').contentWindow
+      .postMessage({ type: 'render',
+        payload: new TextEncoder().encode(${JSON.stringify(JSON.stringify(told))}) }, '*')`);
+  };
+  await waitFor("E: waits for a version to come, or keeps the one here", async () => {
+    await hand({ peer, nick: "bob" });
+    return persona(E, `${text("latest-waiting-for")} === 'bob' && ${shown("latest-waiting")}
+      && document.getElementById('confirm').disabled
+      && ${text("latest-use")} === 'Keep the version here'`);
+  });
+  await waitFor("E: is offered a peer's other version, and takes it", async () => {
+    await hand(null);
+    await persona(E, clickButton("latest-use", "Use bob's version"), true);
+    return true;
+  });
+  await waitFor("E: comes back on the same key, with the choice kept", async () => {
+    const { seed, note } = await booted();
+    return seed === before.seed && note === before.note + tail && persona(E, shown("active"));
+  }, 60000);
+  check(dialogs === confirms, "E: and was not asked, as its key is the same");
+  //     The persona's next key is a click away, and its words, and the choice comes along
+  await persona(E, `${click("move-on")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
+  await waitFor("E: is offered the persona's next key, and not the one it has", async () =>
+    persona(E, `${shown("found")} && ${shown("move")} && !${shown("again")}`), 60000);
+  await persona(E, click("move"), true);
+  await waitFor("E: moves to it, and the choice comes along", async () => {
+    const { seed, note } = await booted();
+    return seed !== before.seed && note.endsWith(tail) && persona(E, shown("latest"));
+  }, 60000);
   check(threwIn(D, E).length === 0, "D, E: no page or view threw");
 
 } catch (err) {

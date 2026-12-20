@@ -136,8 +136,20 @@ or more than could be fetched. The user knows when they last wrote, which no pee
 its writer's word. Nothing the thief did has to be undone by hand: an admin they made in a
 circle is one no more. It is done once, as the new key's first act, and a thief's post found
 later can only be deleted. Where the user leaves a post out, one of their own that is not here
-yet goes too, so the app says when some are missing. A fork, two histories under one key, is
-not put together: the one met first counts.
+yet goes too, so the app says when some are missing.
+
+**A fork is two versions, and one is kept.** Where one key wrote on two devices while apart,
+each peer keeps the version it met first and refuses the other, and a new node gets that of
+the peer it meets first. The app says when a peer has another version, also one of the same
+length, and offers it: **Use Bob's version**. The browser then restarts, and as each app meets
+Bob, his copy of the user's posts replaces the one here, whoever is met before him. Nothing is
+signed yet, so the user may go back and forth. Until all of Bob's version is here the app says
+that it waits for him, and the user can keep the one here, but not confirm.
+
+Once they confirm under a new key, that version is everybody's. The two are not put together.
+On the same key a fork stays, since neither side's peers take the other's, so the user then
+moves to the next one. The choice is kept in the boot note, so it comes along: the peer, and
+in which apps and contexts it had another version.
 
 Until they confirm it, the service says `held` with this node's key, and threadstore signs
 nothing in any app: reading works, and writing is refused with the reason. It holds only after
@@ -279,8 +291,8 @@ as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
 
 | Call | Answer |
 | --- | --- |
-| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch; and for this node's own, `held`: why no app may sign yet, or null, and `leftOut`: the ids of the posts the user left out |
-| `compared(app, context, peer, theirs, mine, at, posts, whole)` | keeps what an app found a peer to have of a restored persona's posts, for the view |
+| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch; and for this node's own, `held`: why no app may sign yet, or null, `leftOut`: the ids of the posts the user left out, and `use`: while `held`, the peer whose version of the posts the user chose |
+| `compared(app, context, peer, theirs, mine, other, at, posts, whole)` | keeps what an app found a peer to have of a restored persona's posts, for the view |
 | `admit(id, epoch)` | true if that epoch is its current one, false if not, null if its log is not held here |
 | `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
 | `version()` | a count that moves whenever this node learns a record; it starts anywhere when persona starts |
@@ -297,8 +309,9 @@ as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
   app's own scope, so the app checks it with its own `identity/verify-hybrid` against the key
   `keyOf` gives.
 - **Changes are the bundle's own.** Records and profiles are signed at `onHost`, from its
-  view (`status`, `find`, `profile`, `copies`) or the operator (`keep`, which fetches the logs
-  and profiles of the given personas, to hold and serve). No app call reaches them.
+  view (`status`, `find`, `profile`, `copies`, `confirm`, `use`) or the operator (`keep`, which
+  fetches the logs and profiles of the given personas, to hold and serve). No app call reaches
+  them.
 
 ## On seedkernel and seedshell
 

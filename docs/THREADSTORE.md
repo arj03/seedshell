@@ -49,12 +49,14 @@ Where keys come from, and how and why they change, is not threadstore's. A root 
 with `ref`, 4 bytes that mean nothing here, and threadstore asks the application's `names`:
 
 - `self()`: this node's author, and the `ref` and public key it signs with; `held`, why it may
-  not sign yet, if it may not; and `leftOut`, the ids in hex of the posts under an earlier key
-  that the author does not take as theirs;
-- `compared({ context, peer, theirs, mine, at, posts, whole })`: told, while `held`, how many
-  updates a peer has of this author's trees, how many are here, and when the newest post here
-  was; and of the trees of earlier keys, the `posts` here, `{ id, time }` in the order they
-  were signed, and whether they are all those have;
+  not sign yet, if it may not; `leftOut`, the ids in hex of the posts under an earlier key
+  that the author does not take as theirs; and `use`, while `held`, the peer, in hex, whose
+  copy they chose where there is more than one history;
+- `compared({ context, peer, theirs, mine, other, at, posts, whole })`: told, while `held`, how
+  many updates a peer has of this author's trees, how many are here, whether the peer has an
+  `other` history, not the same one further on or behind, and when the newest post here was;
+  and of the trees of earlier keys, the `posts` here, `{ id, time }` in the order they were
+  signed, and whether they are all those have;
 - `keyOf(author, ref, peer)`: that public key, or none, with the peer that sent the root, in
   case it has to be asked;
 - `admit(author, ref, peer)`: whether `ref` is the author's current epoch, to refuse a retired
@@ -89,6 +91,12 @@ start over with them.
 may be behind: started over there, or written on from there, the later posts would be lost. So
 while `self()` says `held`, nothing is signed, and what is synced is compared with each peer's
 `LIST`. The next sync once it is not held starts over.
+
+**Where two histories were signed under one key, the author chooses.** A held node whose
+`self()` names a peer to `use` asks that peer for this author's trees as if it held none, where
+the peer's are another history, and each replaces the one here as it comes: the only time a
+log held is let go of for one that does not extend it. Until then the one here stays, and any
+other peer's is refused as before.
 
 **A new key vouches only for what it has seen.** Posts the old key made that no peer the new
 node synced from had, nor its logs showed, are gone once it starts over. That is the price of
@@ -297,7 +305,7 @@ when the store starts, its record and files, and is fetched again like one never
 const store = Threadstore.open({ send, names, mayRead, accepts, keeps, onPush, maxAnswer });
 store.sync(peers, context, what, { tail })  // what: threads, "logs" or "all" → { changed: [{ context, author, ref, thread }], faults }
 store.older(peer, author, context, thread, n) // up to n items before those held; thread null: the logs → how many came
-store.list(peer, context)                   // what a peer says it holds; null: every context → [{ context, author, ref, thread, start, end, count }]
+store.list(peer, context)                   // what a peer says it holds; null: every context → [{ context, author, ref, thread, start, end, count }], and `other` while held
 store.publish(context, [{ thread, kind, parent, body }]) // → { links, posts: [{ thread, id, bodyHash }] }
 store.create(first, more); store.push(peers, context, threads)
 store.posts(author, context, threads)       // threads: any list of ids, null: all → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
@@ -323,11 +331,14 @@ checking, saving and every rule above are the driver's. What it builds from them
 
 ## Open questions
 
-- **A fork at the same count goes unseen.** A peer at the asker's count names the tree
-  without its root, and the lanes it sends do not prove under the asker's, as any made up
-  would not. Two devices that write under one key while apart make such a fork, and each
-  reader keeps whichever history it took first. [CIRCLE-STATE](CIRCLE-STATE.md) has a way to
-  show it, and to know how far others have got, not built.
+- **Readers do not notice a fork where both histories have the same number of updates.** Two
+  devices that write under one key while apart can make one. A peer whose log is as long as
+  the asker's sends only the tree's name, not its root, so the asker never sees that the roots
+  differ. The lanes the peer sends are refused, but so is any lane that does not check, so
+  that does not show a fork. Each reader keeps the history it took first until the author
+  confirms one under a new key. Only the author is told, when they restore and their node
+  compares its copy with each peer's (`compared`). [CIRCLE-STATE](CIRCLE-STATE.md) describes a
+  way to show it to every reader, which is not built.
 - **A copy waits for a peer that reaches back.** A peer whose log begins after the asker's ends
   sends nothing of the tree, and "all" does not backfill a log held from past 0: the
   application does it with OLDER.

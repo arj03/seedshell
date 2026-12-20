@@ -28,7 +28,9 @@
 //                                        node may not sign yet, if it may not, and until it
 //                                        may, compared() hears what peers have of its trees.
 //                                        `leftOut` are the posts under an earlier key that
-//                                        the author does not take as theirs, by id in hex
+//                                        the author does not take as theirs, by id in hex,
+//                                        and `use`, while held, the peer, in hex, whose copy
+//                                        of its trees replaces another history here
 //     mayRead(peer, author, context),    whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
 //     keeps(context),                    whether this node keeps all there, every log from 0
@@ -393,6 +395,16 @@ const Threadstore = (() => {
       }
     }
 
+    /** Delete tree `t`, its lanes first, or the next one under its tag would have them. The
+     *  trees it overruled count again. */
+    async function drop({ p, tag, author, ref, context }) {
+      heads.delete(p);
+      const all = prefix(author, 0, context);
+      if (startedOver.get(all) === ref) startedOver.delete(all);
+      const lanes = await fs.list(`tl.${tag}.`), chunks = await fs.list(`d.${tag}.`);
+      for (const k of [...lanes, "t." + p, ...chunks]) await fs.delete(k);
+    }
+
     let started = null;
     /** Before any record is loaded, each tree's is read for its head, those overruled let go
      *  of, and the lanes listed. A tree kept in another format is deleted, files and all, to be
@@ -403,8 +415,8 @@ const Threadstore = (() => {
         if (!m) continue;
         const context = m[3] === "_" ? EMPTY : fromHex(m[3]);
         const t = await read(fromHex(m[1]), parseInt(m[2], 16), context, true);
-        if (t.root) { remember(t, t.inline); continue; }
-        for (const k of [name, ...(await fs.list(`d.${t.tag}.`))]) await fs.delete(k);
+        if (t.root) remember(t, t.inline);
+        else await drop(t);
       }
       for (const h of [...heads.values()]) if (h.over) await letGo(h, []);
       const byTag = new Map([...heads.values()].map((h) => [h.tag, h]));
@@ -619,6 +631,8 @@ const Threadstore = (() => {
       try {
         await locked(prefix(author, ref, context), async () => {
           if (await overruled({ author, ref, context })) return;
+          const replaces = sent && ctx.replaces.delete(prefix(author, ref, context));
+          if (replaces) await drop(await load(author, ref, context));
           const t = await load(author, ref, context), root = sent ?? t.root;
           const N = t.root ? t.root.count : -1, E = t.root ? t.log.end : -1;
           if (!root || root.count < N) return;
@@ -687,6 +701,7 @@ const Threadstore = (() => {
       } catch (e) { ctx.faults.push({ peer, author, thread: null, why: e.message }); }
     }
 
+    const met = new Map();                        // the peers synced from while held, by hex
     /** Take from each of `peers` what is new in `context`: with `what` a list of threads, every
      *  author's lane in them; "logs", every tree's log; "all", the logs and every lane they show
      *  to be behind. A log or lane not held comes whole, or its last `tail` items, and this
@@ -695,10 +710,15 @@ const Threadstore = (() => {
     async function sync(peers, context = EMPTY, what = "all", { tail = 0 } = {}) {
       const changed = [], faults = [], self = await names.self().catch(() => null), keeper = !!(await keeps(context));
       for (const peer of peers) {
-        const ctx = { peer, context, keeper, changed, faults, took: 0 };
+        const ctx = { peer, context, keeper, changed, faults, took: 0, replaces: new Set() };
         try {
+          // Where the peer this author chose has another history, it is asked as if none were
+          // here, and its copy replaces this one as it comes.
+          for (const l of self?.use === toHex(peer) ? await list(peer, context) : []) {
+            if (l.other) ctx.replaces.add(prefix(l.author, l.ref, context));
+          }
           for (let first = true, more = false; ; first = false) {
-            const held = [], hs = await trees(context);
+            const held = [], hs = (await trees(context)).filter((h) => !ctx.replaces.has(h.p));
             const asks = new Map(Array.isArray(what) ? what.map((th) => [toHex(th), []]) : []);
             for (const h of hs) {
               held.push(concat([treeId(h.author, h.ref), u32(h.start), u32(h.end)]));
@@ -727,8 +747,13 @@ const Threadstore = (() => {
         } catch (e) { faults.push({ peer, why: e.message }); }
       }
       const fault = (e) => faults.push({ why: e.message });
-      if (self?.held) await each(peers, (p) => list(p, context).catch(() => {}));
-      else if (self) await startOver(self, context, changed).catch(fault);
+      if (self?.held) {
+        // Those met before the chosen one are compared again, with its copy here.
+        for (const p of peers) met.set(toHex(p), p);
+        const chosen = peers.some((p) => toHex(p) === self.use);
+        await each(chosen ? [...met.values()] : peers,
+          (p) => list(p, context).catch(() => met.delete(toHex(p))));
+      } else if (self) await startOver(self, context, changed).catch(fault);
       return { changed, faults };
     }
 
@@ -842,7 +867,8 @@ const Threadstore = (() => {
     }
 
     /** What `peer` says it holds that this node may read, in `context` or with null in any:
-     *  [{ context, author, ref, thread, start, end, count }], thread null for a tree's log. */
+     *  [{ context, author, ref, thread, start, end, count }], thread null for a tree's log, and
+     *  of this author's, while held, `other` where the peer has another history than is here. */
     async function list(peer, context = null) {
       const r = new Reader(await request(peer, LIST, [u8(context ? 0 : 1), named(context ?? EMPTY)])), out = [];
       for (let n = r.u32(); n > 0; n--) {
@@ -854,21 +880,38 @@ const Threadstore = (() => {
       return out;
     }
 
+    /** Whether `peer` has another history of a tree than is here, by the row it listed of it:
+     *  the peaks of the two logs differ where the shorter ends. */
+    async function forked(peer, { context, author, ref, end }) {
+      const h = heads.get(prefix(author, ref, context)), at = h && Math.min(h.end, end);
+      if (!at || at < h.start) return false;
+      const reply = await request(peer, OLDER,
+        [named(context), treeId(author, ref), ZERO32, u32(at), u32(1)]);
+      if (!reply.length) return false;
+      const p = readPiece(new Reader(reply), UPDATE);
+      const theirs = await add(p.before, p.from, p.items);
+      const mine = await nodesOf((await load(author, ref, context)).log, blocks(at));
+      return !sameHashes(theirs, mine);
+    }
+
     /** Tell the names how many updates `peer` has of this author's trees in each context, by
-     *  the `rows` it listed, beside how many are here, when the newest post here was, and the
-     *  posts of earlier keys, which the author may leave out. */
+     *  the `rows` it listed, beside how many are here, whether that is another history, when
+     *  the newest post here was, and the posts of earlier keys, which the author may leave
+     *  out. */
     async function compare(me, peer, rows) {
-      const theirs = new Map();                              // context hex -> updates
-      for (const { context, author, thread, end } of rows) {
-        if (thread || !equal(author, me.id)) continue;
-        const c = toHex(context);
-        theirs.set(c, (theirs.get(c) ?? 0) + end);
+      await ready();
+      const found = new Map();                     // context hex -> { theirs: updates, other }
+      for (const row of rows) {
+        if (row.thread || !equal(row.author, me.id)) continue;
+        row.other = await forked(peer, row);
+        const c = toHex(row.context), had = found.get(c);
+        found.set(c, { theirs: (had?.theirs ?? 0) + row.end, other: had?.other || row.other });
       }
-      for (const [context, count] of theirs) {
+      for (const [context, has] of found) {
         const ctx = fromHex(context), newest = (await posts(me.id, ctx)).at(-1);
         const own = (await trees(ctx)).filter((h) => equal(h.author, me.id));
         const old = await oldPosts(me, ctx);
-        await names.compared({ context, peer: toHex(peer), theirs: count,
+        await names.compared({ context, peer: toHex(peer), ...has,
           mine: own.reduce((n, h) => n + h.end, 0), at: newest?.time ?? null, whole: old.whole,
           posts: old.posts.map(({ post }) => ({ id: toHex(idIn(post)), time: timeOf(post) })) });
       }

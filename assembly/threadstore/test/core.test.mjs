@@ -424,6 +424,140 @@ test("leaving posts out survives a crash between any two writes, the author's or
   }
 });
 
+/** Two devices of one key that both had "T 1" and then wrote apart, `as` and `bs`, a "U" as a
+ *  thread, each read by a peer, and the author back on the next key, not yet confirmed:
+ *  `told(peer)` syncs it from that peer, and answers whether the peer has another history, as
+ *  `others` has of each peer by its key in hex. `has(n)` is what `n` has of the author's. */
+async function apart(as, bs) {
+  const { P, names, become } = keyed();
+  const net = network(), make = (name, seed = name) =>
+    node(net, { name, seed: sha(enc(seed)), names });
+  const a = make("a", "device");
+  const [ra, rb, next, late] = ["ra", "rb", "next", "late"].map((n) => make(n));
+  await become(a, FIRST);
+  const T = await thread(a, "T");
+  for (const r of [ra, rb]) await sync(r, a, "all");
+  const b = make("b", "device");
+  await become(b, FIRST);
+  await sync(b, ra, "all");
+  const write = (n, t) => (t === "U" ? thread(n, t) : say(n, T, t));
+  for (const t of as) await write(a, t);
+  for (const t of bs) await write(b, t);
+  link(net, a);
+  await sync(ra, a, "all");
+  link(net, b);
+  await sync(rb, b, "all");
+  await become(next, LATER);
+  const me = await next.store.names.self(), others = new Map();
+  me.held = "not yet";
+  const told = async (peer) => {
+    next.store.names.compared = async (f) => { others.set(f.peer, f.other); };
+    await next.store.sync([peer.key], CTX, "all");
+    return others.get(hex(peer.key));
+  };
+  const has = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
+  return { me, ra, rb, next, late, told, others, has };
+}
+
+test("a peer with another history of the author's is told from one behind or ahead", async () => {
+  for (const [as, bs, other] of [
+    [["A"], ["B"], true], [["A"], ["B", "C"], true], [["A", "B"], ["C"], true],
+    [["A", "B"], [], false], [[], ["B", "C"], false], [[], [], false],
+  ]) {
+    const { ra, rb, told } = await apart(as, bs), what = `${as} | ${bs}`;
+    assert.equal(await told(ra), false, `${what}: the one met first`);
+    assert.equal(await told(rb), other, what);
+    assert.equal(await told(ra), false, `${what}: and it has the same still, or is behind`);
+  }
+});
+
+test("the author takes one version or the other, and the one confirmed is everybody's", async () => {
+  for (const [as, bs] of [[["A"], ["B"]], [["A", "A 2"], ["U"]], [["U"], ["B", "B 2"]]]) {
+    const { me, ra, rb, next, late, told, others, has } = await apart(as, bs);
+    const A = await has(ra), B = await has(rb);
+    await told(ra);
+    // The one chosen is met after the other, or first.
+    const takes = [[rb, ra, B, true], [ra, rb, A, false], [rb, ra, B, false], [ra, rb, A, true],
+      [rb, ra, B, true]];
+    for (const [peer, other, version, after] of takes) {
+      const before = await has(next), what = `${as} | ${bs}: ${peer.name}'s`;
+      me.use = hex(peer.key);
+      next.store = next.open();
+      if (after) {
+        await told(other);
+        assert.deepEqual(await has(next), before, `${what} has not come`);
+      }
+      assert.equal(await told(peer), false, what);
+      if (!after) await told(other);
+      assert.equal(others.get(hex(other.key)), true, `${what}, and the other can be had again`);
+      next.store = next.open();
+      assert.deepEqual(await has(next), version, `${what}, after a restart too`);
+    }
+    me.held = null;
+    await sync(next, rb, "all");
+    for (const n of [ra, rb, late]) {
+      await sync(n, next, "all");
+      assert.deepEqual(await has(n), B, n.name);
+    }
+  }
+});
+
+test("a version that did not start over, taken for one that did, has the keys before too", async () => {
+  const { P, names, become } = keyed();
+  const net = network();
+  const [old, partial, ra, rb, next] = ["old", "partial", "ra", "rb", "next"]
+    .map((name) => node(net, { name, names }));
+  const [b1, b2] = ["b1", "b2"].map((name) => node(net, { name, seed: sha(enc("B")), names }));
+  await become(old, FIRST);
+  const T = await thread(old, "T", 2);
+  await partial.store.sync([old.key], CTX, [T], { tail: 1 });
+  await sync(rb, old, "all");
+  // Of two devices on the second key, one has all the first signed, and starts over.
+  await become(b1, LATER);
+  link(net, b1);
+  await sync(b1, old, "all");
+  await say(b1, T, "one");
+  await sync(ra, b1, "all");
+  await become(b2, LATER);
+  link(net, b2);
+  await b2.store.sync([partial.key], CTX, [T], { tail: 1 });
+  await publish(b2, [{ thread: null, body: enc("two") }]);
+  await sync(rb, b2, "all");
+  await become(next, LAST);
+  const me = await next.store.names.self();
+  me.held = "not yet";
+  next.store.names.compared = async () => {};
+  const has = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
+  await sync(next, ra, "all");
+  for (const [peer, version] of [[rb, ["T 1", "T 2", "two"]], [ra, ["T 1", "T 2", "one"]],
+    [rb, ["T 1", "T 2", "two"]]]) {
+    me.use = hex(peer.key);
+    await next.store.sync([peer.key], CTX, "all");
+    assert.deepEqual(await has(next), version, peer.name);
+  }
+  me.held = null;
+  await sync(next, rb, "all");
+  await sync(ra, next, "all");
+  assert.deepEqual(await has(ra), ["T 1", "T 2", "two"], "and the one confirmed is everybody's");
+});
+
+test("taking another version survives a crash between any two writes", async () => {
+  for (let dies = 1; ; dies++) {
+    const { me, ra, rb, next, told, has } = await apart(["A", "A 2"], ["U"]);
+    await told(ra);
+    me.use = hex(rb.key);
+    const restart = crashAt(next, dies);
+    await told(rb);
+    restart();
+    await told(ra);
+    assert.equal(await told(rb), false, `crashed at write ${dies}`);
+    assert.deepEqual(await has(next), await has(rb), `crashed at write ${dies}`);
+    if (next.died) continue;
+    assert.ok(dies > 1, "the crash was never reached");
+    break;
+  }
+});
+
 test("a context where the old key signed nothing of the author's starts empty", async () => {
   const { next, reader, late, T, shown } = await robbed([0, 1, 2, 3, 4, 5]);
   await sync(reader, next, "all");

@@ -242,7 +242,7 @@ shell only via `postMessage`:
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
 | shell → view | `{ type: "keys", id, keys }` | The answer, or `error`. |
-| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array }` | Restart the browser as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 1 KiB) on the device, and hands the note back to this app (`boot` op) after every boot. The browser is one node, so every tab of it is that node, run by one at a time. `seed: null` goes back to the browser's own key. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 1 KiB or an empty one with a seed (empty is what an app hears of a key it gave no seed of), an ask not made from a click, or one the user declined. |
+| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array }` | Restart the browser as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. With no `seed` the one in use stays, if this app gave it, and only the note changes: the browser restarts without asking. The shell keeps the seed and the note (at most 4 KiB) on the device, and hands the note back to this app (`boot` op) after every boot. The browser is one node, so every tab of it is that node, run by one at a time. `seed: null` goes back to the browser's own key. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 4 KiB or an empty one with a seed (empty is what an app hears of a key it gave no seed of), an ask not made from a click, or one the user declined. |
 
 So a view learns of rooms, peers and nicks from its own guest, as a render, and the two
 never hold different pictures.
@@ -263,7 +263,7 @@ object, with `toHex`, `fromHex`, `concat`, `toJson` and `fromJson` (`browser/byt
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open. |
 | `app.contact(peer)` | Make a peer a contact. |
 | `app.keysOf(seeds)` | A promise of the public node keys those seeds give. |
-| `app.boot(seed, note)` | Ask to restart the browser as the node `seed` gives, or with `null` as its own key. |
+| `app.boot(seed, note)` | Ask to restart the browser as the node `seed` gives, with `null` as its own key, or with `undefined` as the node it is, with another note. |
 | `app.cast(room, msg)` | With the room pipe: an object to every linked member of a room. |
 | `app.tell(room, to, msg)` | With the room pipe: an object to one member of it. |
 | `app.onFrame(fn)` | With the room pipe: `fn(from, room, msg)` for a peer's message, its `{ type: "frame" }` render. |

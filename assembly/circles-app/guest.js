@@ -377,8 +377,8 @@ async function endsHeld(circle) {
 }
 
 /** The circles `peer` lets this node read (threadstore's `list`), by hex, each with whether
- *  the peer holds more of it than this node: a log or lane that goes further, or one not
- *  held here. */
+ *  the peer holds more of it than this node: a log or lane that goes further, one not held
+ *  here, or another history. */
 async function listedBy(peer) {
   const out = new Map(), held = new Map();
   for (const l of await store.list(peer, null).catch(() => [])) {
@@ -387,7 +387,7 @@ async function listedBy(peer) {
     if (!held.has(h)) held.set(h, await endsHeld(l.context));
     const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
     // A tree not held is more, though empty: a new key's that started over with nothing.
-    out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? -1));
+    out.set(h, !!out.get(h) || !!l.other || l.end > (held.get(h).get(at) ?? -1));
   }
   return out;
 }

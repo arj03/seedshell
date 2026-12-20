@@ -15,7 +15,8 @@ function personaNames(service = "persona") {
       const id = await names.idOf(key.subarray(0, 32), false);
       const k = id && (await names.keyOf(id));
       if (!k || !equal(k.key, key)) throw new Error("names: this node's key is no persona's current key");
-      return { id, ref: k.epoch, epoch: k.epoch, key, held: k.held, leftOut: k.leftOut };
+      const { held, leftOut, use } = k;
+      return { id, ref: k.epoch, epoch: k.epoch, key, held, leftOut, use };
     },
     /** What a peer has of this persona's posts in this app, while it is `held`. */
     async compared(found) { await ask({ op: "compared", app: APP.protocols[0], ...found }); },

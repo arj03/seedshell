@@ -38,6 +38,35 @@ have their shape: [PERSONA](docs/PERSONA.md), [CIRCLES](docs/CIRCLES.md),
 [CIRCLE-STATE](docs/CIRCLE-STATE.md) is a design not built yet: one hash over the trees of a
 circle's members, so that they can tell when they are behind.
 
+## A name that outlives its key
+
+When peers know you only by your key, losing it means starting over, a thief who has it is you,
+and using it on two devices at once can split your history in two. With
+[Persona](docs/PERSONA.md) you can replace the key and keep your name.
+
+Each key commits in advance to the next one, and only your 12-word recovery phrase gives that
+key. So a thief who has the current key cannot move your name to a key of their own. When you
+move, the new key signs your posts again, and nothing an earlier key signed counts any more.
+That one step handles three problems:
+
+- **You lost your key.** Your posts come back from the peers that have them, and the new key
+  signs them.
+- **Someone stole it.** You leave out the posts you did not write, and they are gone for
+  everyone who learns of your new key.
+- **Your history forked,** because two devices used the same key while apart. You look at each
+  version, choose one, and it becomes everybody's.
+
+You need the phrase, and a peer or [keeper](docs/SOCIAL.md#keeper-mode) that has your history.
+
+Few systems without a server can do this. In Scuttlebutt, a lost or stolen key means
+[a new identity](https://ssbc.github.io/scuttlebutt-protocol-guide/), and a forked feed is
+[irrecoverable](https://github.com/ssbc/ssb-db2#preventing-forking-feeds). Nostr has
+[no way to replace a key](https://nostrcg.github.io/devguide/guides/key-management). Bluesky
+can replace one, through [a central directory](https://web.plc.directory/spec/v0.1/did-plc)
+that keeps the order of the changes. Here the peers check it themselves, and the relay only
+connects them. Committing to the next key in advance is an idea from
+[KERI](https://arxiv.org/abs/1907.02143).
+
 ## Quick start
 
 It needs Node ≥ 22 and checkouts of seedkernel and seedrelay beside this one, which it

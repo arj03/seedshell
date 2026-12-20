@@ -21,8 +21,9 @@
 //                                  [ed pk 32][ml pk 1952]: a promise, from the shell's crypto
 //   app.boot(seed, note)           ask the shell to restart the browser as the node `seed`
 //                                  gives, keeping `note`, not empty, for this app; `seed`
-//                                  null goes back to the browser's own key. Only from a
-//                                  click; the user is asked first
+//                                  null goes back to the browser's own key, and undefined
+//                                  keeps the one in use, with another note. Only from a
+//                                  click; the user is asked first, but for the last
 //
 // The view side of guest-lib/room-pipe.js:
 //
@@ -111,7 +112,7 @@ const app = (() => {
       post({ type: "keys", id, seeds: seeds.map(bytesOf) });
     }),
     boot: (seed, note = new Uint8Array(0)) =>
-      post({ type: "boot", seed: seed === null ? null : bytesOf(seed), note: bytesOf(note) }),
+      post({ type: "boot", seed: seed && bytesOf(seed), note: bytesOf(note) }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.
     cast: (room, msg) => { call({ room, msg }).catch(() => {}); },
     tell: (room, to, msg) => { call({ room, to, msg }).catch(() => {}); },

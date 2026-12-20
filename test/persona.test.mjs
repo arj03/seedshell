@@ -222,7 +222,7 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
   const { profile, latest: [found] } = await status(fresh);
   assert.deepEqual([profile.nick, profile.epoch, found.app], ["mallory", 0, "persona"]);
   assert.deepEqual([found.posts.length, found.whole], [3, true]);
-  assert.deepEqual(found.peers, [{ peer: b.me, nick: "bob", theirs: found.mine }]);
+  assert.deepEqual(found.peers, [{ peer: b.me, nick: "bob", theirs: found.mine, other: false }]);
   assert.match((await setProfile(fresh, "too soon")).error, /confirm your latest posts/);
   const confirmed = fromJson(await fresh.ui("persona", toJson({ op: "confirm", leftOut: [found.posts[2].id] })));
   assert.deepEqual([confirmed.ok, confirmed.latest], [true, null]);

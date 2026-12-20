@@ -3,15 +3,17 @@
 // typed: the view derives the epoch's seed and what the guest needs from it (phrase.js),
 // asks the shell for the public keys only its crypto derives (`app.keysOf`), and asks the
 // shell to restart the browser as the node that seed gives (`app.boot`), keeping a note for the
-// guest: [persona id][epoch][next key's hash][restored]. The shell hands the note to the guest
-// after every boot, and the guest signs this node's record if it is its to sign.
+// guest: [persona id][epoch][next key's hash][restored][whose version of its posts was chosen,
+// if any]. The shell hands the note to the guest after every boot, and the guest signs this
+// node's record if it is its to sign.
 //
 // It is also where the persona's profile is set: a nick, and a small picture, cut here to a
 // square JPEG of at most PICTURE_BYTES, which the guest signs with the persona's key.
 //
 //   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
 //           { op: "confirm", leftOut }, a restored persona's posts here are its latest, but for
-//           those, by id
+//           those, by id | { op: "use", peer }, the note to restart with for that peer's
+//           version of them, or with null the one here
 //   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
 //           from a peer
 /** A persona id as this view shows it: its first 16 digits. */
@@ -73,6 +75,7 @@ function draw() {
 
 const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your profile" };
 const timeText = (ms) => new Date(ms).toLocaleString();
+const nameOf = (p) => p.nick ?? short(p.peer);
 /** The posts unticked, by id, and how many of each list are shown. */
 const leftOut = new Set();
 let postsShown = 10;
@@ -96,14 +99,36 @@ function drawLatest(latest) {
   $("latest-none").hidden = latest.length > 0;
   $("latest-pick").hidden = !latest.some((l) => l.posts.length);
   $("latest-older").hidden = !latest.some((l) => l.posts.length > postsShown);
+  drawVersions(latest, status.waiting);
   $("latest-list").replaceChildren(...latest.flatMap((found) => {
     const { app: of, at, mine, peers, posts, whole } = found;
-    const has = (n) => (n === mine ? "has the same" : n < mine ? "has an older copy" : "has more");
-    const who = peers.map((p) => `${p.nick ?? short(p.peer)} ${has(p.theirs)}`);
+    const has = ({ theirs: n, other }) => (other ? "has another version" : n === mine
+      ? "has the same" : n < mine ? "has an older copy" : "has more");
+    const who = peers.map((p) => `${nameOf(p)} ${has(p)}`);
     const when = at ? timeText(at) : "not here yet", name = APP_NAMES[of] ?? of;
     const some = whole ? [] : ["some of your posts are not here yet"];
     return [el("li", {}, [name, when, ...who, ...some].join(" · ")),
       ...posts.slice(-postsShown).reverse().map((p) => postRow(name, p))];
+  }));
+}
+
+/** A button to restart with each other version of the posts that peers have, and while the one
+ *  chosen is `waiting` to come, with the one here. */
+function drawVersions(latest, waiting) {
+  const others = latest.flatMap((l) => l.peers)
+    .filter((p) => p.other && p.peer !== waiting?.peer);
+  const uses = new Map(others.map((p) => [p.peer, `Use ${nameOf(p)}'s version`]));
+  if (waiting) uses.set(null, "Keep the version here");
+  $("latest-two").hidden = !uses.size;
+  $("latest-waiting").hidden = !waiting;
+  $("latest-waiting-for").textContent = waiting ? nameOf(waiting) : "";
+  $("confirm").disabled = !!waiting;
+  $("latest-use").replaceChildren(...[...uses].map(([peer, label]) => {
+    const button = el("button", { className: "small" }, label);
+    button.addEventListener("click", () => run(async () => {
+      app.boot(undefined, (await ask({ op: "use", peer })).note);
+    }));
+    return button;
   }));
 }
 
@@ -116,6 +141,8 @@ function drawFound() {
     ? `Nobody linked knows persona ${long(chosen.id)} yet. If it was never used anywhere, use it here. If it was, join a room with someone who has met you on the Network tab, then continue again.`
     : `Found persona ${long(chosen.id)}${f.epoch ? `, on its key ${f.epoch + 1}` : ""}.`;
   $("move").hidden = f.epoch === null;
+  // The persona this browser is already on only moves.
+  $("again").hidden = f.epoch !== null && chosen.id === status?.id;
 }
 
 /** The profile section, for a node that holds the current key of its persona (`self`): one
@@ -175,10 +202,12 @@ async function derive(words, created) {
   return chosen;
 }
 
-/** Ask the shell to restart as the persona's node at `epoch`. */
+/** Ask the shell to restart as the persona's node at `epoch`: where it is this one's, with
+ *  the version of its posts chosen here. */
 async function start(epoch) {
   const plan = await PersonaPhrase.plan(chosen.root, epoch, app.keysOf);
-  app.boot(plan.seed, PersonaPhrase.note(plan, !chosen.created));
+  const note = PersonaPhrase.note(plan, !chosen.created);
+  app.boot(plan.seed, chosen.id === status?.id ? concat([note, status.chose]) : note);
   notice("The shell asks you to confirm, then the browser restarts as this persona.");
 }
 
@@ -189,11 +218,13 @@ $("create").addEventListener("click", () => run(async () => {
   await derive(words, true);
   draw();
 }));
-$("restore").addEventListener("click", () => {
-  chosen = { created: false, root: null };
-  notice("");
-  draw();
-});
+for (const id of ["restore", "move-on"]) {
+  $(id).addEventListener("click", () => {
+    chosen = { created: false, root: null };
+    notice("");
+    draw();
+  });
+}
 const cancel = () => { chosen = null; $("words").value = ""; $("phrase").textContent = ""; notice(""); draw(); };
 $("cancel").addEventListener("click", cancel);
 $("cancel-restore").addEventListener("click", cancel);

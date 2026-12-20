@@ -184,7 +184,7 @@ test("an owner's new device takes back what a thief did, and a newcomer reads th
   const has = async () => (await ui(moved, { op: "refresh" })).circles.find((c) => c.id === id);
   await until(async () => (await has())?.rank === 2, 8000, "the new device has the circle");
   await assert.rejects(ui(moved, { op: "code", circle: id }), /confirm your latest posts/);
-  const { latest } = JSON.parse(new TextDecoder().decode(await moved.ui("persona", enc({ op: "status" }))));
+  const { latest } = dec(await moved.ui("persona", enc({ op: "status" })));
   const { posts } = latest.find((l) => l.app === "circles");
   await moved.ui("persona", enc({ op: "confirm", leftOut: [posts.at(-1).id] }));
   await ui(moved, { op: "refresh" });
