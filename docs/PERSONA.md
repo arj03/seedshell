@@ -4,9 +4,9 @@ Persona gives a node an id that outlives its keys. One recovery phrase gives the
 key the persona's main device will use. A persona can also be used on several devices at once:
 the main device lists the others, each with a key of its own. If the main device is lost or
 stolen, the phrase moves the persona to a new main key, and nothing else can. If another device
-is, the main device lists a new key in its place, without the phrase. Either way the old key
-counts for nothing. The persona bundle keeps and serves the logs that say which key a persona
-has, and tells other apps which persona a key belongs to.
+is, the main device retires its key at once, without the phrase, and can later list a new key
+in its place. Either way the old key adds nothing more. The persona bundle keeps and serves the
+logs that say which key a persona has, and tells other apps which persona a key belongs to.
 
 ## The model
 
@@ -163,7 +163,7 @@ devices writing at once make no fork.
 
 The list holds devices only, never a persona or a circle. Were Ann a circle of devices inside
 her friends' circle, it would be unclear whether her phone is an admin when she is, or whether
-a ban from her phone stands once she removes the phone. With a flat list the friends' circle
+a ban from her phone stands once she retires the phone. With a flat list the friends' circle
 has one member, Ann, and what any of her devices signs is hers.
 
 **Only the main key changes the list,** and only the main key needs the phrase to rotate. A
@@ -179,14 +179,16 @@ types the first 16 digits of the request's hash on the main device, which asks i
 peers for their requests (`join`) and lists the one with that hash, under a name the user
 gives.
 
-**A lost or stolen device gets a new key the same way.** The phone, or its replacement, asks
-with a new key, and the main device lists it as that device's next key. Then it goes as for
-the main key: the device fetches its posts back, the user confirms and leaves out the thief's,
-and the old key counts no more. What no peer had yet is lost, so a phone still in hand should
-sync first. The other devices keep their keys meanwhile.
+**A lost or stolen device is retired at once.** The main device marks it retired on the list,
+and every node that gets the new list refuses anything new its key signs, so a thief can do no
+more. What it wrote stays, the thief's posts too, until a new key takes its place. A device no
+longer used is retired the same way. Nothing takes a device off the list.
 
-**A device taken off the list** loses all it wrote, for everyone who has the new list. To keep
-what it wrote, list a new key in its place instead.
+**A new key can take a device's place,** retired or not, the same way a new device joins. The
+phone, or its replacement, asks with a new key, and the main device lists it as that device's
+next key. Then it goes as for the main key: the device fetches its posts back, the user
+confirms and leaves out the thief's, and the old key counts no more. What no peer had yet is
+lost, so a phone still in hand should sync first. The other devices keep their keys meanwhile.
 
 **A ref says which key signed.** Every tree names its key by a 4-byte `ref`. A main key's ref
 is its epoch. A device key's ref comes from its request's hash, with the top bit set so it
@@ -199,7 +201,7 @@ request    [persona id 32][node key 1,984]
            ‖ hybrid signature 3,373 by that key, over "persona-device-v1\0" ‖ the body
 its hash   SHA-256("persona-device-v1\0" ‖ the body)
 its ref    0x80000000 + (the hash's first 4 bytes as u32 & 0x3fffffff)
-list       [{ name, requests: [request] }] in JSON with bytes, at most 64 requests in all:
+list       [{ name, requests: [request], retired }] in JSON with bytes, at most 64 requests:
            a post of kind 1 under `profiles`, where the profile is kind 0
 boot note  [persona id 32][0xffffffff][0][0 u32]     a node that is to be a device
 ```
@@ -225,7 +227,8 @@ Two personas are never linked: one person's two phrases are two personas.
 
 **The phrase is the one thing to guard.** Whoever has it owns the persona and all its devices.
 A node key can leak, current or retired. The owner recovers by rotating if it is the main
-key's, and by listing a new key in the device's place if it is another device's.
+key's. If it is another device's, the owner retires the device at once, and later lists a new
+key in its place.
 
 **A thief with a node key** is the persona on each node that has not yet heard of the new
 key. It can post, edit and delete in every app, and act in circles with the persona's rank.
@@ -379,7 +382,7 @@ node keys and pictures as bytes (`toJson`, browser/bytes.js). Every call only re
 - **An app checks its own signatures,** with its own `identity/verify-hybrid` against the key
   `keyOf` gives, since what it signs is under its own scope.
 - **No app can change anything.** Records, profiles and the list are signed at `onHost`, from
-  the bundle's view (`status`, `find`, `profile`, `copies`, `confirm`, `use`, `add`, `remove`,
+  the bundle's view (`status`, `find`, `profile`, `copies`, `confirm`, `use`, `add`, `retire`,
   `close`) or by the operator (`keep`, which fetches the given personas' logs and profiles to
   hold and serve).
 
@@ -454,7 +457,7 @@ What differs is how they fit together:
   that knows the persona. Without one it waits.
 - **A wrong clock can keep a profile.** Of two devices' profiles, the one with the later time
   counts. A device whose clock is ahead keeps its profile until that time comes, or until it
-  posts another or is removed.
+  posts another or a new key takes its place.
 - **Learning of a rotation quickly.** A rotation is pushed only to the peers linked when it is
   signed. Other nodes learn of it when they see something signed by the new key, or fetch the
   log. Pushing it to peers linked later, while it is recent, would close that gap.

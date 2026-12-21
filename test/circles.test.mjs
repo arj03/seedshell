@@ -365,13 +365,12 @@ test("a member's other device is in its circles too, and asks to join as the mem
   await ui(ann, { op: "refresh" });
   assert.equal((await circleOf(ann, family))?.in, true);
 
-  // Off the list, the phone may read no more, and what it signed goes with it: the knock that
-  // let the persona into the family. It is still in the circle it asked to join itself.
-  await persona(ann, { op: "remove", ref });
+  // Retired, the phone may read no more, and what it signed stays: the knock that let the
+  // persona into the family.
+  await persona(ann, { op: "retire", ref });
   const may = (peer, circle) => service(owner, { op: "isMember", circle, peer: peer.me });
   await until(async () => !(await may(phone, id)), 8000, "the phone is out");
-  await until(async () => !(await may(ann, family)), 8000, "so is the laptop, of the family");
-  assert.equal(await may(ann, id), true);
+  assert.deepEqual([await may(ann, family), await may(ann, id)], [true, true]);
 });
 
 test("a device listed after the main key moved gets its circles, as the context changes", async () => {

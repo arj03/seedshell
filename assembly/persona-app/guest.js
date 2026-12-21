@@ -191,16 +191,16 @@ async function takeLogNow(id, from, raw) {
 const devicesOf = (id) => devices.get(toHex(id))?.list ?? [];
 
 /** Every key persona `id` has had, { ref, key, current }: the main ones by epoch, then each
- *  device's in order. The last of each is current, but none once the persona is frozen or
- *  closed: it counts for nothing then. */
+ *  device's in order. The last of each is current, but none of a retired device, and none
+ *  once the persona is frozen or closed: it counts for nothing then. */
 function keys(id) {
   const log = logs.get(toHex(id));
   if (!log?.records.length) return [];
   const shut = log.frozen !== null || closed(log);
   const main = log.records.slice(0, lastOf(log) + 1).filter((r) => !zero(r.key))
     .map((r) => ({ ref: r.n, key: r.key }));
-  return [{ keys: main }, ...devicesOf(id)].flatMap(({ keys: of }) => of.map(
-    ({ ref, key }, i) => ({ ref, key, current: !shut && i === of.length - 1 })));
+  return [{ keys: main }, ...devicesOf(id)].flatMap(({ keys: of, retired }) => of.map(
+    ({ ref, key }, i) => ({ ref, key, current: !shut && !retired && i === of.length - 1 })));
 }
 
 /** The key of `id`'s that `ref` names (null: its current main one), with its ref, or null. */
@@ -430,11 +430,12 @@ const profileJson = (p) => (p ? { nick: p.nick, picture: p.picture.length ? p.pi
 
 // ---- devices ------------------------------------------------------------------------------
 // The main device keeps the list of the others, a post of kind DEVICES under PROFILES, its body
-// `toJson` of [{ name, requests }], `requests` one for each key the device has had, in
-// order. A request is the key's own word that it is to be a device of the persona, so nobody
-// lists a key whose holder did not ask: [persona id 32][node key 1984], and the key's signature
-// of those. The hash of the two names the key: to the user, who carries the start of it to the
-// main device, and in a root, so that no two keys ever go by one ref.
+// `toJson` of [{ name, requests, retired }], `requests` one for each key the device has had, in
+// order, and none of them current where it is `retired`. A request is the key's own word that
+// it is to be a device of the persona, so nobody lists a key whose holder did not ask:
+// [persona id 32][node key 1984], and the key's signature of those. The hash of the two names
+// the key: to the user, who carries the start of it to the main device, and in a root, so
+// that no two keys ever go by one ref.
 
 const requestBody = () => concat([self.id, myKey]);
 async function requestNames(body) {
@@ -468,11 +469,11 @@ async function readDevices(id, body) {
   try {
     const list = fromJson(body);
     if (list.flatMap((d) => d.requests).length > MAX_DEVICE_KEYS) return [];
-    for (const { name, requests } of list) {
+    for (const { name, requests, retired } of list) {
       const of = [];
       for (const raw of requests) of.push(await readRequest(raw, id));
       if (!of.length || of.includes(null)) return [];
-      out.push({ name: deviceName(name), keys: of });
+      out.push({ name: deviceName(name), keys: of, retired: retired === true });
     }
   } catch { return []; }
   return out;
@@ -505,7 +506,8 @@ async function changeDevices(change) {
   if (me.ref >= DEVICE) throw new Error("only your main device changes the list");
   const list = devicesOf(me.id).map((d) => ({ ...d, keys: [...d.keys] }));
   change(list);
-  const of = list.map((d) => ({ name: d.name, requests: d.keys.map((k) => k.bytes) }));
+  const of = list.map((d) =>
+    ({ name: d.name, requests: d.keys.map((k) => k.bytes), retired: d.retired }));
   await publish(DEVICES, toJson(of));
   await relist();
 }
@@ -518,7 +520,7 @@ function deviceIn(list, ref) {
 }
 
 /** List the linked peer that asks with `code`: as a new device called `name`, or as the next
- *  key of the one whose newest key is `place`. */
+ *  key of the one whose newest key is `place`, which is then retired no more. */
 async function addDevice(code, name, place) {
   const { id } = await store.names.self();
   const asks = await Promise.all(context.linked.map(async (p) => {
@@ -536,19 +538,21 @@ async function addDevice(code, name, place) {
     if (place === null) {
       list.push({ name: deviceName(name), keys: [request] });
     } else {
-      deviceIn(list, place).keys.push(request);
+      const d = deviceIn(list, place);
+      d.keys.push(request);
+      d.retired = false;
     }
   });
 }
 
-/** Take the device whose newest key is `ref` off the list, with every key it had: it adds
- *  nothing more, and what it wrote goes with it, for everyone who has the new list. To keep
- *  that, another device takes its place instead. What an attacker did to the list is undone
- *  as their other posts are, by leaving it out when the persona moves to its next key. */
-async function removeDevice(ref) {
+/** Retire the device whose newest key is `ref`: it adds nothing more, for everyone who has
+ *  the new list, and what it wrote stays. A key that later takes its place, as for one that
+ *  was stolen, starts over with its posts, and its user leaves out what the thief wrote. What
+ *  an attacker did to the list is undone as their other posts are, by leaving it out when the
+ *  persona moves to its next key. */
+async function retireDevice(ref) {
   await changeDevices((list) => {
-    const d = deviceIn(list, ref);
-    list.splice(list.indexOf(d), 1);
+    deviceIn(list, ref).retired = true;
   });
 }
 
@@ -802,8 +806,8 @@ async function confirmLatest(out = []) {
 }
 
 /** A device as the view draws it, named by its newest key. */
-const deviceJson = ({ name, keys: of }) =>
-  ({ name, ref: of.at(-1).ref, key: toHex(of.at(-1).key.subarray(0, ED)) });
+const deviceJson = ({ name, keys: of, retired }) =>
+  ({ name, retired, ref: of.at(-1).ref, key: toHex(of.at(-1).key.subarray(0, ED)) });
 
 async function status() {
   const now = await standing(), me = signer();      // as it stands once its record is signed
@@ -822,10 +826,10 @@ async function status() {
  *  whether that closed it; `close`, which takes the `record` that closes a persona, and tells
  *  the peers; `profile`, which signs this node's persona's profile: `nick`, and `picture`, a
  *  small JPEG's bytes, or none; and on the main device `add`, which lists the device that
- *  shows `code`, as a new one called `name` or in the `place` of one, and `remove`, which takes
- *  the one `ref` names off. And a keeper's (node/keeper.mjs): `keep`, which asks linked peers
- *  for the newer records of every persona in `ids`, and what is new of the profiles, so this
- *  node holds them to serve to whoever recovers one on a new device. */
+ *  shows `code`, as a new one called `name` or in the `place` of one, and `retire`, which
+ *  retires the one `ref` names. And a keeper's (node/keeper.mjs): `keep`, which asks linked
+ *  peers for the newer records of every persona in `ids`, and what is new of the profiles, so
+ *  this node holds them to serve to whoever recovers one on a new device. */
 async function view(ask) {
   if (ask.op === "status") return await status();
   if (ask.op === "copies") return await copies();
@@ -842,8 +846,8 @@ async function view(ask) {
     await addDevice(ask.code, ask.name, ask.place ?? null);
     return await status();
   }
-  if (ask.op === "remove") {
-    await removeDevice(ask.ref);
+  if (ask.op === "retire") {
+    await retireDevice(ask.ref);
     return await status();
   }
   if (ask.op === "close") {

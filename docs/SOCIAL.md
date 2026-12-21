@@ -69,15 +69,15 @@ persona id** gives on the main device. The browser restarts and shows a code. Li
 room, and type the code under **Your devices** on the main device, with a name for it. Both then
 write as you, at the same time if you like, and peers see one person. The names are public.
 
-- **If one is lost or stolen,** add the new one **in place of** it. The new one then asks which
-  of that device's posts are yours, and the old one can write no more.
-- **If one no longer works,** press **Remove**. What it wrote goes too. To keep that, add a
-  new one **in place of** it instead.
+- **If one is lost or stolen,** press **Retire** on the main device at once: it can write no
+  more. Later, add a new one **in place of** it. The new one then asks which of that device's
+  posts are yours, and what the thief wrote goes.
+- **If one is no longer used,** press **Retire**. What it wrote stays.
 - **If the main one is lost or stolen,** press **Make this the main device** on another, or
   restore from the phrase on a new one. Under **Is this your latest?**, untick any change to
   **Your list of devices** that you did not make: a device the thief added goes, with all it
   wrote. A device made the main one is still listed by the key it had, which keeps what it
-  wrote before.
+  wrote before: retire that one, as nothing uses its key any more.
 
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under

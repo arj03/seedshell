@@ -342,7 +342,7 @@ test("a persona's other device: listed by the code it shows, it writes as the pe
   assert.equal((await status(phone)).latest, null, "with nothing to confirm");
   assert.deepEqual(await names(bob), { [laptop.me]: "ann", [phone.me]: "ann" });
   await assert.rejects(list(laptop, phone, "again"), /has a persona already/);
-  await assert.rejects(act(phone, { op: "remove", ref }), /only your main device/);
+  await assert.rejects(act(phone, { op: "retire", ref }), /only your main device/);
 
   // Either may change the profile, and the last change counts.
   assert.equal((await setProfile(phone, "annie")).ok, true);
@@ -359,19 +359,21 @@ test("a persona's other device: listed by the code it shows, it writes as the pe
   assert.equal(await idOf(dan, phone.key), hex(id));
   assert.equal(await admit(dan, id, ref), true);
 
-  // Taken off the list, it adds nothing more, and what it wrote goes with it: its nick.
+  // Retired, it adds nothing more, and what it wrote stays: its nick.
   await setProfile(phone, "phoney");
   const nick = async () => (await names(bob))[laptop.me];
   await until(async () => (await nick()) === "phoney", 8000, "the phone's nick");
-  await act(laptop, { op: "remove", ref });
-  await knows(bob, phone, null, "bob hears that it is off");
-  assert.equal(await keyOf(bob, id, ref), null, "as if never listed");
-  await until(async () => (await nick()) === "anna", 8000, "the nick before it");
+  const { devices: [retired] } = await act(laptop, { op: "retire", ref });
+  assert.deepEqual([retired.ref, retired.retired], [ref, true]);
+  await knows(bob, phone, null, "bob hears that it is retired");
+  assert.equal(await admit(bob, id, ref), false);
+  assert.equal((await keyOf(bob, id, ref))?.ed, phone.me, "still listed");
+  assert.equal(await nick(), "phoney");
   assert.match((await setProfile(phone, "late")).error, /does not hold a key/);
-  assert.equal((await status(phone)).state, "asking", "it may ask again");
+  assert.equal((await status(phone)).state, "rotated");
 });
 
-test("an attacker with a device's key is undone by a new one in its place", async () => {
+test("a stolen device: retired at once, then undone by a new key in its place", async () => {
   const laptop = await personaNode("laptop", await rootOf(22), 0), id = laptop.boot.id;
   const [phone, bob] = [await deviceNode("phone", id, 41), await personaNode("bob", null, 0)];
   await meet(laptop, phone, bob);
@@ -382,13 +384,22 @@ test("an attacker with a device's key is undone by a new one in its place", asyn
   const nick = async () => (await names(bob))[phone.me];
   await until(async () => (await nick()) === "mallory", 8000, "the attacker's nick");
 
+  // The phone is retired at once: its key adds nothing more, and what it wrote stays until a
+  // new key takes its place.
+  await act(laptop, { op: "retire", ref: old.ref });
+  await knows(bob, phone, null, "the stolen key is nobody");
+  assert.equal(await admit(bob, id, old.ref), false);
+  assert.match((await setProfile(phone, "eve")).error, /does not hold a key/);
+  assert.equal((await names(bob))[laptop.me], "mallory");
+
   const next = await deviceNode("new phone", id, 42);
   await link(next, laptop);
   await link(next, bob);
   for (const n of [next, laptop, bob]) await n.context();
   const { devices } = await list(laptop, next, "ignored", old.ref);
-  assert.deepEqual(devices.map((d) => [d.name, d.key]), [["phone", next.me]]);
-  await knows(bob, phone, null, "the stolen key is nobody");
+  const listing = devices.map((d) => [d.name, d.key, d.retired]);
+  assert.deepEqual(listing, [["phone", next.me, false]], "retired no more");
+  await knows(bob, next, hex(id), "bob hears of the new key");
   assert.equal(await admit(bob, id, old.ref), false);
   assert.equal(await admit(bob, id, devices[0].ref), true);
   // The new phone is asked which posts are its user's, and the laptop is not.

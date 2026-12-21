@@ -65,8 +65,8 @@ with `ref`, 4 bytes that mean nothing here, and threadstore asks the application
 - `after(author, a, b)`: whether key `a` took the place of key `b`. An author with several
   devices has a key for each at once, and a new key takes the place of its own device's alone;
 - `listed(trees)`: those of `trees`, each `{ author, ref }`, whose key is still one of its
-  author's. One the author took off, or that a thief had put there, is not: its trees count no
-  more.
+  author's. One that a thief had put there, and that the author's next key left out, is not:
+  its trees count no more.
 
 **A new key starts over.** Its tree in a context begins with every post the author takes as
 theirs from the keys whose place it took, signed again, and from then on no tree of those counts

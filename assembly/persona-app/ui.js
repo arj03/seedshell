@@ -18,7 +18,7 @@
 //           { op: "confirm", leftOut }, a restored persona's posts here are its latest, but for
 //           those, by id | { op: "use", peer }, the note to restart with for that peer's
 //           version of them, or with null the one here | { op: "add", code, name, place } and
-//           { op: "remove", ref }, the main device's list of the others | { op: "close",
+//           { op: "retire", ref }, the main device's list of the others | { op: "close",
 //           record }, the record that closes a persona
 //   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
 //           from a peer
@@ -48,8 +48,8 @@ const DEVICE_STATES = {
     "two are linked, and type this code under Your devices:"],
   current: [null, "This browser is one of its devices, and writes as you with a key of its " +
     "own. Your main device keeps the list of them."],
-  rotated: [null, "This browser's key no longer counts: your main device put another in its " +
-    "place."],
+  rotated: [null, "This browser's key no longer counts: your main device retired it, or put " +
+    "another in its place."],
 };
 /** The epoch that says, in the note kept with a seed, that it is a device's: the guest's. */
 const ASKS = 0xffffffff;
@@ -123,12 +123,13 @@ function drawDevices(s) {
   const main = s.state === "current" && !s.device, { devices = [] } = s;
   $("devices").hidden = !!chosen || !s.self || !s.id || (!main && !devices.length);
   $("devices-add").hidden = !main || !!s.latest;
-  $("devices-list").replaceChildren(...devices.map(({ name, key, ref }) => {
-    const says = [name, short(key), key === me ? "this one" : ""];
+  $("devices-list").replaceChildren(...devices.map(({ name, key, ref, retired }) => {
+    const says = [name, short(key), key === me ? "this one" : "", retired ? "retired" : ""];
     const row = el("li", {}, says.filter(Boolean).join(" · "), " ");
-    if (main && !s.latest) {
-      row.append(armed("Remove", "It can write no more, and what it wrote goes, for everyone. " +
-        "To keep that, add a new one in its place instead.", { op: "remove", ref }));
+    if (main && !s.latest && !retired) {
+      const why = "It can write no more, and what it wrote stays. If it was stolen, add a " +
+        "new one in its place later, to leave out what the thief wrote.";
+      row.append(armed("Retire", why, { op: "retire", ref }));
     }
     return row;
   }));
