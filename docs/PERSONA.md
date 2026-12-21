@@ -1,10 +1,12 @@
 # Persona: a name that outlives keys
 
-Persona gives a node an id that outlives its keys. One recovery phrase gives the id and every
-key the persona will have. Only someone with the phrase can move the persona to a new key, so
-the owner of a lost or stolen device moves on, and the old key counts for nothing. The persona
-bundle keeps and serves the logs that say which key a persona has, and tells other apps which
-persona a key belongs to.
+Persona gives a node an id that outlives its keys. One recovery phrase gives the id and each
+key the persona's main device will use. A persona can also be used on several devices at once:
+the main device lists the others, each with a key of its own. If the main device is lost or
+stolen, the phrase moves the persona to a new main key, and nothing else can. If another device
+is, the main device lists a new key in its place, without the phrase. Either way the old key
+counts for nothing. The persona bundle keeps and serves the logs that say which key a persona
+has, and tells other apps which persona a key belongs to.
 
 ## The model
 
@@ -222,16 +224,17 @@ Two personas are never linked: one person's two phrases are two personas.
 ## Threat model
 
 **The phrase is the one thing to guard.** Whoever has it owns the persona and all its devices.
-A node key can leak, current or retired, and the owner recovers by rotating.
+A node key can leak, current or retired. The owner recovers by rotating if it is the main
+key's, and by listing a new key in the device's place if it is another device's.
 
-**A thief with a node key** is the persona on each node that has not yet heard of the
-rotation. It can post, edit and delete in every app, and act in circles with the persona's
-rank. Leaving its posts out when rotating undoes all of that, as long as nodes still hold what
-it removed (below). What stays done:
+**A thief with a node key** is the persona on each node that has not yet heard of the new
+key. It can post, edit and delete in every app, and act in circles with the persona's rank.
+Leaving its posts out when the new key takes over undoes all of that, as long as nodes still
+hold what it removed (below). What stays done:
 
 - **What it read.** Nothing is encrypted, so it saw everything the device held and everything
   the persona's circles serve.
-- **The impersonation,** until each node hears of the rotation, and what others did in reply
+- **The impersonation,** until each node hears of the new key, and what others did in reply
   meanwhile.
 - **A removal whose data no node holds any more.**
 
