@@ -35,8 +35,9 @@ persona a key belongs to. What an attacker can do is under [Threat model](#threa
 
 **A node key is never an authority.** Only the recovery key moves the persona, so a node key,
 current or retired, can sign no record that counts, however it leaked. In KERI each rotation is
-signed by a key that is then in use, which could later sign a second version of its own record,
-so KERI needs witnesses to say which came first. Here none is needed.
+signed by keys that are then in use, which could later sign a second version of it, so each
+KERI validator keeps the version it saw first. Here a second version needs the phrase, and
+freezes the persona.
 
 **Every node is a persona.** A node booted from a phrase is that phrase's persona at an epoch,
 and signs its record. A node booted from no phrase is a persona of its own key that cannot
@@ -439,6 +440,52 @@ counts no more. What no peer had yet is lost, so a phone still in hand syncs fir
 its keys are as if never listed. To keep what it wrote, another device takes its place instead,
 as any new key does. A device that an attacker listed goes the same way, with the lists it
 signed.
+
+## Prior work
+
+Each part has been done before:
+
+- **An id that is the hash of the first record** is how
+  [KERI](https://trustoverip.github.io/kswg-keri-specification/) names an identifier, and
+  [did:plc](https://web.plc.directory/spec/did-plc) a DID.
+- **A key kept off every device, which moves the identity,** is an
+  [offline OpenPGP primary key](https://wiki.debian.org/OfflineMasterKey) over its subkeys, or
+  did:plc's rotation keys over its signing key. As with the PGP key, the id fixes it. did:plc
+  can replace its rotation keys, and KERI uses new ones at each rotation, but a persona whose
+  phrase leaks can only be closed.
+- **Two signed versions of one step prove the key leaked,** as duplicity does in KERI.
+- **The phrase** is BIP-39's words and checksum, as in wallets and Nostr's
+  [NIP-06](https://github.com/nostr-protocol/nips/blob/master/06.md). The keys come from it by
+  a slower KDF of persona's own, not by BIP-39's seed.
+- **Devices on a list that one key signs** are in Matrix's
+  [cross-signing](https://github.com/matrix-org/matrix-spec-proposals/pull/1756), with the same
+  three levels: a master key signs a self-signing key, which signs the user's devices.
+  Holochain's [DeepKey](https://github.com/holochain/deepkey) puts devices under a revocation
+  key kept offline. In [Keybase](https://keybase.io/blog/keybase-new-key-model) and
+  Scuttlebutt's [fusion identity](https://github.com/ssbc/fusion-identity-spec) no device is
+  above another. Any Keybase device, or the paper key, can add or revoke another. A fusion
+  identity pairs devices under one identity until something breaks it, and then a new one is
+  made. Here only the main key changes the list.
+- **Closing a persona** is did:plc's tombstone, the one that ends a fusion identity, and KERI's
+  abandonment, a rotation to no next keys.
+- **A new key signing the history again** is what atproto does when an account's signing key
+  changes: a new [commit](https://atproto.com/specs/repository) over the same records.
+- **A higher key undoing what a lower one did** is did:plc's recovery, in which a higher
+  rotation key may rewrite history for 72 hours, and KERI's, in which a rotation may supersede
+  what the compromised current keys signed.
+
+What differs is how they fit together:
+
+- **No server and no total order.** did:plc's directory orders the operations, and KERI's
+  witnesses are ones the identifier names. Here any peer or keeper serves the log, and a node
+  knows only the newest record it has seen.
+- **Every node undoes a theft.** The user picks which posts were the thief's, and a node that
+  learns of the new key drops them as it takes things in. In did:plc and KERI a recovery cuts
+  the log at one point, and in atproto the new host restores what a backup held. Persona gives
+  up the permanence Scuttlebutt keeps.
+- **The user says which copy is the latest.** No service orders the posts, so a restore asks
+  the person who wrote them. Two versions of one's posts are then a choice, where in
+  Scuttlebutt a forked feed is broken.
 
 ## Open questions
 

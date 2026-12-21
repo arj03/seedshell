@@ -76,8 +76,10 @@ change what was said. But then a lost or stolen key means
 [no way to replace a key](https://nostrcg.github.io/devguide/guides/key-management). Bluesky
 can replace one, through [a central directory](https://web.plc.directory/spec/v0.1/did-plc)
 that keeps the order of the changes. Here the peers check the new key themselves, and the
-relay only connects them. Keeping the key that moves your name off every device is an idea
-from [KERI](https://arxiv.org/abs/1907.02143).
+relay only connects them. A recovery key apart from the key in daily use is an old idea: an
+offline PGP key works so, and so do Bluesky's rotation keys. Taking two signed versions of one
+move as proof of a leak is from [KERI](https://arxiv.org/abs/1907.02143).
+[PERSONA](docs/PERSONA.md#prior-work) says where each part comes from.
 
 ## Quick start
 
