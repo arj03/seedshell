@@ -1,10 +1,11 @@
 # Persona: a name that outlives keys
 
 Persona gives a node an id that outlives its keys. A persona is a sequence of node keys, one
-per epoch, all derived from one recovery phrase, each committing to the next by its hash, so
-only the phrase can move the persona to a new key and a stolen key cannot. The persona bundle
-keeps and serves the signed logs that say this, and answers other apps which key a persona had
-and which persona a key belongs to.
+per epoch, all derived from one recovery phrase. Each is put in place by a record that the
+phrase's **recovery key** signs, and that key is kept on no node, so only the phrase can move
+the persona to a new key, and no node key, stolen or not, can. The persona bundle keeps and
+serves the signed logs that say this, and answers other apps which key a persona had and which
+persona a key belongs to. What an attacker can do is under [Threat model](#threat-model).
 
 ## The model
 
@@ -13,46 +14,38 @@ and which persona a key belongs to.
   lost identity, and anything that names the key loses it too.
 - A **persona** names one node key at a time. Its id is the hash of its first record, so it
   stays the same as its keys change.
-- A **record** names one node key and the hash of the next, and is signed by the key it
-  names. Record 0, the **inception**, starts a persona; each later record is a **rotation**.
-- A persona's **log** is its records in order. It checks from record 0 with nothing else, so
-  any holder can serve it.
+- The **recovery key** is the persona's authority: a key derived from the phrase, named in
+  record 0 and so fixed by the persona id, which signs every record. It is derived only while
+  the phrase is typed, and kept on no node.
+- A **record** names one node key, and is signed by the recovery key and by the key it names.
+  Record 0, the **inception**, starts a persona; each later record is a **rotation**.
+- A persona's **log** is its records in order. Each record checks on its own against record
+  0's recovery key, so a node needs only record 0 and the newest; the records between are
+  history, fetched when something signed at an older epoch has to be checked, and kept whole
+  by keepers. Any holder can serve any of them.
 - The **epoch** is the number of rotations: epoch e's key is the one record e names.
-- The **recovery phrase** gives the seed of every epoch's key, one way only. A node holds only
-  its own epoch's seed, and the phrase is kept on no node.
-- **Recovery needs a surviving witness.** The phrase gives the persona's id and its keys, but
-  not its log, which says which epoch is current, or anything the persona signed. A new device
-  gets those from a linked peer or keeper that holds them; with no witness, only a persona
-  never used elsewhere can start from its phrase, and a persona that has moved cannot be picked
-  up again.
-- **Freshness is witnessed, never proven.** A log proves the records in it, never that no
-  later record exists elsewhere: an older valid log is only a prefix. What a node can show is
-  the newest valid log it has seen. A new device takes the longest valid log the linked peers
-  and keepers give it, and a rotation is pushed to the peers linked. A receipt (`hold`) says
-  what a peer held when it answered, never that nothing newer exists. Staleness is bounded by
-  who is asked and what they kept, not by proof.
-- **A retired key cannot add.** Once a node knows a persona's current epoch is n, it refuses
-  any new object signed at an earlier epoch: no new tree, post, profile, knock or other record,
-  whoever delivers it. Earlier records are still checked with `keyOf(id, epoch)`. A later epoch
-  signs the persona's posts again as its own (THREADSTORE.md, Keys and trees); a node taking its
-  own persona back may first fetch its own old-epoch trees to do so. Apps ask the persona service's
-  `admit(id, epoch)` before taking a new object. Holders and keepers are witnesses in both
-  senses: they hold the log and history, and they refuse to extend a retired key.
+- The **recovery phrase** gives the recovery key and the seed of every epoch's key, one way
+  only. A node holds only its own epoch's seed, and the phrase is kept on no node.
+- **Peers hold the rest.** The phrase gives the persona's id and keys, but not which epoch is
+  current or anything the persona wrote: a new device gets those from linked peers and keepers.
+  Freshness is witnessed, never proven: a node knows only the newest record it has seen.
+- **A retired key cannot add.** Once a node knows a later epoch, it refuses anything new signed
+  at an earlier one, whoever delivers it (What a stolen key signed). Apps ask the persona
+  service's `admit(id, epoch)` before taking a new object.
 
-This is pre-rotation, as in KERI. Only whoever shows the key the last record committed to can
-rotate, and that key has never been shown, so a thief holding the current key cannot. The
-current key cannot name its successor either, or a thief holding it would name theirs first.
+**A node key is never an authority.** Only the recovery key moves the persona, so a node key,
+current or retired, can sign no record that counts, however it leaked. In KERI each rotation is
+signed by a key that is then in use, which could later sign a second version of its own record,
+so KERI needs witnesses to say which came first. Here none is needed.
 
-**Every node is a persona.** A node booted from a phrase is that phrase's persona at an epoch:
-the shell says which before anything else, and the node signs its record, record 0 at epoch
-0 and the rotation to itself at a later one. A node booted from no phrase is a persona of its
-own key: its record 0 commits to a next key of zero, which no key hashes to, so it never
-rotates. A node that takes a phrase later is a new persona under a new key, and what it wrote
-before stays under its old id.
+**Every node is a persona.** A node booted from a phrase is that phrase's persona at an epoch,
+and signs its record. A node booted from no phrase is a persona of its own key that cannot
+rotate, so the app should offer a phrase; one taken later is a new persona.
 
-**One node key, one persona.** A persona is not a set of devices yet (Several devices, below):
-someone with two devices has two personas. A persona is the same everywhere it is used, so two
-apps that both see it can tell; two unlinked names are two personas.
+**One node key, one persona.** A persona may have several devices, each with a node key of its
+own (Several devices, below). What follows here is about its main key, the one its log names. A
+persona is the same everywhere it is used, so two apps that both see it can tell; two unlinked
+names are two personas.
 
 ## Keys from the phrase
 
@@ -61,53 +54,55 @@ caught before it derives some other persona.
 
 ```
 root    = PBKDF2-HMAC-SHA256(phrase, salt "persona-phrase-v1\0", 600,000 rounds)
+seed_R  = SHA-256("persona-recovery-v1\0" ‖ root)        the recovery key's seed
+R       = the hybrid key seedkernel derives from seed_R
 seed_n  = SHA-256("persona-seed-v1\0" ‖ root ‖ n u32)       the node's master seed at epoch n
 K_n     = the node key seedkernel derives from seed_n       Ed25519, and its ML-DSA-65 half from that
-H(K)    = SHA-256("persona-next-v1\0" ‖ ed pk ‖ ml pk)
 ```
 
-- **A node holds only its own seed.** The hash is one way, so `seed_n` gives no other
-  epoch's. Only the bundle's view ever sees the phrase; the guest never does.
+- **A node holds only its own seed.** The hash is one way, so `seed_n` gives neither another
+  epoch's nor `seed_R`. Only the bundle's view ever sees the phrase; the guest never does.
+- **The recovery key exists only while the phrase is typed.** The view derives `seed_R`, has
+  the record signed with it, and forgets both.
 - **Every key follows from the phrase** before any node holds it, since seedkernel derives the
-  ML-DSA half from the Ed25519 seed. So record 0, and with it the persona id, comes from the
-  phrase alone.
+  ML-DSA half from the Ed25519 seed. So record 0's body, and with it the persona id, comes from
+  the phrase alone.
 - **The KDF is slow,** because a phrase is guessable in a way a random seed is not.
 
 ## Records
 
 ```
-record      [1][n u32][persona id 32, not in record 0][node key 1,984][next H(K(n+1)) 32]
-            ‖ hybrid signature 3,373, by the key it names, over "persona-record-v1\0" ‖ the body
-persona id  SHA-256("persona-id-v1\0" ‖ body of record 0)
+record 0    [2][0 u32][recovery key 1,984][node key 1,984]
+record n    [2][n u32][persona id 32][node key 1,984]
+            ‖ hybrid signature 3,373 by the recovery key, over "persona-record-v2\0" ‖ the body
+            ‖ hybrid signature 3,373 by the node key it names, over the same
+persona id  SHA-256("persona-id-v2\0" ‖ body of record 0)
 ```
 
-A record is about 5.4 KB, and a log changes only when its persona rotates.
+Record 0 is about 10.7 KB and each later one about 8.8 KB. A persona with no phrase has a
+recovery key of zero, and no recovery signature. A record whose node key is zero **closes** the
+persona, and has no node key's signature: no record after it counts.
 
-**Checking a log** is the same for every record. Record 0 must hash to the persona id. Record
-n > 0 must name the persona, and its key must hash to the `next` of record n − 1. Every
-record's signature must verify under the key it names, both halves, since a log is trusted
-for as long as anything names the persona and must outlast Ed25519. The signature:
+**Checking a log** is the same for every record. Record 0 must hash to the persona id, and
+gives the recovery key. Record n > 0 must name the persona and come after the newest record
+held. Both signatures must verify, both halves of each, since a log must outlast Ed25519. The
+recovery key's is the right to rotate; the node key's proves possession, so nobody can name
+another node's key as theirs. Each binds its two halves, so the record fixes which ML-DSA key
+belongs to the peer id, which seedkernel does not gossip.
 
-- **proves possession:** nobody can name another node's key as theirs, because that node
-  would have to sign;
-- **binds the two halves:** the hybrid preimage names both public keys, so the record fixes
-  which ML-DSA key belongs to the peer id, which seedkernel does not gossip;
-- **is the right to rotate:** the key's hash was fixed by the record before.
-
-**A log cannot fork honestly.** Each step is bound to one committed key, so an honest owner has
-one valid next record. Two different ones at the same index can only come from that key's
-holder, and together they prove it: the persona is **frozen** at the record before, and the
-second is kept as proof. Records compare by their bodies, never byte for byte: signing is
-randomized, so a node that lost its log and signs its record again before it fetches it back
-makes the same record with another signature, and that is no fork. The copy held stands.
+**A log cannot fork honestly.** The phrase gives the same body for an index every time, so
+two different records at one index prove the recovery key leaked: the persona is **frozen** at
+the record before, and the second is kept as proof. Records compare by body, as signing is
+randomized. A frozen persona counts for nothing, as a closed one does: none of its keys is
+current, though each still checks what it signed.
 
 **Rotating:**
 1. On the new device, the phrase gives the persona id, and the log, fetched from a surviving
    peer or keeper that the device is linked to, gives the current epoch n − 1. With no such
    witness the device waits and cannot rotate.
-2. The new node boots with `seed_n`.
-3. Its persona bundle signs record n, naming its own key and `H(K(n+1))`, and pushes it to the
-   peers linked.
+2. The view, while the phrase is typed, has record n signed with the recovery key, and the
+   new node boots with `seed_n`, the record in its boot note.
+3. Its persona bundle signs the record with its own key, and pushes it to the peers linked.
 4. It fetches back what the persona wrote, and signs nothing more until the user, shown the
    newest posts found and who has the same, says they are the latest, but for any they leave
    out.
@@ -129,14 +124,14 @@ or more than could be fetched. The user knows when they last wrote, which no pee
 1. **The same key again,** on a device that forgot it: the user confirms, and goes on.
 2. **The next key,** the old device lost: the user confirms, and each app signs what they
    wrote again under the new key. Nothing an earlier key signed counts after that.
-3. **The next key, and a thief had the old one:** the same, but the user first unticks the
-   posts that are not theirs, and those go for everyone who learns of the new key.
+3. **The next key, and an attacker had the old one:** the same, but the user first unticks
+   the posts that are not theirs, and those go for everyone who learns of the new key.
 
 **The posts are listed as their app and time,** last signed first, as a post's time is only
-its writer's word. Nothing the thief did has to be undone by hand: an admin they made in a
-circle is one no more. It is done once, as the new key's first act, and a thief's post found
-later can only be deleted. Where the user leaves a post out, one of their own that is not here
-yet goes too, so the app says when some are missing.
+its writer's word. Nothing the attacker did has to be undone by hand: an admin they made in
+a circle is one no more. It is done once, as the new key's first act, and an attacker's post
+found later can only be deleted. Where the user leaves a post out, one of their own that is
+not here yet goes too, so the app says when some are missing.
 
 **A fork is two versions, and one is kept.** Where one key wrote on two devices while apart,
 each peer keeps the version it met first and refuses the other, and a new node gets that of
@@ -156,23 +151,9 @@ nothing in any app: reading works, and writing is refused with the reason. It ho
 **Restore from phrase**, which the boot note says: not for a new persona, the browser's own
 key, or a restart.
 
-**The next key need not come from the phrase.** `next` is any key's hash. The phrase is the
-default because it needs nothing else. The alternatives:
-
-- **A spare device:** commit to the key of a device kept for this, with no persona of its own.
-  When needed, it boots and signs the rotation.
-- **Nobody:** commit to the hash of a key that is thrown away. The persona can then never
-  rotate, and the app should say so when it is created.
-
-**What this protects:**
-
-| Case | What happens |
-| --- | --- |
-| A device is lost | The user links a new device to a surviving peer or keeper holding the log, boots it from the phrase at the next epoch and rotates. Everything naming the persona follows. |
-| A node key is stolen | The thief can act as the persona until it rotates and peers learn of it. Once they know the new epoch, they refuse any new object signed at the old one, and drop the posts the user leaves out. The thief cannot rotate: the next key has never been shown, and the device holds nothing that gives it. |
-| The phrase is stolen | The persona is stolen: the thief can derive every future key. If thief and owner rotate to different keys, the two records at one index prove it and freeze the persona. If the thief only copies the owner's next key, nothing shows it. The owner starts a new persona. |
-| The phrase is lost | The persona can no longer rotate. It goes on working on the current device, and is frozen once that device is lost. The user should start a new persona while the device still works. |
-| A node key is named by two personas | Only that key's holder could have signed both, so the two prove the key misused or stolen. `idOf` answers neither persona for it. |
+**The recovery key need not come from the phrase:** record 0 can name the key of a spare
+device kept for this. **If the phrase is lost** the persona can no longer rotate, so the user
+starts a new one while the device still works.
 
 ## From a key to its persona
 
@@ -180,9 +161,10 @@ The tie runs one way: a log names node keys, and a node key knows nothing of its
 transport authenticates only the node key, so which persona a peer is acting as is asked of
 the persona service.
 
-- **`idOf(peer key)` answers only when exactly one known log names the key, and names it as
-  current.** After a rotation the old key is nobody, so a stolen old device is nobody. Nodes
-  that have not seen the rotation still answer for it, until they do.
+- **`idOf(peer key)` answers only when exactly one known persona names the key, in its log or
+  its list of devices, and names it as current.** After a rotation the old key is nobody, so a
+  stolen old device is nobody. Nodes that have not seen the rotation still answer for it, until
+  they do.
 - **Two logs naming one node key, at any epoch, are a fault.** The service keeps both and
   answers neither persona for that key. A persona that still has the key as current rotates
   away from it, as for a stolen key. `keyOf` still answers by epoch, so what each signed in
@@ -194,24 +176,78 @@ impossible.
 
 ## What a stolen key signed
 
-A rotation does not say which of the old key's signatures were honest: a thief holding the
-old key can sign at the old epoch, and the log cannot tell those signatures from the
-persona's own. The line is drawn at admission, by every node that has learned the rotation:
+A rotation does not say which of the old key's signatures were honest, and nothing can prove
+when the old key signed. So the line is drawn at admission, by every node that has learned
+the rotation:
 
-- **No retired epoch makes new state.** A signed object names the epoch whose key signed it;
-  `keyOf(id, epoch)` gives that key for verifying history. Once the author's current epoch is
-  known to be later, a new tree, post, profile, knock or other record at the old epoch is
-  refused, whichever peer or keeper delivers it.
+- **No retired epoch makes new state.** A signed object names the epoch whose key signed it,
+  and `keyOf(id, epoch)` gives that key for checking history. A new tree, post, profile, knock
+  or other record at an earlier epoch than the author's known current one is refused,
+  whoever delivers it.
 - **The new key says what is the persona's.** It signs again the posts the user takes as
-  theirs, and no tree of an earlier key counts after that (threadstore, Keys and trees).
+  theirs, and no tree of an earlier key counts after that (THREADSTORE.md, Keys and trees).
 - **A node that has not learned of the rotation cannot refuse; once it learns, it does.**
-  Rotations are pushed to linked peers, and a peer answered as stale may still hold old-epoch
-  content from before it learned. There is no proof of when the old key signed: history is
-  what was admitted before the rotation, or what the new key signed again.
 
-The line is not in the rotation record. A record naming a position in everything the persona
-signed would grow with every app, and would tell anyone who fetches the log which apps it
-uses.
+The line is not in the rotation record, which would then grow with every app and tell anyone
+who fetches the log which apps the persona uses.
+
+## Threat model
+
+**Whoever holds the recovery key owns the persona,** so the phrase is the one thing to guard.
+Any node key can leak, current or retired, and the owner wins the persona back by rotating: a
+node key signs no record that counts, and a node that knows a later epoch refuses anything new
+signed at an earlier one (What a stolen key signed).
+
+**An attacker with a node key** is the persona until the owner rotates, on every node that has
+not heard of it yet. It can post, edit and delete in every app, and act in circles with the
+persona's rank. Leaving its posts out at the rotation undoes all of that, as long as holders
+still keep what it removed (below). What stays done:
+
+- **What it read.** Nothing is encrypted, so it had all the device held, and all the persona's
+  circles serve it.
+- **The impersonation,** until each node hears of the rotation, and what others did meanwhile
+  in reply.
+- **A removal no holder keeps any more.**
+
+**In a circle,** letting someone in is a post like any other, and leaving the accept out puts
+them out again. What they read they keep, but the attacker could read it anyway. The one
+difference is that it can spread: whoever the attacker lets in can let in others, before the
+rotation. An accept counts only while its writer is in (CIRCLES.md), so those fall out with
+the first, unless a member accepted them too; the member list is still worth a look after a
+theft.
+
+**An attacker with the recovery key** owns the persona for good: it can rotate before the owner
+and leave out everything the owner wrote. The owner can only close the persona, by a record
+naming no node key, and start a new one. A spare device that holds the recovery key is worth
+the same.
+
+**A peer or keeper** holds no secret. It can withhold or serve stale copies, which changes
+nothing while one honest peer has the data, but it cannot forge a record or a post, or roll
+back what a node holds. Where it can hurt: a restore that meets only peers that are behind,
+which is why the app shows times and asks; and a node whose every peer is the attacker's never
+hears of a rotation.
+
+### Keeping what a removal drops
+
+**As long as nodes keep data, what an attacker can do is limited.** A deletion, a kick, a post
+left out: any of them may be an attacker's, and can be undone only while some node still has
+the bytes. So a node that stops counting something because of a removal stops showing it, but
+**keeps it for a span of its own** before it deletes it: a week on a phone, say, and months on
+a keeper. It still serves it to the author's current key, so a restore gets it back with the
+rest, and once the rotation undoes the removal it counts again and is served to anyone. This
+covers a forum deletion's bodies and images, the trees of an earlier key, the posts a new key
+leaves out, and what an app would drop of a removed member.
+
+It costs storage, also for what an attacker writes, and a real deletion stays on some disks
+that long. Nothing a key signs can shorten it, as an attacker would sign that too; a node's own
+local exclusion still drops at once. **A keeper of one's own is optional:** a holder its owner
+can count on, keeping for as long as they set, which a restore goes to first.
+
+### Known gaps
+
+- **Every node fetches and keeps whole logs,** though each record checks on its own, and takes
+  a record only right after the last it holds.
+- **No node keeps what a removal drops yet.** Forum drops a deletion's bodies as it arrives.
 
 ## The profile
 
@@ -223,9 +259,10 @@ A profile is a **threadstore post** in its persona's own tree under the context 
 (THREADSTORE.md), signed as any tree is, by the persona's key at that epoch. Its body is a
 blob (BLOBSTORE.md): `[n u8][nick, UTF-8][picture, a JPEG or nothing]`.
 
-- **The newest counts:** of the latest key's tree, then the latest post, so a rotation
-  outranks whatever the old key signs. Once a persona has moved to a node's key, that node
-  posts its newest profile again in the new tree, which also tells its peers of the move.
+- **The newest counts,** whichever of the persona's devices posted it, but nothing of a key
+  once a later one of the same device has posted, so a rotation outranks whatever the old key
+  signs. Once a persona has moved to a node's key, that node posts its newest profile again in
+  the new tree, which also tells its peers of the move.
 - **A nick is at most 32 characters,** and a picture a JPEG of at most 16 KB, cut down by the
   view.
 - **A node keeps only the profile trees it has a reason to:** its own persona's, a linked
@@ -254,6 +291,8 @@ so they have two messages of their own. Every frame is a message in JSON with by
 { ask: { id, from } }                 id 32 bytes, zero: the asked node's own
   → {} nothing known | { id, from, records: [record bytes] }
 { push: { id, from, records } }       one-way: a rotation
+{ join: id }                          → the asked node's request to be a device of persona id,
+                                        or nothing
 ```
 
 - **Each peer newly linked** is asked for this node's own log, to catch up or learn it moved
@@ -292,33 +331,36 @@ as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
 
 | Call | Answer |
 | --- | --- |
-| `keyOf(id, epoch?)` | its node key at an epoch, by default its current one, with that epoch; and for this node's own, `held`: why no app may sign yet, or null, `leftOut`: the ids of the posts the user left out, and `use`: while `held`, the peer whose version of the posts the user chose |
+| `self()` | what this node signs as: `id`, `ref` and `key`; `held`: why no app may sign yet, or null; `leftOut`: the ids of the posts the user left out; and `use`: while `held`, the peer whose version of the posts the user chose. Null where its key is no persona's current one |
+| `keyOf(id, ref?)` | the node key of the persona's that `ref` names, by default its current main one, with its `ref` |
 | `compared(app, context, peer, theirs, mine, other, at, posts, whole)` | keeps what an app found a peer to have of a restored persona's posts, for the view |
-| `admit(id, epoch)` | true if that epoch is its current one, false if not, null if its log is not held here |
+| `admit(id, ref)` | true if that key is its main one or a listed device's now, false if not, null if its log, or the list with that key, is not held here |
+| `after(id, a, b)` | whether key `a` took the place of key `b`: a later one of the same device |
+| `devices()` | the refs of the keys each persona lists for its devices |
 | `idOf(peer key)` | the persona whose current node key has this Ed25519 half, under the rules above |
 | `version()` | a count that moves whenever this node learns a record; it starts anywhere when persona starts |
-| `fetch(id?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and answers the current key |
-| `keys(id)` | every node key the persona has had, by epoch |
+| `fetch(id?, ref?, peer)` | fetches and checks a persona's log from a linked peer, or with no id the peer's own, and the list of its devices where the log does not name the key; and answers the current main key |
+| `keys(id)` | every node key the persona has had, with its `ref` and whether it is `current` |
 | `profiles(ids)` | the profiles of these personas: nick and picture, fetched from linked peers when not held |
 
 - **Live and past questions use different calls.** `idOf` answers only for a current key: the
   question for a peer on a live link. Something signed earlier, under a key since rotated, is
-  checked by epoch with `keyOf`, or against `keys`. `admit(id, epoch)` is the admission check
-  for new objects: true when that epoch is current, false when it is not (a retired key, or a
-  future one), and null when the log is not held here.
+  checked by its `ref` with `keyOf`, or against `keys`. `admit(id, ref)` is the admission check
+  for new objects: true when that key is current, false when it is not (a retired key, or a
+  future one), and null when it is not known here.
 - **An app checks its own signatures.** What an app signs is signed by the node key under the
   app's own scope, so the app checks it with its own `identity/verify-hybrid` against the key
   `keyOf` gives.
 - **Changes are the bundle's own.** Records and profiles are signed at `onHost`, from its
-  view (`status`, `find`, `profile`, `copies`, `confirm`, `use`) or the operator (`keep`, which
-  fetches the logs and profiles of the given personas, to hold and serve). No app call reaches
-  them.
+  view (`status`, `find`, `profile`, `copies`, `confirm`, `use`, `add`, `remove`, `close`) or
+  the operator (`keep`, which fetches the logs and profiles of the given personas, to hold and
+  serve). No app call reaches them.
 
 ## On seedkernel and seedshell
 
 | Need | seedkernel / seedshell |
 | --- | --- |
-| Sign records | `identity/sign-hybrid` under the bundle's scope, on the node the record names |
+| Sign records | the node key's half: `identity/sign-hybrid` under the bundle's scope, on the node the record names. The recovery key's half: the shell's `sign`, with a seed the view gives, under the same scope, as it derives keys from one for `keys` |
 | Verify records | `identity/verify-hybrid` under the same scope, so only this bundle can, and other apps ask it |
 | Profiles | threadstore and blobstore, under the bundle's scope and protocol |
 | A node's own key | `identity/hybrid-key` |
@@ -326,18 +368,18 @@ as their bytes (`toJson`, browser/bytes.js). Reads, but for `compared`:
 | Storage | `fs/*`, scoped to the bundle |
 | Requests | a `persona` protocol, answered at `onPeer` |
 | The service | a `persona` service at `onApp`, and `names` for the shell at `onHost` |
-| Boot from the phrase | the view derives `seed_n` and asks seedshell to boot from it (`boot`); the shell passes `deriveNodeKey(seed_n)` as the node's `identity` and keeps the seed on the device |
+| Boot from the phrase | the view derives `seed_n` and asks seedshell to boot from it (`boot`); the shell passes `deriveNodeKey(seed_n)` as the node's `identity`, and keeps the seed on the device with the note, which carries the record the recovery key signed |
 
 The bundle needs `identity`, `fs` and `_net`, all of which seedshell grants. Seedkernel needs
-no change for personas: every record is signed by a node with its own key.
+no change for personas: a node signs with its own key, and the shell signs for the view with
+seedkernel's own identity service.
 
 ## Several devices
 
-Not built. Today one device writes as a persona at a time. But everything names the persona's
-id and not its key, so a persona could have a list of devices, each with a key of its own. The
-list would be a post in the persona's public tree, as its profile is, signed by its main key,
-the one from the phrase, and the newest one would count. Each device would write its own
-trees, which threadstore keeps side by side, so two that write at once make no fork.
+Everything names the persona's id and not its key, so a persona can have a list of devices,
+each with a key of its own. The list is a post in the persona's public tree, as its profile is,
+signed by its main key, the one from the phrase, and the newest one counts. Each device writes
+its own trees, which threadstore keeps side by side, so two that write at once make no fork.
 
 A circle of devices looks tempting, as circles have members, admins and an owner already. But
 Ann would then be a circle inside her friends' circle, and that raises questions:
@@ -347,15 +389,14 @@ Ann would then be a circle inside her friends' circle, and that raises questions
 - If two friends hold different versions of Ann's circle, who do they each think is in theirs?
 
 With a flat list none of these come up. The friends' circle has one member, Ann, whichever
-device she uses, and what any of them signs is Ann's. So the list would hold devices only,
-never a persona or a circle.
+device she uses, and what any of them signs is Ann's. So the list holds devices only, never a
+persona or a circle.
 
-**The master is the phrase, not a device.** The main device is only the one that holds the
-main key now. It keeps the list, but it cannot choose the next main key: that comes from the
-phrase, which is kept on no device. So when the main device is lost or stolen, the user enters
-the phrase on another, which becomes the main one, and the old key counts no more. The user can
-then undo what a thief did from any device, including adding new devices. Whoever has the
-phrase has the persona with all its devices, so it is the one thing to guard.
+**This changes nothing in the threat model.** The main key is a node key like any other: it
+keeps the list, and only the recovery key moves it. The list is a post, so what an attacker
+with the main key does to it goes with its other posts when the user moves the persona to its
+next key, on any device: the newest list left then counts. A stolen device that is not the main
+one is only a stolen node key.
 
 **Each device looks after its own history.** A device that changes its key signs its own posts
 again under the new one, but for those the user leaves out, as a persona that moves does now.
@@ -364,35 +405,40 @@ what they wrote while away is not lost.
 
 **The list keeps each device's keys in order,** the newest one current. That order is what says
 a new key takes the place of an old one, and the older keys still check what they signed. Only
-the main key needs its next one fixed in advance, as no other device can vouch for it. For the
-others the main device's word is enough, so changing their keys takes no phrase.
+the main key needs the recovery key; for the others the main device's word is enough, so
+changing their keys takes no phrase.
 
-**A root's `ref` would name the device, and which of its keys,** 2 bytes each. The main device
-is device 0 and its keys are the epochs, so every `ref` there is today keeps its meaning. A key
-comes `after` the earlier ones of the same device, and no others.
+**A root's `ref` names the key.** A main key's is its epoch, below 2^31. A device key's is 2^31
+and 30 bits of its request's hash. It is not a number on the list, as an attacker may have shown
+one peer a list that the new main device never saw: a number given twice would name two keys,
+and that peer would take what the attacker wrote for the user's. A key comes `after` the earlier
+ones of the same device, and no others, which only the list says.
 
 **A new device makes its own key,** and only the public half leaves it. It restarts with that
 key and signs a request to be a device of the persona, as nobody may list a key whose holder
-did not ask. It cannot use the key it had, as a browser's own key is a persona already, and a
-key that two personas name is nobody's. The user carries the request's hash to the main device
-by any channel, the request itself comes over a link, and the main device puts it on the list.
+did not ask, and everyone who reads the list checks it. It cannot use the key it had, as a
+browser's own key is a persona already, and a key that two personas name is nobody's. The user
+types the first 16 digits of the request's hash on the main device, which asks the peers linked
+for their requests (`join`) and lists the one with that hash, under a name the user gives.
+
+```
+request    [persona id 32][node key 1,984]
+           ‖ hybrid signature 3,373, by that key, over "persona-device-v1\0" ‖ the body
+its hash   SHA-256("persona-device-v1\0" ‖ the body)
+list       [{ name, requests: [request] }], in JSON with bytes, at most 64 requests:
+           a post of kind 1 under `profiles`, beside the profiles, of kind 0
+boot note  [persona id 32][0xffffffff][0][0 u32]     one that is to be a device
+```
 
 **A stolen or lost device is the same step:** the phone, or the one bought in its place, asks
 with a new key, and the main device lists it as the next key of that device, not as a new one.
-It gets the device's posts back from peers, the user leaves out the thief's, and the old key
+It gets the device's posts back from peers, the user leaves out the attacker's, and the old key
 counts no more. What no peer had yet is lost, so a phone still in hand syncs first.
 
-**A device removed from the list** adds nothing more, and what it wrote stays, as for one that
-was sold.
-
-**What is left to build.** In a trial with a laptop, a phone and a tablet, threadstore did all
-this with one change: it remembers one key that started over for each author, and has to
-remember one for each device, or an author's own devices take old trees back from a peer that
-is behind. The rest is Persona's:
-- to take a device's request, and to keep the list;
-- to compare keys of one device only, where it compares whole refs today;
-- to `admit` a new key only once the list that names it is here;
-- to undo what a thief did from any device, including adding new devices.
+**A device removed from the list** goes with all it wrote, for everyone who has the new list:
+its keys are as if never listed. To keep what it wrote, another device takes its place instead,
+as any new key does. A device that an attacker listed goes the same way, with the lists it
+signed.
 
 ## Open questions
 
@@ -401,6 +447,9 @@ is behind. The rest is Persona's:
   whoever holds them. The new device needs a first link, by a room or a saved contact link, to
   a peer or keeper that knows the persona; without one it waits, and cannot recover a persona
   that has moved or any of its data from the phrase alone.
+- **A wrong clock can keep a profile.** Of two devices' profiles the one with the later time
+  counts. One posted by a device whose clock is ahead stands until that time comes, or the
+  device posts another or is removed.
 - **Learning of a rotation quickly.** A rotation is pushed to the peers linked when it is
   signed. Any other node learns of it only when it sees a signed object naming a newer epoch,
   or fetches the log. Pushing the record to each peer linked later, while the rotation is

@@ -32,18 +32,18 @@
 //   BAN     [target 32][n u16][knock id ..][m u16][target's accept post id ..]
 //   UNBAN   [n u16][knock id ..]                 parent: the ban's link
 // A circle's code is its id and the secret of the owner's newest list. A knock:
-// [2][circle 32][joiner 32][epoch u32][expires u32][nonce 16][proof 32], then the joiner's
-// hybrid signature at that epoch over "circles-knock-v2\0" ‖ those 121 bytes, `expires` in
-// Unix seconds and the proof H("circles-code-v1\0" ‖ secret ‖ joiner). Its id is SHA-256 of
-// the 121. Under this app's protocol, beside threadstore's and blobstore's frames (`peerJson`,
-// base.js), one-way, a knock travels to members as { knock }, and { knocks: [knock id hex] }
-// asks a peer for the knocks it holds for the circles the asker is in, but those named,
-// which it sends as knocks.
+// [2][circle 32][joiner 32][ref u32][expires u32][nonce 16][proof 32], then the joiner's
+// hybrid signature, by the key of theirs `ref` names, over "circles-knock-v2\0" ‖ those 121
+// bytes, `expires` in Unix seconds and the proof H("circles-code-v1\0" ‖ secret ‖ joiner). Its
+// id is SHA-256 of the 121. Under this app's protocol, beside threadstore's and blobstore's
+// frames (`peerJson`, base.js), one-way, a knock travels to members as { knock }, and
+// { knocks: [knock id hex] } asks a peer for the knocks it holds for the circles the asker is
+// in, but those named, which it sends as knocks.
 //
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
 //   { op: "circles", caughtUp }        → [{ owner, id, name }], the circles this node is in;
 //                                        with `caughtUp`, once the peers just linked are asked
-//   { op: "members", circle }          → [{ id, key: current peer key or null, retired: [key] }]
+//   { op: "members", circle }          → [{ id, keys: [current peer key], retired: [key] }]
 //   { op: "isMember", circle, peer }   → true | false
 //   { op: "version" }                  → n, which moves whenever any circle's members change
 // Changes are this app's own: its view's, at onHost. No app call reaches one.
@@ -174,7 +174,7 @@ async function parseKnock(bytes) {
   const body = bytes.subarray(0, KNOCK_BODY);
   return {
     bytes, body, sig: bytes.subarray(KNOCK_BODY), circle: body.slice(1, 33), joiner: body.slice(33, 65),
-    epoch: readU32(body, 65), expires: readU32(body, 69), proof: body.slice(89),
+    ref: readU32(body, 65), expires: readU32(body, 69), proof: body.slice(89),
     id: await sha256([body]),
   };
 }
@@ -198,34 +198,34 @@ async function makeKnock(circle, secret, ttl) {
   const me = await store.names.self();
   const nonce = (await sha256([me.key, circle, utf8Encode(String(Date.now()) + Math.random())])).subarray(0, 16);
   const expires = Math.floor(Date.now() / 1000) + Math.min(ttl, KNOCK_TTL);
-  const body = concat([u8(2), circle, me.id, u32(me.epoch), u32(expires), nonce,
+  const body = concat([u8(2), circle, me.id, u32(me.ref), u32(expires), nonce,
     await proofOf(secret, me.id)]);
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_KNOCK, body])]);
 }
 
-/** Whether a knock's epoch is still its joiner's current one. A knock already accepted is
- *  checked as history; a new one is refused once its joiner has rotated. */
+/** Whether a knock's joiner signs with its key still. A knock already accepted is checked as
+ *  history; a new one is refused once that key is retired. */
 async function knockCurrent(k, from = null) {
   for (const p of [...(from ? [from] : []), ...linked(), null]) {
-    const ok = await store.names.admit(k.joiner, k.epoch, p).catch(() => null);
+    const ok = await store.names.admit(k.joiner, k.ref, p).catch(() => null);
     if (ok !== null) return ok === true;
   }
   return false;
 }
 
-/** Whether a knock is its joiner's: signed by the key the joiner had at its epoch. A key not
- *  known here is asked of `from`, then of the linked peers. With `live`, a knock expired or at
- *  a retired epoch is refused; an accepted one counts for good. */
+/** Whether a knock is its joiner's: signed by the key of theirs it names. A key not known here
+ *  is asked of `from`, then of the linked peers. With `live`, a knock expired or by a retired
+ *  key is refused; an accepted one counts for good. */
 async function knockValid(k, from = null, live = false) {
   if (live && !fresh(k)) return false;
   const h = toHex(k.id);
   if (verified.has(h)) return !live || (await knockCurrent(k, from));
-  let key = await store.names.keyOf(k.joiner, k.epoch).catch(() => null);
+  let key = await store.names.keyOf(k.joiner, k.ref).catch(() => null);
   for (const p of key ? [] : [...(from ? [from] : []), ...linked()]) {
-    key = await store.names.keyOf(k.joiner, k.epoch, p).catch(() => null);
+    key = await store.names.keyOf(k.joiner, k.ref, p).catch(() => null);
     if (key) break;
   }
-  if (!key || key.epoch !== k.epoch) return false;
+  if (!key) return false;
   if (live && !(await knockCurrent(k, from))) return false;
   const ok = await host.call("identity/verify-hybrid", [key.key.subarray(0, ED), key.key.subarray(ED), k.sig.subarray(0, 64), k.sig.subarray(64), DOMAIN_KNOCK, k.body]);
   if (ok[0] !== 1) return false;
@@ -326,7 +326,7 @@ async function circleState(circle) {
   return state;
 }
 
-/** Whether `peer` (a peer key) may read the lanes of `circle`: it is the current key
+/** Whether `peer` (a peer key) may read the lanes of `circle`: it is a current key
  *  of a member. */
 async function mayRead(peer, circle) {
   await loadIndex();
@@ -356,8 +356,9 @@ async function keysOf(circle) {
       }
       if (await a.answer) keys = await store.names.keys(m.id);
     }
-    const current = keys.length ? keys[keys.length - 1].key.subarray(0, 32) : null;
-    out.push({ ...m, current, retired: keys.slice(0, -1).map((k) => k.key.subarray(0, 32)) });
+    const peersOf = (current) => keys.filter((k) => k.current === current)
+      .map((k) => toHex(k.key.subarray(0, 32)));
+    out.push({ ...m, keys: peersOf(true), retired: peersOf(false) });
   }
   return out;
 }
@@ -466,10 +467,10 @@ async function takeKnock(peer, bytes) {
   const held = await heldKnocks(h, state), same = held.find((o) => equal(o.k.joiner, k.joiner));
   if (same ? same.k.expires >= k.expires : held.length >= MAX_KNOCKS) return false;
   if (!(await knockValid(k, peer, true))) return false;
-  const joiner = (await store.names.keyOf(k.joiner, k.epoch).catch(() => null))?.key.subarray(0, ED);
+  const joiner = await store.names.keyOf(k.joiner, k.ref).catch(() => null);
   if (!joiner) return false;
   if (same) await fs.delete(`k.${h}.${toHex(same.k.id)}`);
-  await fs.put(key, concat([joiner, bytes]));
+  await fs.put(key, concat([joiner.key.subarray(0, ED), bytes]));
   return true;
 }
 
@@ -679,7 +680,8 @@ async function snapshot() {
       id: h, owner: toHex(state.owner), name: state.name, rank, in: rank >= 0,
       code: state.secret ? h + toHex(state.secret) : null,
       banned: state.banned.has(mine), waiting: !!(await waiting(h)),
-      members: members.map((m) => ({ id: toHex(m.id), role: m.role, rank: state.rank(toHex(m.id)), key: m.current ? toHex(m.current) : null, retired: m.retired.map(toHex) })),
+      members: members.map(({ id, role, keys, retired }) =>
+        ({ id: toHex(id), role, rank: state.rank(toHex(id)), keys, retired })),
       bans: [...state.banned].map(([id, link]) => ({ id, by: link.slice(0, 64) })),
       requests,
     });
@@ -790,7 +792,9 @@ async function onApp(app, body) {
   }
   const circle = isId(ask.circle) && circles.has(ask.circle) ? fromHex(ask.circle) : null;
   const ms = circle ? await keysOf(circle) : [];
-  if (ask.op === "members") return toJson(ms.map((m) => ({ id: toHex(m.id), key: m.current ? toHex(m.current) : null, retired: m.retired.map(toHex) })));
-  if (ask.op === "isMember") return toJson(ms.some((m) => m.current && toHex(m.current) === ask.peer));
+  if (ask.op === "members") {
+    return toJson(ms.map(({ id, keys, retired }) => ({ id: toHex(id), keys, retired })));
+  }
+  if (ask.op === "isMember") return toJson(ms.some((m) => m.keys.includes(ask.peer)));
   throw new Error("circles: no such call");
 }

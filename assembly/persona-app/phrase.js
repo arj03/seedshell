@@ -4,24 +4,28 @@
 // and needs nothing but WebCrypto.
 //
 //   root    = PBKDF2-HMAC-SHA256(phrase, salt DOMAIN_PHRASE, 600,000 rounds)    slow, once
+//   seed_R  = SHA-256(DOMAIN_RECOVERY ‖ root)             the recovery key's seed
 //   seed_n  = SHA-256(DOMAIN_SEED ‖ root ‖ n u32)          the node's master seed at epoch n
-//   K_n     = the node key seedkernel derives from seed_n  (deriveNodeKey, deriveHybridKey)
-//   H(K)    = SHA-256(DOMAIN_NEXT ‖ ed pk ‖ ml pk)
-//   record 0 body = [1][0 u32][K_0][H(K_1)];  persona id = SHA-256(DOMAIN_ID ‖ record 0 body)
+//   R, K_n  = the keys seedkernel derives from those seeds  (deriveNodeKey, deriveHybridKey)
+//   record 0 body = [2][0 u32][R][K_0];  persona id = SHA-256(DOMAIN_ID ‖ record 0 body)
+//   record n body = [2][n u32][persona id][K_n], K_n zero in the record that closes it
 //
-// A key is derived from its seed only by seedkernel's crypto, which a view does not have, so
-// `plan` takes `keysOf(seeds)`: the shell's (seedshell view-lib `app.keysOf`) in a view, and
-// seedkernel's subkeys in a test. A phrase is 12 BIP-39 English words: 128 bits and a 4-bit
-// checksum, so a mistyped word is caught before it derives some other persona.
+// A key is derived from its seed, and signs, only by seedkernel's crypto, which a view does
+// not have, so `plan` takes `keysOf(seeds)` and `sign(seed, msg)`: the shell's (seedshell
+// view-lib `app.keysOf`, `app.sign`) in a view, and seedkernel's in a test. A phrase is 12
+// BIP-39 English words: 128 bits and a 4-bit checksum, so a mistyped word is caught before
+// it derives some other persona.
 
 const PersonaPhrase = (() => {
   "use strict";
   const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
   const DOMAIN_PHRASE = ascii("persona-phrase-v1\0");
   const DOMAIN_SEED = ascii("persona-seed-v1\0");
-  const DOMAIN_NEXT = ascii("persona-next-v1\0");
-  const DOMAIN_ID = ascii("persona-id-v1\0");
+  const DOMAIN_RECOVERY = ascii("persona-recovery-v1\0");
+  const DOMAIN_ID = ascii("persona-id-v2\0");
+  const DOMAIN_RECORD = ascii("persona-record-v2\0");
   const ROUNDS = 600000;
+  const KEY = 1984;
 
   const concat = (...parts) => {
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -67,31 +71,35 @@ const PersonaPhrase = (() => {
   }
 
   /** The master seed of the node that holds the persona at epoch `n`. One way: it gives no
-   *  other epoch's seed. */
+   *  other epoch's seed, nor the recovery key's. */
   const seed = (rootBytes, n) => sha256(DOMAIN_SEED, rootBytes, u32(n));
 
-  /** H(K): what a record commits to, the hash of the next key. */
-  const nextHash = (key) => sha256(DOMAIN_NEXT, key);
-
-  /** Record `n`'s body: tag, index, the persona id (not in record 0), the key it names and
-   *  the hash of the next. The persona app signs it with the key it names. */
-  const recordBody = (n, id, key, next) => concat(Uint8Array.of(1), u32(n), n === 0 ? new Uint8Array(0) : id, key, next);
+  /** Record `n`'s body: tag, index, the recovery key in record 0 and the persona id in any
+   *  other, and the node key it names. */
+  const recordBody = (n, id, key, recovery) =>
+    concat(Uint8Array.of(2), u32(n), n === 0 ? recovery : id, key);
 
   /** What a node booted from the phrase at epoch `n` needs: its seed (to boot with), the
-   *  persona id, and the hash of the key after its own (for the persona app to sign). Asks
-   *  `keysOf` for the public keys of epochs 0, 1 and n + 1. */
-  async function plan(rootBytes, n, keysOf) {
-    const seeds = await Promise.all([0, 1, n, n + 1].map((e) => seed(rootBytes, e)));
-    const [k0, k1, kAfter] = await keysOf([seeds[0], seeds[1], seeds[3]]);
-    const next0 = await nextHash(k1);
-    const id = await sha256(DOMAIN_ID, recordBody(0, null, k0, next0));
-    return { epoch: n, seed: seeds[2], id, next: await nextHash(kAfter) };
+   *  persona id, and with `sign`, record `n` as the recovery key signs it, for the persona app
+   *  to sign too. With `closing` that record names no key, and closes the persona. */
+  async function plan(rootBytes, n, keysOf, sign = null, closing = false) {
+    const seeds = [await sha256(DOMAIN_RECOVERY, rootBytes), await seed(rootBytes, 0),
+      await seed(rootBytes, n)];
+    const [recovery, k0, kn] = await keysOf(seeds);
+    const id = await sha256(DOMAIN_ID, recordBody(0, null, k0, recovery));
+    const body = recordBody(n, id, closing ? new Uint8Array(KEY) : kn, recovery);
+    const record = sign && concat(body, await sign(seeds[0], concat(DOMAIN_RECORD, body)));
+    return { epoch: n, seed: seeds[2], id, record };
   }
 
-  /** The note the persona app keeps with the seed: [id 32][epoch u32][next 32][restored u8],
-   *  `restored` where the persona may have posts this node has to get back. */
-  const note = (p, restored) =>
-    concat(p.id, u32(p.epoch), p.next, Uint8Array.of(restored ? 1 : 0));
+  /** The note the persona app keeps with the seed: [id 32][epoch u32][restored u8][n u32]
+   *  [record n bytes], `restored` where the persona may have posts this node has to get back,
+   *  and the record as the recovery key signed it, or none. */
+  const note = (p, restored) => {
+    const record = p.record ?? new Uint8Array(0);
+    const said = Uint8Array.of(restored ? 1 : 0);
+    return concat(p.id, u32(p.epoch), said, u32(record.length), record);
+  };
 
-  return { newPhrase, normalise, root, seed, nextHash, recordBody, plan, note, ROUNDS };
+  return { newPhrase, normalise, root, seed, recordBody, plan, note, ROUNDS };
 })();

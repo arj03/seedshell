@@ -92,7 +92,7 @@ function circleCard(c) {
     const row = el("li", {},
       named(m.id, `grow ${m.id === state.me ? "me" : "peer"}`),
       el("span", { className: `badge ${m.role}`, textContent: m.role }),
-      m.key ? "" : el("span", { className: "muted", textContent: "key not known yet" }),
+      m.keys.length ? "" : el("span", { className: "muted", textContent: "key not known yet" }),
       m.retired.length ? el("span", { className: "muted", textContent: `${m.retired.length} retired key(s)` }) : "");
     if (c.rank === OWNER && m.rank < OWNER) {
       row.append(button(m.rank === ADMIN ? "Unmake admin" : "Make admin", () => ask({ op: "admin", circle: c.id, id: m.id, on: m.rank !== ADMIN })));

@@ -10,6 +10,7 @@ import { platformHost } from "seedkernel-wasm/platform";
 import { hostBlob } from "./host-blob.js";
 import { writeOp, OpArgs } from "seedkernel-wasm/op-frame";
 import { deriveNodeKey, deriveHybridKey } from "seedkernel-wasm/subkeys";
+import { appSignScope, identityService } from "seedkernel-wasm/identity";
 import { idbRawFiles } from "seedkernel-wasm/fs-idb";
 import { memoryRawFiles } from "seedkernel-wasm/fs-memory";
 import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle";
@@ -19,7 +20,7 @@ import { RtcNetwork } from "seedkernel-wasm/net-rtc";
 import { combineChannels } from "seedkernel-wasm/socket-seam";
 import { Peers, REQUEST_MS, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
 import { MediaCalls } from "./media-rtc.js";
-import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal } from "./app-api.js";
+import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_SIGN_BYTES, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal } from "./app-api.js";
 import { EMPTY, concat, fromHex, fromJson, toHex, toJson } from "./bytes.js";
 import { guardView } from "./view-guard.js";
 import { CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SHELL_OP_OFFER } from "./shell-app.js";
@@ -1225,6 +1226,27 @@ window.addEventListener("message", (ev) => {
       ml.privateKey.fill(0);
       return key;
     }) });
+    return;
+  }
+
+  // A hybrid signature by the key a master seed gives, under the asking app's own scope, as
+  // its guest's identity/sign-hybrid makes one, so the guest checks it: the persona view's
+  // recovery key, which is derived while the phrase is typed and kept nowhere.
+  if (msg.type === "sign") {
+    const fine = Number.isSafeInteger(msg.id) && msg.seed instanceof Uint8Array
+      && msg.seed.length === 32 && msg.msg instanceof Uint8Array
+      && msg.msg.length <= MAX_SIGN_BYTES;
+    const reply = (fields) =>
+      rec.frame?.contentWindow.postMessage({ type: "sign", id: msg.id, ...fields }, "*");
+    if (!fine) {
+      reply({ error: `sign takes a seed of 32 bytes, and at most ${MAX_SIGN_BYTES} to sign` });
+      return;
+    }
+    const identity = deriveNodeKey(sodium, msg.seed), ml = deriveHybridKey(sodium, identity);
+    const scope = appSignScope(identity, rec.key);
+    reply({ sig: identityService(sodium, scope, () => ml)["identity/sign-hybrid"](msg.msg) });
+    identity.privateKey.fill(0);
+    ml.privateKey.fill(0);
     return;
   }
 

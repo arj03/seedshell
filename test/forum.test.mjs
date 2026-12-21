@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
-import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
+import { PersonaPhrase as P, bootFrom, deviceOf } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -17,8 +17,9 @@ const ROOM = "aa".repeat(32);
 
 /** A node with every app, booted from `root` at `epoch` when given, else with a fresh key.
  *  `booted` is the persona app's answer to `boot`. */
-async function full(name, root = null, epoch = 0, options = {}) {
-  const boot = root ? await bootFrom(sodium, root, epoch) : null;
+const full = async (name, root = null, epoch = 0, options = {}) =>
+  await fullOf(name, root ? await bootFrom(sodium, root, epoch) : null, options);
+async function fullOf(name, boot, options = {}) {
   const n = await standUp(name, { ...options, ...(boot ? { identity: boot.identity } : {}) });
   const answer = await n.install(bundles.persona, { note: boot?.note });
   n.booted = dec(answer);
@@ -408,4 +409,68 @@ function onHost() { return new Uint8Array(0); }`,
   const thread = opened.threads[0].thread;
   await forum(ann, { op: "reply", space: roomSpace, thread, text: "anyone?" });
   await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the reply");
+});
+
+test("a persona on two devices: both write, and a stolen one's place is taken", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(22)), 1000);
+  const laptop = await full("laptop", root, 0), bob = await full("bob"), id = laptop.boot.id;
+  const device = (name, fill) => fullOf(name, deviceOf(sodium, id, fill));
+  const persona = async (n, request) => {
+    const a = dec(await n.ui("persona", enc(request)));
+    if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+    return a;
+  };
+  const inRoom = async (...nodes) => {
+    const room = { id: ROOM, name: "town", members: nodes.map((n) => n.me) };
+    for (const n of nodes) await n.context({ rooms: [room] });
+  };
+  /** Link `n` to `others`, and have the laptop list it: in the `place` of one, or as new. */
+  const joins = async (n, others, place) => {
+    for (const o of others) await link(n, o);
+    await inRoom(n, ...others);
+    const { code } = await persona(n, { op: "status" });
+    const { devices } = await persona(laptop, { op: "add", code, name: n.name, place });
+    const stands = async () => (await persona(n, { op: "status" })).state;
+    await until(async () => (await stands()) === "current", 8000, `${n.name} to be listed`);
+    await inRoom(n, ...others);
+    return devices.at(-1).ref;
+  };
+  await link(laptop, bob);
+  const phone = await device("phone", 81), was = await joins(phone, [laptop, bob]);
+  const trip = { op: "start", space: roomSpace, title: "Trip", text: "When?" };
+  const { thread } = await forum(laptop, trip);
+  const say = (n, text) => forum(n, { op: "reply", space: roomSpace, thread, text });
+  const read = async (n) => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
+  const saysAll = async (n, texts) => {
+    const got = async () => (await read(n)).map((p) => p.text).sort().join();
+    const want = [...texts].sort().join();
+    await until(async () => (await got()) === want, 8000, `${n.name} to have ${want}`)
+      .catch(async (e) => { throw new Error(`${e.message}, not ${await got()}`); });
+  };
+  const has = async () => (await titles(phone, roomSpace)).includes("Trip");
+  await until(has, 8000, "the phone has it");
+  await Promise.all([say(laptop, "From the laptop"), say(phone, "From the phone")]);
+  const both = ["Trip\nWhen?", "From the laptop", "From the phone"];
+  for (const n of [bob, laptop, phone]) await saysAll(n, both);
+  assert.ok((await read(bob)).every((p) => p.author === hex(id)), "all are hers");
+
+  // The phone is stolen, and the thief writes. The one bought in its place takes over.
+  await say(phone, "Send money");
+  await saysAll(bob, [...both, "Send money"]);
+  const next = await device("next", 82);
+  await joins(next, [laptop, bob], was);
+  await assert.rejects(say(next, "Too soon"), /confirm your latest posts/);
+  await say(laptop, "Still here");
+  const found = async () => (await persona(next, { op: "status" })).latest
+    .find((l) => l.app === "forum");
+  await until(async () => (await found())?.posts.length === 2, 8000, "the phone's two posts");
+  await persona(next, { op: "confirm", leftOut: [(await found()).posts[1].id] });
+  await say(next, "New phone");
+  for (const n of [bob, laptop, next]) await saysAll(n, [...both, "Still here", "New phone"]);
+  // The thief's key adds nothing more, on her own laptop least of all.
+  await say(phone, "More money").catch(() => {});
+  for (const n of [bob, laptop]) await saysAll(n, [...both, "Still here", "New phone"]);
+  // Bob, with his forum cleared, gets it all from her two devices, under the keys they have.
+  await cleared(bob, [bob, laptop, next]);
+  await saysAll(bob, [...both, "Still here", "New phone"]);
 });

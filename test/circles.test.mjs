@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
-import { PersonaPhrase as P, bootFrom } from "./persona-seed.mjs";
+import { PersonaPhrase as P, bootFrom, deviceOf } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -20,13 +20,15 @@ const personaBlob = await appBundle("persona");
 /** An app that reads the circles service, as a storage app's embedder or the forum does. */
 const probe = probeOf("circles");
 
-/** A node with persona, circles and the probe: booted from `root` at `epoch` when given. */
-async function circleNode(name, { root = null, epoch = 0 } = {}) {
-  const boot = root ? await bootFrom(sodium, root, epoch) : null;
+/** A node with persona, circles and the probe: booted from `root` at `epoch` when given, or as
+ *  `boot` says. */
+async function circleNode(name, { root = null, epoch = 0, boot = null } = {}) {
+  boot ??= root ? await bootFrom(sodium, root, epoch) : null;
   const n = await standUp(name, boot ? { identity: boot.identity } : {});
   await n.install(personaBlob, { note: boot?.note });
   await n.install(circlesBlob);
   await n.install(probe);
+  n.boot = boot;
   return n;
 }
 const ui = async (n, request) => {
@@ -36,13 +38,15 @@ const ui = async (n, request) => {
 };
 const circleOf = async (n, id) => (await ui(n, { op: "state" })).circles.find((c) => c.id === id);
 const codeOf = async (n, id) => (await circleOf(n, id)).code;
-const membersOf = async (n, id) => ((await circleOf(n, id))?.members ?? []).map((m) => m.key).sort();
+const membersOf = async (n, id) =>
+  ((await circleOf(n, id))?.members ?? []).flatMap((m) => m.keys).sort();
 /** A call of the circles service, as another app on the node makes it. */
 const service = async (n, request) => dec(await n.op("probe", "ask", enc(request)));
 /** A circle as plain peer keys, out of its members as the service answers them. */
 const keysIn = async (n, id) => {
   const members = await service(n, { op: "members", circle: id });
-  return { current: members.map((m) => m.key).filter(Boolean), retired: members.flatMap((m) => m.retired) };
+  const all = (of) => members.flatMap((m) => m[of]);
+  return { current: all("keys"), retired: all("retired") };
 };
 /** Link every pair, and tell each node its context. */
 async function mesh(...nodes) {
@@ -325,4 +329,70 @@ test("a retired key's knock is refused, and the new epoch's is accepted", async 
   await assert.rejects(ui(owner, { op: "accept", circle: id, knock: oldKnock }), /no such request|does not check/);
   await letIn(fresh, id, owner);
   await until(async () => await inCircle(owner, id, fresh), 8000, "fresh ann is let in");
+});
+
+test("a member's other device is in its circles too, and asks to join as the member", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(21)), 1000);
+  const [owner, ann] = [await circleNode("owner"), await circleNode("ann", { root })];
+  const phone = await circleNode("phone", { boot: deviceOf(sodium, ann.boot.id, 71) });
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(ann, id, owner);
+
+  await mesh(phone, owner);
+  await mesh(phone, ann);
+  const persona = async (n, request) => dec(await n.ui("persona", enc(request)));
+  const { code } = await persona(phone, { op: "status" });
+  const { devices: [{ ref }] } = await persona(ann, { op: "add", code, name: "phone" });
+  const stands = async () => (await persona(phone, { op: "status" })).state;
+  await until(async () => (await stands()) === "current", 8000, "the phone is listed");
+  for (const n of [owner, phone]) await n.context();
+  // The circle comes to the phone with no knock of its own, as one member with two devices.
+  const has = async () => (await ui(phone, { op: "refresh" })).circles.find((c) => c.id === id);
+  await until(async () => (await has())?.in, 8000, "the phone has the circle");
+  for (const n of [owner, phone]) {
+    const { members } = await circleOf(n, id);
+    const anns = members.find((m) => m.keys.includes(ann.me));
+    assert.deepEqual([members.length, anns.keys], [2, [ann.me, phone.me]], n.name);
+  }
+  assert.equal(await service(owner, { op: "isMember", circle: id, peer: phone.me }), true);
+
+  // Let into another by a knock the phone signed, the laptop is in it too.
+  await ui(owner, { op: "create", name: "family" });
+  const { circles } = await ui(owner, { op: "state" });
+  const family = circles.find((c) => c.name === "family").id;
+  await letIn(phone, family, owner);
+  await ui(ann, { op: "refresh" });
+  assert.equal((await circleOf(ann, family))?.in, true);
+
+  // Off the list, the phone may read no more, and what it signed goes with it: the knock that
+  // let the persona into the family. It is still in the circle it asked to join itself.
+  await persona(ann, { op: "remove", ref });
+  const may = (peer, circle) => service(owner, { op: "isMember", circle, peer: peer.me });
+  await until(async () => !(await may(phone, id)), 8000, "the phone is out");
+  await until(async () => !(await may(ann, family)), 8000, "so is the laptop, of the family");
+  assert.equal(await may(ann, id), true);
+});
+
+test("a device listed after the main key moved gets its circles, as the context changes", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(23)), 1000);
+  const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
+  await mesh(owner, ann);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(ann, id, owner);
+  const persona = async (n, request) => dec(await n.ui("persona", enc(request)));
+
+  // Confirmed, the moved owner's circles has not synced, and holds the circle by the old key.
+  const moved = await circleNode("owner-new", { root, epoch: 1 });
+  await mesh(ann, moved);
+  await until(async () => (await circleOf(moved, id))?.rank === 2, 8000, "the circle is back");
+  await persona(moved, { op: "confirm" });
+  const phone = await circleNode("phone", { boot: deviceOf(sodium, moved.boot.id, 73) });
+  await mesh(phone, moved);
+  const { code } = await persona(phone, { op: "status" });
+  await persona(moved, { op: "add", code, name: "phone" });
+  const stands = async () => (await persona(phone, { op: "status" })).state;
+  await until(async () => (await stands()) === "current", 8000, "the phone is listed");
+  await phone.context();
+  assert.equal((await circleOf(phone, id))?.rank, 2, "with no refresh asked for");
 });

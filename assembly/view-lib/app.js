@@ -19,6 +19,9 @@
 //   app.nameOf(key)                a peer's (or this node's) nick, or the start of its key
 //   app.keysOf(seeds)              the public node keys 32-byte master seeds give, each
 //                                  [ed pk 32][ml pk 1952]: a promise, from the shell's crypto
+//   app.sign(seed, msg)            a hybrid signature over `msg` by the key a master seed
+//                                  gives, under this app's own scope, so its guest's
+//                                  identity/verify-hybrid checks it: a promise
 //   app.boot(seed, note)           ask the shell to restart the browser as the node `seed`
 //                                  gives, keeping `note`, not empty, for this app; `seed`
 //                                  null goes back to the browser's own key, and undefined
@@ -50,8 +53,15 @@ const app = (() => {
   /** Pending calls by id. */
   const calls = new Map();
   let nextCall = 1;
-  /** Pending `keys` asks by id. */
-  const keyAsks = new Map();
+  /** Pending asks of the shell's crypto (`keys`, `sign`) by id. */
+  const cryptoAsks = new Map();
+  function askCrypto(type, fields) {
+    return new Promise((resolve, reject) => {
+      const id = nextCall++;
+      cryptoAsks.set(id, { resolve, reject });
+      post({ type, id, ...fields });
+    });
+  }
 
   /** Send a message to the guest's `ui` op. The shell answers every call, so the promise
    *  always settles: with the guest's answer, or its error. */
@@ -76,12 +86,12 @@ const app = (() => {
       else waiting.resolve(read(bytesOf(msg.payload)));
       return;
     }
-    if (msg.type === "keys") {
-      const waiting = keyAsks.get(msg.id);
+    if (msg.type === "keys" || msg.type === "sign") {
+      const waiting = cryptoAsks.get(msg.id);
       if (!waiting) return;
-      keyAsks.delete(msg.id);
-      if (Array.isArray(msg.keys)) waiting.resolve(msg.keys.map(bytesOf));
-      else waiting.reject(new Error(String(msg.error ?? "the shell derived no keys")));
+      cryptoAsks.delete(msg.id);
+      if (msg.error !== undefined) waiting.reject(new Error(String(msg.error)));
+      else waiting.resolve(msg.keys?.map(bytesOf) ?? bytesOf(msg.sig));
       return;
     }
     if (msg.type === "shown") heard.shown?.();
@@ -106,11 +116,8 @@ const app = (() => {
     conv: (open = {}) => post({ type: "conv", room: open.room, to: open.to }),
     contact: (peer) => post({ type: "contact", peer }),
     nameOf: (key) => (key === ctx?.me ? ctx.nick : ctx?.nicks[key]) || key.slice(0, 8),
-    keysOf: (seeds) => new Promise((resolve, reject) => {
-      const id = nextCall++;
-      keyAsks.set(id, { resolve, reject });
-      post({ type: "keys", id, seeds: seeds.map(bytesOf) });
-    }),
+    keysOf: (seeds) => askCrypto("keys", { seeds: seeds.map(bytesOf) }),
+    sign: (seed, msg) => askCrypto("sign", { seed: bytesOf(seed), msg: bytesOf(msg) }),
     boot: (seed, note = new Uint8Array(0)) =>
       post({ type: "boot", seed: seed && bytesOf(seed), note: bytesOf(note) }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.

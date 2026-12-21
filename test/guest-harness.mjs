@@ -77,6 +77,7 @@ const ownKeys = (net) => (self) => {
     keyOf,
     async admit(id, ref) { return ref === 0 && !!(await keyOf(id)); },
     async after() { return false; },
+    async listed(trees) { return trees; },
   };
 };
 

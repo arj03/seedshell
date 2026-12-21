@@ -1420,6 +1420,34 @@ try {
   await back(E);
   await pickSpace(E, "◯ friends");
   await waitFor("E: without the thread left out", async () => (await threadTitles(E)) === "Moved", 30000);
+  //     D, whose key counts no more, goes on as another device of the persona's: it restarts
+  //     with a key of its own and shows a code, which E, the main one now, lists it by. It is
+  //     in the circle with no request of its own, and writes there as the same persona
+  await openApp(D, "Persona");
+  await waitFor("D: its key counts no more, and it may be a device instead", async () =>
+    persona(D, `${shown("new-key")} && ${text("new-key")} === 'Use it here as a device'`), 30000);
+  await persona(D, click("new-key"), true);
+  await waitFor("D: comes back with a code for the main device", async () =>
+    /^([0-9a-f]{4} ){3}[0-9a-f]{4}$/.test(await persona(D, text("code"))), 60000);
+  const asks = await persona(D, text("code"));
+  await waitFor("E: lists it by the code, once the two are linked", async () => {
+    await persona(E, `document.getElementById('device-code').value = '${asks}';
+      document.getElementById('device-name').value = 'laptop'; ${click("device-add")}`);
+    return /^laptop · [0-9a-f]{8}/.test(await persona(E, text("devices-list")));
+  }, 60000);
+  await waitFor("D: is one of the persona's devices, with nothing to confirm", async () =>
+    persona(D, `${text("standing")}.startsWith('This browser is one of its devices')
+      && !${shown("latest")}`), 30000);
+  await openApp(D, "Forum");
+  await waitFor("D: is in the circle, and has its thread", async () => {
+    if (!(await spaceNames(D)).split(" | ").includes("◯ friends")) { await back(D); return false; }
+    await pickSpace(D, "◯ friends");
+    return (await threadTitles(D)) === "Moved";
+  }, 60000);
+  await startThread(D, "Two devices", "Me too.");
+  await waitFor("D: and writes there", async () => (await postsShown(D)) === "Me too.", 30000);
+  await waitFor("E: has what D wrote, as its own persona's", async () =>
+    (await threadTitles(E)).includes("Two devices"), 30000);
   // 39. where a peer has another version of the posts, as the view is told here, one click
   //     restarts the browser with it, on the same key and without asking
   const booted = async () => JSON.parse(await page(E, "localStorage.getItem('shell.seed')"));

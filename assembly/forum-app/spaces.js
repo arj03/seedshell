@@ -25,8 +25,8 @@ async function mayRead(peer, ctx) {
   return !!(await circles({ op: "isMember", circle: toHex(s.id), peer: toHex(peer) }));
 }
 
-/** The members of a space as `{ id, key }`, the key a peer key, null when not known: a
- *  room's linked members, or a circle's members. */
+/** The members of a space as `{ id, key }`, one for each of a member's devices, the key a peer
+ *  key, or null when none is known: a room's linked members, or a circle's members. */
 async function membersOf(ctx) {
   const s = spaceOf(ctx);
   const out = [];
@@ -38,7 +38,9 @@ async function membersOf(ctx) {
     return out;
   }
   for (const m of await circles({ op: "members", circle: toHex(s.id) })) {
-    out.push({ id: fromHex(m.id), key: m.key ? fromHex(m.key) : null });
+    for (const key of m.keys.length ? m.keys : [null]) {
+      out.push({ id: fromHex(m.id), key: key && fromHex(key) });
+    }
   }
   return out;
 }

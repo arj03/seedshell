@@ -264,6 +264,7 @@ function keyed() {
       return hex(id) === hex(P) && keys.has(ref) && ref === order.findLast((r) => keys.has(r));
     },
     async after(id, a, b) { return order.indexOf(a) > order.indexOf(b); },
+    async listed(trees) { return trees; },
   });
   const become = async (n, ref) => {
     keys.set(ref, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
@@ -716,7 +717,7 @@ test("which of two keys is later is what the application says, and a retired key
   // not start over, as only `after` says which is later. One made to anyway is refused too.
   const later = node(net, { name: "later", names }), reader = node(net, { name: "reader", names });
   const honest = node(net, { name: "first", names });
-  const patch = [" || !(await names.after(me.id, me.ref, h.ref))", ""];
+  const patch = ["!(await names.after(me.id, me.ref, h.ref))", "false"];
   const forger = node(net, { name: "forger", names, patch });
   await become(later, LATER);
   const T = await thread(later, "T");
@@ -731,4 +732,111 @@ test("which of two keys is later is what the application says, and a retired key
     assert.deepEqual(await write(first), ["threadstore: a root from a retired key"]);
     assert.deepEqual(await texts(reader, P, T), ["T 1"], first.name);
   }
+});
+
+// ---- several devices --------------------------------------------------------------------------
+
+/** One author, `P`, with several devices, `lines` their keys in order, each key a node's by its
+ *  `ref`. A key `gone` is the author's no more. */
+function withDevices(lines) {
+  const P = sha(enc("an author")), keys = new Map(), refs = new Map(), gone = new Set();
+  const held = (ref) => keys.has(ref) && !gone.has(ref);
+  const lineOf = (ref) => lines.find((l) => l.includes(ref)).filter(held);
+  const names = (node) => ({
+    async self() {
+      const ref = refs.get(node);
+      return ref && { id: P, ref, key: keys.get(ref) };
+    },
+    async keyOf(id, ref) { return held(ref) ? { key: keys.get(ref) } : null; },
+    async admit(id, ref) { return held(ref) && lineOf(ref).at(-1) === ref; },
+    async after(id, a, b) {
+      const line = lineOf(a);
+      return line.includes(b) && line.indexOf(a) > line.indexOf(b);
+    },
+    async listed(trees) { return trees.filter((t) => held(t.ref)); },
+  });
+  const become = async (n, ref) => {
+    keys.set(ref, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
+    refs.set(n, ref);
+  };
+  return { P, names, become, gone };
+}
+const refsIn = async (n) => (await n.store.logs(CTX)).map((l) => l.ref).sort();
+
+test("two devices write at once, and each starts over with its own posts alone", async () => {
+  const { P, names, become } = withDevices([[1, 2], [11, 12]]);
+  const net = network(), make = (name) => node(net, { name, names });
+  const [laptop, phone, stale, reader] = ["laptop", "phone", "stale", "reader"].map(make);
+  await become(laptop, 1);
+  await become(phone, 11);
+  const T = await thread(laptop, "laptop");
+  await sync(phone, laptop, "all");
+  await Promise.all([say(laptop, T, "laptop 2"), say(phone, T, "phone 1")]);
+  for (const from of [laptop, phone]) await sync(stale, from, "all");
+  assert.equal((await texts(stale, P, T)).length, 3, "no fork");
+
+  // The phone's next key signs the phone's again; the laptop writes on before it hears of it.
+  const phone2 = make("phone 2");
+  await become(phone2, 12);
+  await sync(phone2, stale, "all");
+  await say(laptop, T, "laptop 3");
+  const laptop2 = make("laptop 2");
+  await sync(stale, laptop, "all");
+  await become(laptop2, 2);
+  await laptop2.store.sync([stale.key], CTX, "all");      // but for the phone's old tree
+  await reader.store.sync([phone2.key, laptop2.key], CTX, "all");         // nor the laptop's
+  const all = ["laptop 1", "laptop 2", "laptop 3", "phone 1"];
+  assert.deepEqual([await refsIn(reader), (await texts(reader, P, T)).sort()], [[12, 2], all]);
+  // A peer that is behind brings neither device's old tree back, to the author's own least.
+  for (const n of [laptop2, phone2, reader]) {
+    await n.store.sync([laptop2.key, phone2.key, stale.key], CTX, "all");
+    assert.deepEqual([await refsIn(n), (await texts(n, P, T)).sort()], [[12, 2], all], n.name);
+  }
+});
+
+test("a new device gets its author's history of retired keys, which add nothing to it", async () => {
+  const { P, names, become } = withDevices([[1], [11, 12], [21]]);
+  const net = network(), make = (name) => node(net, { name, names });
+  const [laptop, phone, phone2, tablet] = ["laptop", "phone", "phone 2", "tablet"].map(make);
+  const reader = make("reader");
+  await become(laptop, 1);
+  await become(phone, 11);
+  const T = await thread(phone, "phone");
+  await sync(laptop, phone, "all");
+  await become(phone2, 12);
+  // The phone's new key has not started over, and a new device gets the old one's posts.
+  await become(tablet, 21);
+  await sync(tablet, laptop, "all");
+  assert.deepEqual(await texts(tablet, P, T), ["phone 1"]);
+  // Whoever has the old key adds nothing to them, on either, and gives a reader nothing.
+  await say(phone, T, "stolen");
+  for (const n of [laptop, tablet, reader]) {
+    const { faults } = await n.store.sync([phone.key], CTX, "all");
+    assert.match(faults[0].why, /retired key/, n.name);
+    assert.deepEqual(await texts(n, P, T), n === reader ? [] : ["phone 1"], n.name);
+  }
+});
+
+test("a key its author never had counts no more, and the one it took the place of does", async () => {
+  const { P, names, become, gone } = withDevices([[1], [11, 12]]);
+  const net = network(), make = (name) => node(net, { name, names });
+  const [phone, thief, reader] = ["phone", "thief", "reader"].map(make);
+  await become(phone, 11);
+  const T = await thread(phone, "phone", 2);
+  await sync(reader, phone, "all");
+  // The thief's key takes the phone's place, and starts over.
+  await become(thief, 12);
+  await sync(thief, phone, "all");
+  await say(thief, T, "thief");
+  await sync(reader, thief, "all");
+  assert.deepEqual([await refsIn(reader), (await texts(reader, P, T)).length], [[12], 3]);
+  gone.add(12);
+  const was = ["phone 1", "phone 2"];
+  assert.deepEqual([await refsIn(reader), await texts(reader, P, T)], [[11], was]);
+  const late = make("late");
+  await sync(late, reader, "all");
+  assert.deepEqual(await texts(late, P, T), was, "nor is it served");
+  await say(phone, T, "phone 3");
+  await sync(reader, phone, "all");
+  assert.deepEqual(await texts(reader, P, T), [...was, "phone 3"]);
 });

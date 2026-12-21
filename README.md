@@ -44,9 +44,10 @@ When peers know you only by your key, losing it means starting over, a thief who
 and using it on two devices at once can split your history in two. With
 [Persona](docs/PERSONA.md) you can replace the key and keep your name.
 
-Each key commits in advance to the next one, and only your 12-word recovery phrase gives that
-key. So a thief who has the current key cannot move your name to a key of their own. When you
-move, the new key signs your posts again, and nothing an earlier key signed counts any more.
+Only your 12-word recovery phrase can move your name to a new key: it gives a recovery key,
+which signs each move and is kept on no device. So a thief who has a device's key, current or
+old, cannot move your name or stop it moving. When you move, the new key signs your posts
+again, and nothing an earlier key signed counts any more.
 That one step handles three problems:
 
 - **You lost your key.** Your posts come back from the peers that have them, and the new key
@@ -57,9 +58,16 @@ That one step handles three problems:
   version, choose one, and it becomes everybody's.
 
 You need the phrase, and a peer or [keeper](docs/SOCIAL.md#keeper-mode) that has your history.
+If someone else gets the phrase, you can close the persona with it, so that nobody can use it,
+and start a new one.
 
 This works because you may rewrite your own history here, once with each new key. That is a
 trade-off: a post you signed is not there for good, since you can leave it out when you move.
+
+You can be the same persona on several devices. Each has a key of its own, on a list that your
+main device keeps, so they can write at the same time, and peers see one person. If your phone
+is stolen, a new one takes its place on the list: the thief can no longer write as you, and
+you leave out what they wrote. You need the phrase only if the main device is stolen.
 
 Other systems choose differently. In Scuttlebutt a feed can only be added to, so nobody can
 change what was said. But then a lost or stolen key means
@@ -68,8 +76,8 @@ change what was said. But then a lost or stolen key means
 [no way to replace a key](https://nostrcg.github.io/devguide/guides/key-management). Bluesky
 can replace one, through [a central directory](https://web.plc.directory/spec/v0.1/did-plc)
 that keeps the order of the changes. Here the peers check the new key themselves, and the
-relay only connects them. Committing to the next key in advance is an idea from
-[KERI](https://arxiv.org/abs/1907.02143).
+relay only connects them. Keeping the key that moves your name off every device is an idea
+from [KERI](https://arxiv.org/abs/1907.02143).
 
 ## Quick start
 

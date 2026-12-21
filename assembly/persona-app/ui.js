@@ -1,11 +1,15 @@
 // Persona's view: where a persona is made from a phrase, or restored from one, and where this
 // node says which persona it is. The phrase lives here alone, for as long as it is shown or
 // typed: the view derives the epoch's seed and what the guest needs from it (phrase.js),
-// asks the shell for the public keys only its crypto derives (`app.keysOf`), and asks the
-// shell to restart the browser as the node that seed gives (`app.boot`), keeping a note for the
-// guest: [persona id][epoch][next key's hash][restored][whose version of its posts was chosen,
-// if any]. The shell hands the note to the guest after every boot, and the guest signs this
-// node's record if it is its to sign.
+// asks the shell for the public keys only its crypto derives (`app.keysOf`), has it sign the
+// epoch's record with the recovery key (`app.sign`), and asks it to restart the browser as the
+// node that seed gives (`app.boot`), keeping a note for the guest: [persona id][epoch]
+// [restored][the record as the recovery key signed it][whose version of its posts was chosen,
+// if any]. The shell hands the note to the guest after every boot, and the guest signs the
+// record too if it names this node's key. With the phrase, the view can also close a persona.
+//
+// A browser becomes one of a persona's devices with no phrase: it restarts with a key of its
+// own, from a random seed, and shows a code, which the user types on the main device.
 //
 // It is also where the persona's profile is set: a nick, and a small picture, cut here to a
 // square JPEG of at most PICTURE_BYTES, which the guest signs with the persona's key.
@@ -13,7 +17,9 @@
 //   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
 //           { op: "confirm", leftOut }, a restored persona's posts here are its latest, but for
 //           those, by id | { op: "use", peer }, the note to restart with for that peer's
-//           version of them, or with null the one here
+//           version of them, or with null the one here | { op: "add", code, name, place } and
+//           { op: "remove", ref }, the main device's list of the others | { op: "close",
+//           record }, the record that closes a persona
 //   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
 //           from a peer
 /** A persona id as this view shows it: its first 16 digits. */
@@ -30,11 +36,23 @@ const STATES = {
     "restored on this browser or another when a linked peer or keeper holds its history and " +
     "profile."],
   waiting: [null, "Waiting for the persona's history from a peer before this browser can take it over: join a room with someone who has met you."],
-  rotated: [null, "The persona has moved on to a newer key, on another device: this browser's key no longer counts for it."],
-  conflict: [null, "Another device holds the persona at this same step: the phrase was used twice. Restore it here and move it to the next one."],
-  frozen: [null, "The persona's history forked, which proves the phrase was stolen: it is frozen, and counts for nothing now."],
+  rotated: [null, "The persona has moved on to a newer key, on another device: this browser's key no longer counts for it."],  frozen: [null, "The persona's history forked, which proves the phrase was stolen: it is frozen, and counts for nothing now."],
+  closed: [null, "The persona was closed with its phrase, and counts for nothing now. Stop " +
+    "using it here, and create another."],
   refused: [null, "The persona app refused to sign this browser's record."],
 };
+/** The same for a browser that is to be one of a persona's devices. */
+const DEVICE_STATES = {
+  ...STATES,
+  asking: [null, "Not one of its devices yet. Open Persona on your main device, while the " +
+    "two are linked, and type this code under Your devices:"],
+  current: [null, "This browser is one of its devices, and writes as you with a key of its " +
+    "own. Your main device keeps the list of them."],
+  rotated: [null, "This browser's key no longer counts: your main device put another in its " +
+    "place."],
+};
+/** The epoch that says, in the note kept with a seed, that it is a device's: the guest's. */
+const ASKS = 0xffffffff;
 const PROFILE_NOTE = "What peers and every app call you. Your persona's key signs it and your peers keep it, so it comes back after a reload or, on a new device, from a peer that kept it. It is your own word, not proof of who you are.";
 
 let status = null;
@@ -57,20 +75,69 @@ function draw() {
   const show = (id, on) => { $(id).hidden = !on; };
   const s = status ?? { state: "own" };
   $("who").textContent = s.id ? `persona ${long(s.id)}` : "no persona";
-  const [title, detail] = STATES[s.state] ?? [null, s.state];
+  const [title, detail] = (s.device ? DEVICE_STATES : STATES)[s.state] ?? [null, s.state];
   const key = s.epoch ? ` · key ${s.epoch + 1}, after ${s.epoch} move${s.epoch === 1 ? "" : "s"}` : "";
   $("kind").textContent = title ?? `Persona ${long(s.id)}${key}`;
   $("standing").textContent = detail + (s.why ? ` (${s.why})` : "");
-  // Creating or restoring a persona is a screen of its own.
-  const creating = !!chosen?.created, restoring = !!chosen && !chosen.created;
+  $("code").textContent = s.state === "asking" ? s.code.replace(/.{4}(?=.)/g, "$& ") : "";
+  // Creating or restoring a persona, or joining one, is a screen of its own.
+  const restoring = !!chosen && !chosen.created && !chosen.joining;
   show("me", !chosen);
   show("active", !!s.id && !chosen);
   show("start", !s.id && !chosen);
-  show("create-pane", creating);
+  show("create-pane", !!chosen?.created);
   show("restore-pane", restoring);
+  show("join-pane", !!chosen?.joining);
+  // The persona's key moves on with the phrase, which makes any other browser the main one.
+  $("move-on").textContent = s.device || s.state === "rotated"
+    ? "Make this the main device" : "Move to its next key";
+  $("new-key").textContent = s.device ? "Give this device a new key"
+    : "Use it here as a device";
+  show("new-key", s.state === "rotated" || (!!s.device && s.state === "current"));
   if (restoring) drawFound();
   drawLatest(chosen ? null : s.latest);
   drawProfile(s);
+  drawDevices(s);
+}
+
+/** A button that asks `request` of the guest on a second click. */
+function armed(label, title, request) {
+  const b = el("button", { className: "small", title }, label);
+  b.addEventListener("click", () => {
+    if (b.textContent === label) {
+      b.textContent = `Sure? ${label}`;
+      return;
+    }
+    run(() => change(request));
+  });
+  return b;
+}
+/** Change the list of devices, and draw where that leaves it. */
+async function change(request) {
+  status = await ask(request);
+  draw();
+}
+
+/** The persona's devices, on any of them, and on the main one what changes them. */
+function drawDevices(s) {
+  const main = s.state === "current" && !s.device, { devices = [] } = s;
+  $("devices").hidden = !!chosen || !s.self || !s.id || (!main && !devices.length);
+  $("devices-add").hidden = !main || !!s.latest;
+  $("devices-list").replaceChildren(...devices.map(({ name, key, ref }) => {
+    const says = [name, short(key), key === me ? "this one" : ""];
+    const row = el("li", {}, says.filter(Boolean).join(" · "), " ");
+    if (main && !s.latest) {
+      row.append(armed("Remove", "It can write no more, and what it wrote goes, for everyone. " +
+        "To keep that, add a new one in its place instead.", { op: "remove", ref }));
+    }
+    return row;
+  }));
+  const place = $("device-place"), was = place.value;
+  const inPlace = ({ name, key, ref }) =>
+    el("option", { value: ref }, `in place of ${name} ${short(key)}`);
+  place.replaceChildren(el("option", { value: "" }, "a new device"), ...devices.map(inPlace));
+  place.value = devices.some((d) => String(d.ref) === was) ? was : "";
+  $("device-name").hidden = place.value !== "";
 }
 
 const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your profile" };
@@ -80,14 +147,16 @@ const nameOf = (p) => p.nick ?? short(p.peer);
 const leftOut = new Set();
 let postsShown = 10;
 
-/** A post of `app`'s that may be left out, with a tick while it is not. */
-function postRow(app, { id, time }) {
+/** A post of `app`'s that may be left out, with a tick while it is not; `list` where it is the
+ *  persona's list of devices. */
+function postRow(app, { id, time, list }) {
   const box = el("input", { type: "checkbox", checked: !leftOut.has(id) });
   box.addEventListener("change", () => {
     if (box.checked) leftOut.delete(id);
     else leftOut.add(id);
   });
-  return el("li", {}, el("label", {}, box, ` ${app} · ${timeText(time)}`));
+  const what = list ? "Your list of devices" : app;
+  return el("li", {}, el("label", {}, box, ` ${what} · ${timeText(time)}`));
 }
 
 /** After a restore, until the user confirms: the newest posts each app found, and who has the
@@ -137,10 +206,13 @@ function drawFound() {
   const f = chosen.found;
   $("found").hidden = !f;
   if (!f) return;
-  $("found-text").textContent = f.epoch === null
-    ? `Nobody linked knows persona ${long(chosen.id)} yet. If it was never used anywhere, use it here. If it was, join a room with someone who has met you on the Network tab, then continue again.`
-    : `Found persona ${long(chosen.id)}${f.epoch ? `, on its key ${f.epoch + 1}` : ""}.`;
-  $("move").hidden = f.epoch === null;
+  $("found-text").textContent = f.closed ? `Persona ${long(chosen.id)} was closed.`
+    : f.epoch === null
+      ? `Nobody linked knows persona ${long(chosen.id)} yet. If it was never used anywhere, use it here. If it was, join a room with someone who has met you on the Network tab, then continue again.`
+      : `Found persona ${long(chosen.id)}${f.epoch ? `, on its key ${f.epoch + 1}` : ""}.`;
+  $("found-use").hidden = f.closed;
+  $("move").hidden = $("close").hidden = f.epoch === null;
+  $("close").textContent = CLOSE;
   // The persona this browser is already on only moves.
   $("again").hidden = f.epoch !== null && chosen.id === status?.id;
 }
@@ -202,10 +274,10 @@ async function derive(words, created) {
   return chosen;
 }
 
-/** Ask the shell to restart as the persona's node at `epoch`: where it is this one's, with
- *  the version of its posts chosen here. */
+/** Ask the shell to restart as the persona's node at `epoch`, with its record as the recovery
+ *  key signs it: where it is this one's, with the version of its posts chosen here. */
 async function start(epoch) {
-  const plan = await PersonaPhrase.plan(chosen.root, epoch, app.keysOf);
+  const plan = await PersonaPhrase.plan(chosen.root, epoch, app.keysOf, app.sign);
   const note = PersonaPhrase.note(plan, !chosen.created);
   app.boot(plan.seed, chosen.id === status?.id ? concat([note, status.chose]) : note);
   notice("The shell asks you to confirm, then the browser restarts as this persona.");
@@ -226,14 +298,49 @@ for (const id of ["restore", "move-on"]) {
   });
 }
 const cancel = () => { chosen = null; $("words").value = ""; $("phrase").textContent = ""; notice(""); draw(); };
-$("cancel").addEventListener("click", cancel);
-$("cancel-restore").addEventListener("click", cancel);
+for (const id of ["cancel", "cancel-restore", "cancel-join"]) {
+  $(id).addEventListener("click", cancel);
+}
+
+/** Ask the shell to restart the browser with a new key, as a device of persona `id`. */
+function startDevice(id) {
+  if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("A persona id is 64 hex digits.");
+  const note = PersonaPhrase.note({ id: fromHex(id), epoch: ASKS });
+  app.boot(crypto.getRandomValues(new Uint8Array(32)), note);
+  notice("The shell asks you to confirm, then the browser restarts and shows a code.");
+}
+$("join").addEventListener("click", () => { chosen = { joining: true }; notice(""); draw(); });
+$("join-use").addEventListener("click", () =>
+  run(async () => startDevice($("join-id").value.trim().toLowerCase())));
+$("new-key").addEventListener("click", () => run(async () => startDevice(status.id)));
+$("device-place").addEventListener("change", draw);
+$("device-add").addEventListener("click", () => run(async () => {
+  const code = $("device-code").value, name = $("device-name").value;
+  const ref = $("device-place").value;
+  await change({ op: "add", code, name, place: ref ? Number(ref) : null });
+  $("device-code").value = $("device-name").value = "";
+  notice("It is one of your devices now.");
+}));
 // The words typed are looked up among the linked peers, which say where the persona is.
 $("find").addEventListener("click", () => run(async () => {
   const c = await derive($("words").value, false);
-  const found = await ask({ op: "find", id: c.id });
-  c.found = { epoch: found.epoch };
+  const { epoch, closed } = await ask({ op: "find", id: c.id });
+  c.found = { epoch, closed };
   notice("");
+  draw();
+}));
+// Closing takes a second click: the persona then counts for nothing anywhere it reaches.
+const CLOSE = "Close it for good";
+$("close").addEventListener("click", () => run(async () => {
+  if ($("close").textContent === CLOSE) {
+    $("close").textContent = `Sure? ${CLOSE}`;
+    return;
+  }
+  const { root, found } = chosen;
+  const plan = await PersonaPhrase.plan(root, found.epoch + 1, app.keysOf, app.sign, true);
+  status = await ask({ op: "close", record: plan.record });
+  chosen = null;
+  notice("The persona is closed. Create another, and tell those who know you.");
   draw();
 }));
 $("words").addEventListener("input", () => { if (chosen && !chosen.created && chosen.found) { chosen.found = null; draw(); } });
@@ -275,7 +382,9 @@ window.addEventListener("message", (e) => {
   if (e.source === window.parent && e.data?.type === "boot-refused") notice(`The browser was not restarted: ${e.data.why}.`);
 });
 
-app.onContext(() => run(refresh));
+/** This node's key, in hex. */
+let me = null;
+app.onContext((ctx) => { me = ctx.me; run(refresh); });
 app.onShown(() => run(refresh));
 app.on("changed", () => run(refresh));
 app.on("status", (s) => { status = s; draw(); });

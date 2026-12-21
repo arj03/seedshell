@@ -59,15 +59,22 @@ with `ref`, 4 bytes that mean nothing here, and threadstore asks the application
   signed, and whether they are all those have;
 - `keyOf(author, ref, peer)`: that public key, or none, with the peer that sent the root, in
   case it has to be asked;
-- `admit(author, ref, peer)`: whether `ref` is the author's current epoch, to refuse a retired
-  key's new roots, with the peer that sent the root if the author's log has to be asked of it;
-- `after(author, a, b)`: whether key `a` came after key `b`. It is asked about roots only.
+- `admit(author, ref, peer)`: whether the author signs with the key `ref` now, to refuse a
+  retired key's new roots, with the peer that sent the root if the author's keys have to be
+  asked of it;
+- `after(author, a, b)`: whether key `a` took the place of key `b`. An author with several
+  devices has a key for each at once, and a new key takes the place of its own device's alone;
+- `listed(trees)`: those of `trees`, each `{ author, ref }`, whose key is still one of its
+  author's. One the author took off, or that a thief had put there, is not: its trees count no
+  more.
 
 **A new key starts over.** Its tree in a context begins with every post the author takes as
-theirs from the keys before, signed again, and from then on no earlier key's tree counts
+theirs from the keys whose place it took, signed again, and from then on no tree of those counts
 there. The posts go in as they are: a post's id has the author in it and not the key, so
-replies, edits and bodies still go by it. Every reader that takes the new tree lets go of the
-earlier ones, and takes and serves them no more; what it kept of them stays on disk, unread.
+replies, edits and bodies still go by it. A reader that takes the new tree reads, takes and
+serves the earlier ones no more; what it kept of them stays on disk, and counts again if the
+new key turns out never to have been the author's. The trees of the author's other devices go
+on beside it.
 It costs a reader the author's posts in that context once more, 141 bytes each, without their
 bodies.
 
@@ -82,10 +89,11 @@ keep. But where they left a post out it starts over with what is here, so the ap
 should say when some are missing (`compared`).
 
 **A retired key makes no new state.** The driver asks `names.admit(author, root.ref, peer)`
-before taking a new root: once a reader knows an author's later epoch, it refuses a new root at
-an earlier ref, also in a context the later key has not started over in. So **a stolen old key
-can add nothing**. A reader that is the author itself may take its own old-epoch trees back, to
-start over with them.
+before taking a new root: once a reader knows that another key took a key's place, it refuses a
+new root of the old one, also in a context the new key has not started over in. So **a stolen
+old key can add nothing**. The author's own devices may get such a tree back: the key that took
+the old one's place takes all of it, to start over with, and any other device takes it only
+where it holds none of it, so that nothing is added to what it has.
 
 **A restored author is held first.** It has only what the peers it meets have, and the first
 may be behind: started over there, or written on from there, the later posts would be lost. So

@@ -263,6 +263,7 @@ object, with `toHex`, `fromHex`, `concat`, `toJson` and `fromJson` (`browser/byt
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open. |
 | `app.contact(peer)` | Make a peer a contact. |
 | `app.keysOf(seeds)` | A promise of the public node keys those seeds give. |
+| `app.sign(seed, msg)` | A promise of a hybrid signature over `msg` by the key `seed` gives, under the app's own scope, which its guest's `identity/verify-hybrid` checks. |
 | `app.boot(seed, note)` | Ask to restart the browser as the node `seed` gives, with `null` as its own key, or with `undefined` as the node it is, with another note. |
 | `app.cast(room, msg)` | With the room pipe: an object to every linked member of a room. |
 | `app.tell(room, to, msg)` | With the room pipe: an object to one member of it. |

@@ -28,9 +28,14 @@ const CONTACT = new Uint8Array(32).fill(7);
 export const author = hybridAuthorKeysFromSeed(sodium, new Uint8Array(32).fill(3));
 const ASSEMBLY = fileURLToPath(new URL("../assembly/", import.meta.url));
 
-/** The app `label` signed from its source, assembly/<label>-app, as the builder signs it. */
-export async function appBundle(label) {
+/** The app `label` signed from its source, assembly/<label>-app, as the builder signs it, with
+ *  `patch` ([from, to]) changed in its guest's. */
+export async function appBundle(label, { patch } = {}) {
   const source = await readAppSource(join(ASSEMBLY, `${label}-app`), guestOpFraming);
+  if (patch) {
+    if (source.guestSource.split(patch[0]).length !== 2) throw new Error("patch: " + patch[0]);
+    source.guestSource = source.guestSource.replace(patch[0], () => patch[1]);
+  }
   return authorBundle(sodium, author, { ...source, version: 1 }).blob;
 }
 

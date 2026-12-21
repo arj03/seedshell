@@ -14,11 +14,11 @@ the same signed posts.
   else can start it. Its **code** is the circle id and a secret the owner lists, in hex, which
   a member gives whoever should ask to join. A code lets nobody in by itself, and the owner
   can make a new one, which voids the old.
-- **Members are ids,** read through names: `keyOf(id, epoch?)`, `idOf(peer key)` and
+- **Members are ids,** read through names: `keyOf(id, ref?)`, `idOf(peer key)` and
   `version()`. The ids are personas, which outlive lost and stolen keys, so a circle survives
-  any member rotating without anyone editing it. Everything circles hands on, and everything it
-  is asked about, is a peer key: a member's current one, or its **retired** keys from earlier
-  epochs.
+  any member rotating without anyone editing it. A member may have several devices, and is in
+  with all of them. Everything circles hands on, and everything it is asked about, is a peer
+  key: one of a member's current ones, or its **retired** keys.
 - A **knock** is a joiner's signed request to join one circle, good for seven days. An
   **accept** is any member's post carrying a knock, which lets its joiner in. A knock accepted
   into a lane stays good as history after it expires; expiry bounds how long an unaccepted
@@ -85,9 +85,9 @@ kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32
 ban      the same as a kick
 unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
 
-knock    [2][circle id 32][joiner id 32][epoch u32][expires u32][nonce 16][proof 32],
-         then the joiner's hybrid signature at that epoch over "circles-knock-v2\0" ‖ those
-         121 bytes. Its id is SHA-256 of the 121 bytes. `expires` is Unix seconds, at most
+knock    [2][circle id 32][joiner id 32][ref u32][expires u32][nonce 16][proof 32],
+         then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v2\0" ‖
+         those 121 bytes. Its id is SHA-256 of the 121 bytes. `expires` is Unix seconds, at most
          seven days ahead when signed. `proof` is H("circles-code-v1\0" ‖ secret ‖ joiner
          id). A new knock has a new nonce, so a knock made after a kick is not the knock the
          kick voided.
@@ -170,11 +170,11 @@ and what they leave out then, a thief's, no longer counts: someone let in by it 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
 syncs a circle before it writes in it.
 
-**Members do nothing when a member rotates.** A knock names an id and the epoch it was signed
-at, and is checked against the key `keyOf` gives for that epoch, so one already accepted stays
-good across rotations. A new knock signed at a retired epoch is refused. `isMember` answers
-for the new key as soon as the names know of the rotation. The old key becomes a retired key
-of that member.
+**Members do nothing when a member rotates,** or adds a device. A knock names an id and, by its
+`ref`, the key that signed it, and is checked against the key `keyOf` gives for that, so one
+already accepted stays good across rotations. A new knock signed by a retired key is refused.
+`isMember` answers for the new key as soon as the names know of it. The old key becomes a
+retired key of that member.
 
 ## Sync
 
@@ -248,8 +248,8 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 | Call | Answer |
 | --- | --- |
 | `circles(caughtUp?)` | the circles this node is in: owner, id and name; with `caughtUp`, once the peers just linked have been asked for theirs |
-| `members(circle)` | each member's id, current peer key and retired peer keys, after local exclusions |
-| `isMember(circle, peer key)` | whether this is the current peer key of a member |
+| `members(circle)` | each member's id, current peer keys, one for each of its devices, and retired peer keys, after local exclusions |
+| `isMember(circle, peer key)` | whether this is a current peer key of a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |
 
 An app that only takes sets of keys has them from `members`, and takes them again whenever

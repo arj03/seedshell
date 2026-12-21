@@ -18,8 +18,11 @@
     <h2>Who you are</h2>
     <p class="kind" id="kind"></p>
     <p id="standing" class="muted"></p>
+    <p id="code" class="code"></p>
     <div class="inline" id="active" hidden>
       <button id="copy" class="small">Copy persona id</button>
+      <button id="new-key" class="small"
+              title="Your posts come back from peers: let them catch up first"></button>
       <button id="move-on" class="small"
               title="If someone else may have this key, or another device writes with it">Move to its next key</button>
       <button id="forget" class="small" title="Go back to this browser's own key; the phrase can restore the persona with a peer or keeper that holds its history">Stop using it in this browser</button>
@@ -27,6 +30,7 @@
     <div class="inline" id="start" hidden>
       <button id="create">Create persona</button>
       <button id="restore">Restore from phrase</button>
+      <button id="join">Add to a persona I have</button>
     </div>
   </section>
 
@@ -76,6 +80,26 @@
     <p class="muted" id="profile-note"></p>
   </section>
 
+  <section id="devices" hidden>
+    <h2>Your devices</h2>
+    <ul id="devices-list" class="copies-list"></ul>
+    <div id="devices-add">
+      <p>To add a browser, press <b>Add to a persona I have</b> there and paste your persona id.
+        It shows a code. Link the two, in a room, and type the code here.</p>
+      <div class="inline">
+        <input id="device-code" type="text" autocapitalize="off" autocomplete="off"
+               spellcheck="false" aria-label="The code it shows" placeholder="the code it shows" />
+        <label>as <select id="device-place"></select></label>
+        <input id="device-name" type="text" maxlength="32" autocomplete="off"
+               aria-label="A name for it" placeholder="a name, such as phone" />
+        <button id="device-add" class="small">Add</button>
+      </div>
+      <p class="muted">If a device was lost or stolen, add the new one in its place: you then
+        say which of its posts are yours, and the old one counts no more. Anyone who knows you
+        can see the names.</p>
+    </div>
+  </section>
+
   <section id="copies" hidden>
     <h2>Who keeps your persona</h2>
     <p id="copies-text"></p>
@@ -102,6 +126,20 @@
       so once it is yours, give it a nick and a picture.</p>
   </section>
 
+  <section id="join-pane" hidden>
+    <h2>Add this browser to a persona</h2>
+    <p>Paste the persona's id: on your main device, press <b>Copy persona id</b>.</p>
+    <input id="join-id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"
+           aria-label="Persona id" placeholder="your persona id" />
+    <div class="inline">
+      <button id="join-use" class="primary">Add this browser</button>
+      <button id="cancel-join" type="button">Cancel</button>
+    </div>
+    <p class="muted">The browser restarts with a new key, after the shell asks you to confirm,
+      and shows a code to type on your main device. The phrase is not needed, and is better not
+      typed here.</p>
+  </section>
+
   <section id="restore-pane" hidden>
     <h2>Restore a persona</h2>
     <p>Type the 12 words you wrote down when you made it.</p>
@@ -115,16 +153,22 @@
     </div>
     <div id="found" hidden>
       <p id="found-text"></p>
-      <div class="inline">
-        <button id="again" class="primary">Use it here again</button>
-        <button id="move">Move it to this device</button>
+      <div id="found-use">
+        <div class="inline">
+          <button id="again" class="primary">Use it here again</button>
+          <button id="move">Move it to this device</button>
+          <button id="close" class="small"></button>
+        </div>
+        <p class="muted"><b>Use it here again</b> if this browser had it and forgot it: the same
+          key as before. <b>Move it to this device</b> if it lives on another one now, or someone
+          may have its key: this device gets the persona's next key, and the other device's key
+          stops counting. Your posts come from the peers linked: if only one device has them
+          all, move on another one, with that one open and linked. Either way the browser
+          restarts as the persona, after the shell asks you to confirm.</p>
+        <p class="muted"><b>Close it for good</b> if someone else may have these words: then
+          the persona counts for nothing, for everyone who hears of it, and you create
+          another.</p>
       </div>
-      <p class="muted"><b>Use it here again</b> if this browser had it and forgot it: the same key
-        as before. <b>Move it to this device</b> if it lives on another one now, or someone may
-        have its key: this device gets the persona's next key, and the other device's key stops
-        counting. Your posts come from the peers linked: if only one device has them all, move
-        on another one, with that one open and linked. Either way the browser restarts as the
-        persona, after the shell asks you to confirm.</p>
     </div>
   </section>
 
