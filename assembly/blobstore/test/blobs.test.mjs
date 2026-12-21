@@ -108,6 +108,8 @@ test("a blob pinned nowhere is in a cache of those kept last, and the oldest go 
   assert.deepEqual(await Promise.all([a, b, c, d].map(has)), [false, true, true, true], "the oldest went");
   // Pinned, a blob leaves the cache and stays whatever comes; unpinned, it is the newest.
   await n.blobs.pin(CTX, b.hash);
+  assert.equal(await n.blobs.pinned(CTX, b.hash), true);
+  assert.equal(await n.blobs.pinned(CTX, c.hash), false);
   for (const i of [5, 6, 7, 8]) { clock += 1000; const x = kb(i); await n.blobs.keep(CTX, x.hash, x.bytes); }
   assert.deepEqual(await Promise.all([b, c, d].map(has)), [true, false, false]);
   clock += 1000;

@@ -57,7 +57,7 @@ async function keepsWhole(ctx, author) {
   return !!(await fs.get(`kw.${toHex(ctx)}.${toHex(author)}`));
 }
 
-/** Sync `threads` of the space (or "all") from `peers`, drop what the posts that came
+/** Sync `threads` of the space (or "all") from `peers`, let go of what the posts that came
  *  delete, and fetch the bodies of the threads that changed. Answers whether anything came. */
 async function read(ctx, peers, threads) {
   const { changed } = await store.sync(peers, ctx, threads);

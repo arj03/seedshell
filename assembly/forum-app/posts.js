@@ -103,16 +103,25 @@ function deletedIn(posts) {
   return out;
 }
 
-/** Drop what `author`'s deletions in `threads` (hex) take away: the body of each post deleted
- *  and of its edits, and the images they showed, as every holder does, unless a post still
- *  shown names the same bytes. A deletion counts in its own thread, as `shown` has it. Run
- *  whenever posts of an author's arrive, in their threads, and after this node deletes one. */
+/** Let go of what `author`'s deletions in `threads` (hex) take away: the body of each post
+ *  deleted and of its edits, and the images they showed, go to the blobstore's cache, as on
+ *  every holder, unless a post still shown names the same bytes. There they last until newer
+ *  blobs push them out, so a new key of the author's that leaves the deletion out gets them
+ *  back (PERSONA.md, Keeping what a removal drops), and a post that counts again is held for
+ *  good again. A deletion counts in its own thread, as `shown` has it. Run whenever posts of
+ *  an author's arrive, in their threads, and after this node deletes one. */
 async function forget(ctx, author, threads) {
   const asked = [...threads].map(fromHex);
   const mine = await bodiesHeld(ctx, await store.posts(author, ctx, asked));
-  // A post whose body is dropped already was forgotten before.
-  const gone = [...grouped(mine).values()].flatMap((posts) => deletedIn(posts))
-    .filter((p) => p.blen && p.body);
+  const dead = new Set([...grouped(mine).values()].flatMap((posts) => deletedIn(posts))
+    .map((p) => toHex(p.link)));
+  // A post deleted whose body is in the cache already was let go before.
+  const gone = [];
+  for (const p of mine.filter((p) => p.blen && p.body)) {
+    const pinned = await blobs.pinned(ctx, p.bodyHash);
+    if (dead.has(toHex(p.link)) && pinned) gone.push(p);
+    if (!dead.has(toHex(p.link)) && !pinned) await blobs.pin(ctx, p.bodyHash);
+  }
   if (!gone.length) return;
   const goneIds = new Set(gone.map((p) => toHex(p.link))), still = new Set();
   for (const posts of (await byThread(ctx)).values()) {
@@ -124,12 +133,13 @@ async function forget(ctx, author, threads) {
       if (ref) still.add(toHex(ref.hash));
     }
   }
-  const drop = async (hash) => { if (!still.has(toHex(hash))) await blobs.drop(ctx, hash); };
+  const letGo = async (hash) => {
+    if (!still.has(toHex(hash))) await blobs.pin(ctx, hash, false);
+  };
   for (const p of gone) {
-    if (!p.blen) continue;
-    const ref = p.body && readBody(p.body).image;
-    if (ref) await drop(ref.hash);
-    await drop(p.bodyHash);
+    const ref = readBody(p.body).image;
+    if (ref) await letGo(ref.hash);
+    await letGo(p.bodyHash);
   }
 }
 

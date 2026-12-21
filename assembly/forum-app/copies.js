@@ -32,10 +32,10 @@ function byAuthor(lanes, out = new Map()) {
 async function proves(peer, ctx) {
   const me = (await store.names.self()).id;
   const mine = (await store.posts(me, ctx)).filter((p) => p.blen);
-  // A deleted post's body is dropped, so from a random post on, the first whose is held.
+  // A deleted post's body is let go, so from a random post on, the first held for good.
   const from = Math.floor(Math.random() * mine.length);
   for (const { bodyHash } of [...mine.slice(from), ...mine.slice(0, from)]) {
-    if (!(await blobs.get(ctx, bodyHash))) continue;
+    if (!(await blobs.pinned(ctx, bodyHash))) continue;
     return (await blobs.ask(peer, ctx, [bodyHash])).size === 1;
   }
   return null;

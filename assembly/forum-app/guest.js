@@ -14,7 +14,7 @@
 // body is a blob of the space, fetched with the posts; the image is a blob too, fetched only
 // when a view shows it (images.js). A post is never changed: an edit (kind EDIT) is a post
 // linking the one it replaces the text of, and a deletion (kind DELETE) one linking the post it
-// takes away, whose body every holder then drops. Only a post's own author's edits and
+// takes away, whose body every holder then lets go. Only a post's own author's edits and
 // deletions count. The view shows a thread's posts from every member's lanes, in time order,
 // with what each answers.
 //
@@ -196,7 +196,7 @@ const views = {
     }
     return { spaces: out };
   },
-  /** Take away one of this node's posts: its body is dropped here and by every holder. */
+  /** Take away one of this node's posts: its body is let go here and by every holder. */
   async delete({ space, thread, link }) {
     const { ctx, post } = await own(space, thread, link);
     await store.publish(ctx, [{ thread: post.thread, kind: DELETE, parent: post.link }]);

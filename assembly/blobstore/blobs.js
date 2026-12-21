@@ -8,6 +8,7 @@
 //   blobs.keep(context, hash, bytes, pinned)   keep it for `context`, if the bytes are its
 //   blobs.get(context, hash)                   the bytes, when held for `context`, or null
 //   blobs.pin(context, hash, pinned)           hold it for good, or let it go to the cache
+//   blobs.pinned(context, hash)                whether `context` holds it for good
 //   blobs.drop(context, hash)                  `context` holds it no longer
 //   blobs.fetch(peers, context, hashes, { pinned })   those held, and the rest from peers
 //   blobs.ask(peer, context, hashes)           what one peer serves, checked and not kept
@@ -96,6 +97,7 @@ const Blobs = (() => {
       await settle(hash);
       return true;
     }
+    const pinned = async (context, hash) => (await fs.get(mark(hash, context)))?.[0] === 1;
 
     /** `context` holds the blob no longer: it goes once no context does. */
     async function drop(context, hash) {
@@ -157,7 +159,7 @@ const Blobs = (() => {
       return out;
     }
 
-    return { keep, get, pin, drop, fetch, ask, onFrame };
+    return { keep, get, pin, pinned, drop, fetch, ask, onFrame };
   }
 
   return { open };
