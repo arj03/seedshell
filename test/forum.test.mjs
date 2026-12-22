@@ -435,8 +435,8 @@ test("a retired device's posts stay, and reach newcomers from whoever has them",
   await assert.rejects(start(phone, "Late"), /key/);
   await forum(laptop, { op: "open", space: roomSpace });
   for (const n of [laptop, bob]) await has(n, "Laptop's", "Phone's");
-  // Bob reads the whole room. Dan is new, and meets Bob alone: he gets the phone's too.
-  await forum(bob, { op: "all", space: roomSpace });
+  // Dan is new, and meets Bob alone, who was sent each device's first thread as it was started:
+  // he gets both.
   const dan = await full("dan");
   await link(dan, bob);
   await inRoom(dan, bob);

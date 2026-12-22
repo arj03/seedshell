@@ -58,10 +58,10 @@ async function keepsWhole(ctx, author) {
   return !!(await fs.get(`kw.${toHex(ctx)}.${toHex(author)}`));
 }
 
-/** Sync `threads` of the space (or "all") from `peers`, let go of what the posts that came
- *  delete, and fetch the bodies of the threads that changed. Answers whether anything came. */
-async function read(ctx, peers, threads) {
-  const { changed } = await store.sync(peers, ctx, threads);
+/** Sync `what` of the space from `peers`, as the store has it, let go of what the posts that
+ *  came delete, and fetch the bodies of the threads that changed. Answers whether anything came. */
+async function read(ctx, peers, what, options) {
+  const { changed } = await store.sync(peers, ctx, what, options);
   const by = new Map();                 // author hex -> { author, threads: hex }
   for (const { author, thread } of changed) {
     const k = toHex(author);
@@ -187,7 +187,7 @@ async function catchUp(ctx, options = {}) {
 async function taken(peer, ctx, threads) {
   const s = spaceOf(ctx);
   if (!s || (s.kind === ROOM && (await keeping())) || !(await amIn(ctx))) return null;
-  const came = threads.length ? await read(ctx, [peer], threads)
+  const came = threads.length ? await read(ctx, [peer], "logs", { threads })
     : await catchUp(ctx, { peers: [peer] });
   return came ? { changed: toHex(ctx) } : null;
 }

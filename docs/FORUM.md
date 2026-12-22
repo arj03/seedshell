@@ -76,7 +76,8 @@ held show in lanes not held. **There are older threads** while more are held tha
 shows, the logs held show a thread not held, or a log is held from past its start.
 
 **A push brings its thread:** a member that writes pushes the thread to the space's members
-linked, and each syncs it from the sender, whichever thread it is.
+linked, and each reads it from the sender, with the logs. So whoever has a thread also has the log
+that names it, and can hand both to a newcomer.
 
 ## Writing
 
