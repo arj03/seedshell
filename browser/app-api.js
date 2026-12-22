@@ -99,8 +99,9 @@ export function readNames(bytes, me) {
 /** A view may have the node's key come from a seed of its own (an app's `boot` message): the
  *  shell asks the user, keeps the seed on the device and a note of
  *  at most MAX_BOOT_NOTE bytes, and reloads as the node seedkernel derives from that seed
- *  (deriveNodeKey). What a seed is for is the app's: the shell knows only that one app chose
- *  this node's key, and which. A view may also ask the public node keys of up to
+ *  (deriveNodeKey), with an empty store, or with `keep` that of the last seed the app gave.
+ *  What a seed is for is the app's: the shell knows only that one app chose this node's key,
+ *  and which. A view may also ask the public node keys of up to
  *  MAX_KEY_SEEDS seeds (`keys`), which only the shell's crypto can derive, and a hybrid
  *  signature over at most MAX_SIGN_BYTES by the key a seed gives, under its app's own scope
  *  (`sign`), as that app's guest would sign: so a key the view derives, and keeps nowhere,
@@ -209,13 +210,14 @@ export function admitGate(pins, consents, hash) {
 /** The context as the `ctx` op carries it, with all keys and ids in lowercase hex:
  *
  *    { api, me, nick, rooms: [{ id, name, members: [key] }], linked: [key],
- *      contacts: [key], nicks: { [key]: nick } }
+ *      contacts: [key], nicks: { [key]: nick }, lost }
  *
  *  Nicks are what the names app says (`NAMES_SERVICE`), empty without one; the key is what
- *  the channel authenticated.
+ *  the channel authenticated. `lost` is when an app that signs with this node's key last lost
+ *  what it kept here, in ms, or 0.
  *  Everything is sorted so the same context always gives the same string, which lets the
  *  shell detect changes by comparing strings. Contact secrets are never included. */
-export function contextJson({ me, nick, rooms, linked, contacts, nicks }) {
+export function contextJson({ me, nick, rooms, linked, contacts, nicks, lost = 0 }) {
     const sorted = (keys) => [...keys].sort();
     return JSON.stringify({
         api: APP_API, me, nick,
@@ -223,5 +225,6 @@ export function contextJson({ me, nick, rooms, linked, contacts, nicks }) {
         linked: sorted(linked),
         contacts: sorted(contacts),
         nicks: Object.fromEntries([...nicks].sort(([a], [b]) => (a < b ? -1 : 1))),
+        lost,
     });
 }

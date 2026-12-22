@@ -4,9 +4,10 @@ Persona gives a node an id that outlives its keys. One recovery phrase gives the
 key the persona's main device will use. A persona can also be used on several devices at once:
 the main device lists the others, each with a key of its own. If the main device is lost or
 stolen, the phrase moves the persona to a new main key, and nothing else can. If another device
-is, the main device retires its key at once, without the phrase, and can later list a new key
-in its place. Either way the old key adds nothing more. The persona bundle keeps and serves the
-logs that say which key a persona has, and tells other apps which persona a key belongs to.
+is, the main device retires it at once, without the phrase, by taking its place, and can later
+list a new key there. Either way the old key adds nothing more. The persona bundle keeps and
+serves the logs that say which key a persona has, and tells other apps which persona a key
+belongs to.
 
 ## The model
 
@@ -90,10 +91,10 @@ record checks against record 0 alone. The records between are needed only to che
 keys signed. A log is small, so every node keeps it whole.
 
 **A forked log ends the persona.** The phrase gives the same record for an index every time,
-so two different records at one index mean the phrase has leaked. The persona then freezes at
-the record before, keeps the second record as proof, and counts for nothing, as if closed. Its
-keys still check what they signed before. Records are compared without their signatures,
-since signing is randomized.
+so two different records at one index mean the phrase has leaked. The log then ends with the
+two, and the persona counts for nothing, as if closed. Whoever is served the log gets both, so
+the proof travels as any record does. The keys before still check what they signed. Records are
+compared without their signatures, since signing is randomized.
 
 ## Rotating
 
@@ -106,53 +107,70 @@ how long one key is in use:
 2. The view signs the next record with the recovery key. The node boots with that epoch's
    seed, and the record goes in its boot note.
 3. The node signs the record too, and pushes it to its linked peers.
-4. It fetches back what the persona wrote, and signs nothing until the user confirms it
-   (below).
+4. It gets back what the persona wrote, and signs nothing until the user confirms it (below).
+   In a browser that had the persona already, what the apps kept is still there.
 
 A device that lost its storage can also be restored on the current key: the same steps, with
 no new record.
+
+**A step already taken is found out.** If the peers asked had not heard of the last rotation,
+the user can move to a key another device already has. Both devices then sign the same record.
+The app says so as soon as it meets a peer with the other's, and the user moves once more.
 
 **If the phrase is lost,** the persona can no longer rotate, so the user should start a new one
 while a device still works. Record 0 can also name the key of a spare device, kept for this,
 in place of one from the phrase.
 
-### Confirming a restored persona
+### The cutover
 
-A restored node has only what the peers it meets hold, and no peer can prove it holds
-everything. Carrying on from an old copy would lose the later posts. So the Persona app asks
-first. For each app and context it shows when the newest post found was written, and which
-peers have the same, an older copy, or more than could be fetched. The user knows when they
-last wrote; no peer does. Then:
+A new key takes over in one context at a time, and in each the cutover is one moment: **the
+new key's first signature there. From then on, nothing an earlier key signed counts in that
+context.** That signature covers the posts the user was shown and kept, and no others. It never
+covers a post the user was not shown, whoever signed it and whenever it arrived.
 
-1. **Same key, storage lost:** the user confirms and carries on.
-2. **Next key, device lost:** the user confirms, and each app signs everything the user wrote
-   again under the new key. After that, nothing an earlier key signed counts.
+So the user is asked first. A node has only what it kept and what the peers it meets hold, and
+no peer can prove it holds everything. **Is this your latest?** in the Persona app shows, for
+each app and context, the posts found, what each says and when, and which peers have the same or
+an older copy. The user knows what they wrote last; no peer does. Then:
+
+1. **Same key, storage lost:** the user confirms and carries on. There is no cutover.
+2. **Next key, device lost:** the user confirms, and each app starts over in the contexts shown:
+   it signs the user's posts again under the new key.
 3. **Next key, device stolen:** as in 2, but first the user unticks the thief's posts. They
    disappear for everyone who learns of the new key, and so does what they did: an admin the
    thief made in a circle stops being one. Nothing has to be undone by hand.
+4. **A device retired:** as in 3, but it is the main key that signs the device's posts
+   ([Several devices](#several-devices)). The user can go on writing before they answer.
 
-Posts are listed by app in the order they were signed, the newest first, since a post's time
-is only its writer's claim. The choice is made once, as the new key's first act: a thief's
-post found later can only be deleted. A post of the user's that no peer has served is not
-signed again, so it is lost, and the app says when some are missing.
+- **What peers send back is kept apart until the user answers.** Each peer's copy is stored on
+  its own. It is not shown in the apps, not served to anyone and signed by no one. So on a new
+  device the user's own posts, and the circles they own, appear once they have answered. In a
+  browser that had the persona already they show all along.
+- **A context found later is asked about then.** The user may meet the only peer that has an
+  old circle months after the move. Nothing is signed there until they have answered for it too.
+  A thief who goes on writing with the old key gets no further than that: the user is asked.
+- **What is missing at the cutover is lost.** A post of the user's that no peer has served is
+  not signed again, and the app says when some are missing. Writing in a place where none of
+  one's old posts were found is a cutover too: the old ones no longer count there.
+- **Until the user confirms, no app may sign.** Writing is refused with the reason. This
+  applies after **Restore from phrase**, to a device's new key, and after the browser lost
+  posts: Clear on an app that signs, removing one, or storage the browser dropped. It does not
+  apply to a new persona or a restart.
+- **An app acts on the answer when it is next opened,** or hears of a peer. It tells the peers
+  linked, and the copies are deleted.
 
-Until the user confirms, no app may sign: reading works, and writing is refused with the
-reason. This applies only after **Restore from phrase**, which the boot note records, not to a
-new persona or a restart.
+Posts are listed in the order they were signed, the newest first, since a post's time is only
+its writer's claim.
 
 ### Two versions of the posts
 
-If one key wrote on two devices while they were apart, its posts have two versions. Each peer
-keeps the version it met first and refuses the other, and a restored node gets the version of
-the first peer it meets. The app says when a peer has another version, even one of the same
-length, and offers it: **Use Bob's version**. The browser restarts, and as each app meets Bob,
-his copy of the user's posts replaces the local one. Nothing is signed yet, so the user can
-switch back and forth. They can confirm once all of Bob's version has arrived. The choice is
-kept in the boot note.
+If one key wrote on two devices while they were apart, its posts have two versions, and each
+peer keeps the one it met first and refuses the other. As each peer's copy is kept apart, both
+are there when the user is asked, with who has which, and the user picks one. Once they confirm,
+it becomes everyone's.
 
-The versions are never merged. Once the user confirms under a new key, their choice becomes
-everyone's. On the same key the split stays, as each side's peers refuse the other's version,
-so the user rotates instead.
+The versions are never merged. On the same key the split cannot be settled, as each side's peers
+refuse the other's version, so the app says to move to the next key first.
 
 ## Several devices
 
@@ -179,30 +197,50 @@ types the first 16 digits of the request's hash on the main device, which asks i
 peers for their requests (`join`) and lists the one with that hash, under a name the user
 gives.
 
-**A lost or stolen device is retired at once.** The main device marks it retired on the list,
-and every node that gets the new list refuses anything new its key signs, so a thief can do no
-more. What it wrote stays, the thief's posts too, until a new key takes its place. A device no
-longer used is retired the same way. Nothing takes a device off the list.
+**A key's place on the list can be taken,** and then the cutover is as for the main key: whoever
+took it asks the user which of the earlier key's posts to keep, and signs those. The other
+devices keep their keys meanwhile. There are two who can take it:
 
-**A new key can take a device's place,** retired or not, the same way a new device joins. The
-phone, or its replacement, asks with a new key, and the main device lists it as that device's
-next key. Then it goes as for the main key: the device fetches its posts back, the user
-confirms and leaves out the thief's, and the old key counts no more. What no peer had yet is
-lost, so a phone still in hand should sync first. The other devices keep their keys meanwhile.
+- **The main key, which retires the device.** Every node that gets the new list refuses anything
+  new the device signs, so a thief can do no more. What it wrote stays, the thief's posts too,
+  until the user has said which are theirs. A device no longer used is retired the same way. The
+  main key signs the posts it keeps for the device in trees of their own, beside its own.
+- **A new key,** for the device or its replacement, retired or not. It asks as a new device does,
+  and the main device lists it in that place. What no peer had yet is lost, so a phone still in
+  hand should sync first.
 
-**A ref says which key signed.** Every tree names its key by a 4-byte `ref`. A main key's ref
-is its epoch. A device key's ref comes from its request's hash, with the top bit set so it
-never equals an epoch. A place on the list would not do: a thief with the main key could show
-different peers different lists, and one place would then name two keys. Which key replaced
-which is the order of each device's keys on the list.
+When the main key itself is replaced, the next one takes over all of its places at once: what it
+starts over with is what the earlier main key signed in each. Nothing takes a device off the
+list, as its keys still check what they signed.
+
+**A `ref` is a key's short name,** 8 bytes. What an app signs says by its ref which of the
+persona's keys signed it. Peers look the key up by that name, and store the posts under it.
+
+- **A main key's ref is its epoch:** 0 for the first, 1 for the next, and so on.
+- **A device's ref is the code the user types to add it,** the start of its request's hash. Its
+  top bit is set, so it is never an epoch.
+- **The main key has one more ref for each device it retired,** from a request of its own that
+  names the ref it took over.
+
+The list has each device's keys in order, which says whose place each took. But a place on the
+list would not do as a name. A thief with the main key could show different peers different
+lists, and one name would then mean two keys.
+
+**The name is long so that nobody can make a second key with the same one.** Say a thief with
+the main key could. They put a device of their own on the list, with the name of the user's
+phone, and post from it. The user moves to a new main key and leaves out the thief's list, so
+the phone is back on it. Peers would now take the thief's posts for the phone's, as the name is
+the same, and the user would never be asked about them. With 4 bytes that takes about a billion
+tries, which an ordinary computer can do. With 8 it takes billions of times more.
 
 ```
-request    [persona id 32][node key 1,984]
+request    [persona id 32][node key 1,984][the ref the main key takes over 8, or zeros]
            ‖ hybrid signature 3,373 by that key, over "persona-device-v1\0" ‖ the body
 its hash   SHA-256("persona-device-v1\0" ‖ the body)
-its ref    0x80000000 + (the hash's first 4 bytes as u32 & 0x3fffffff)
-list       [{ name, requests: [request], retired }] in JSON with bytes, at most 64 requests:
-           a post of kind 1 under `profiles`, where the profile is kind 0
+its ref    the hash's first 8 bytes, with the top bit set
+list       [{ name, requests: [request] }] in JSON with bytes, at most 64 requests, and as many
+           again of the main key's: a device whose last is the main key's is retired; a post of
+           kind 1 under `profiles`, where the profile is kind 0
 boot note  [persona id 32][0xffffffff][0][0 u32]     a node that is to be a device
 ```
 
@@ -227,8 +265,7 @@ Two personas are never linked: one person's two phrases are two personas.
 
 **The phrase is the one thing to guard.** Whoever has it owns the persona and all its devices.
 A node key can leak, current or retired. The owner recovers by rotating if it is the main
-key's. If it is another device's, the owner retires the device at once, and later lists a new
-key in its place.
+key's. If it is another device's, the owner retires the device at once.
 
 **A thief with a node key** is the persona on each node that has not yet heard of the new
 key. It can post, edit and delete in every app, and act in circles with the persona's rank.
@@ -250,9 +287,12 @@ after a theft.
 **A rotation shuts out the old key.** Every signed object names its key by `ref`, and `keyOf`
 gives that key. Once a node knows of a rotation, it refuses anything new signed with an
 earlier key, whoever delivers it: apps ask `admit` before taking a new object. What the old
-key signed before stays, unless the user left it out. A node that has not heard of the
-rotation cannot refuse yet. The cut-off is not in the record, which would then grow with every
-app and show which apps the persona uses.
+key signed before stays until the cutover. A node that has not heard of the rotation cannot
+refuse yet. The cut-off is not in the record, which would then grow with every app and show
+which apps the persona uses.
+
+**That holds on the user's own new device too.** What the old key signed goes there into a copy
+kept apart, to ask the user of. A thief can have the user asked again that way, and no more.
 
 **A thief with the phrase** owns the persona for good. It can rotate first and leave out
 everything the owner wrote. The owner can only close the persona and start a new one. A spare
@@ -300,9 +340,10 @@ A profile is a threadstore post in the persona's own tree under the context `pro
 `[nick length u8][nick, UTF-8][picture, a JPEG or nothing]`. A nick is at most 32 characters,
 and a picture a JPEG of at most 16 KB, scaled down by the view.
 
-- **The newest profile counts,** whichever device posted it. A key's profiles stop counting
-  once the key that replaced it has posted one, so a stolen old key cannot outrank a rotation.
-  After a rotation the node posts its newest profile again, which also tells its peers.
+- **The last profile counts,** whichever device posted it. Each names the one it replaces as
+  its parent, and one that is replaced no longer counts, whatever its time says. So a device
+  whose clock is ahead, or a thief who sets a date far off, is outdone by the next change. Two
+  posted at once are told apart by their times. The list of devices goes by the same rule.
 - **A node keeps only the profiles it has a reason to:** its own persona's, a linked peer's or
   a contact's, one an app asked for (`profiles`, as circles and forum do for the people they
   show), one a keeper keeps (`keep`), and one it holds already. Other trees a peer offers are
@@ -321,20 +362,25 @@ hold nothing private. Each frame is JSON with bytes (`toJson`, browser/bytes.js)
 part it is for: `{ threadstore: frame }`, `{ blobs: frame }`, or one of these:
 
 ```
-{ ask: { id, from } }            → { id, from, records: [record bytes] }, or {} if not held;
-                                   an id of zeros asks for the peer's own persona
-{ push: { id, from, records } }  one-way: a rotation
+{ ask: [{ id, count, last }] }   → for each, { id, count, records: [record bytes] }, or null if
+                                   not held: `count` is how many records one has, and `last`
+                                   the hash of the last; an id of zeros asks for the peer's own
+{ push: { id, records } }        one-way: records a log has gained
 { join: id }                     → the peer's request to be a device of persona id, or nothing
 ```
 
-- **Each newly linked peer** is asked for its own log, so its profile counts as a linked
-  peer's; for this node's persona's log, to learn of a rotation; and for anything new in the
-  profiles. A peer that pushes a profile before it is known, as it got Persona after it was
-  linked, is asked for its log then.
-- **A log is fetched** when an app asks (`fetch`), and when a profile arrives signed by a key
-  not known here. A rotation pushed past the end of a log held fetches the records between.
-- **A rotation is pushed** to the linked peers when it is signed. A push is taken only for a
-  log already held, so a peer cannot fill a node with personas it made up.
+- **Two peers compare logs when they link.** Each asks for the other's own log, so its profile
+  counts as a linked peer's, and says how far it has every log it holds, about 170 bytes each.
+  The answer has the records that are news, from the asker's last one on, so that two different
+  records for one step show. Of a log that has ended it always has the last two.
+- **News is passed on.** A node that learns a new record pushes it to every peer linked, so a
+  rotation, a close or a fork reaches all who are linked to each other, and the rest as they
+  link. A push is taken only for a log already held, so a peer cannot fill a node with personas
+  it made up. One past the end of the log held fetches the records between.
+- **A log is fetched** when an app asks (`fetch`), when a profile arrives signed by a key not
+  known here, and when a peer pushes a profile before it is known, as it got Persona after it
+  was linked.
+- **Anything new in the profiles** is asked for on linking too.
 
 ## Storage
 
@@ -343,39 +389,41 @@ In the bundle's own `fs` scope:
 | Key | |
 | --- | --- |
 | `log.<persona id>` | the log: its records end to end, each `[length u32][record]` |
-| `fork.<persona id>` | `[index u32][record]`: where the persona froze, and the second record that proves the fork |
 | `t.`, `tl.`, `d.`, `x.`, `xc.`, `xu.` | threadstore's and blobstore's, for the profiles and the lists of devices |
-| `leftout` | the ids of the posts the user left out, in JSON, written when they confirm a restore |
+| `kept` | `{ by, lost, kept }`, written when the user answers: this node's key, the context's `lost` then, and by app, context and the ref that starts over, `{ ids, trees }`: the posts kept and the trees shown |
+| `twice` | `[epoch u32]`: a step this node took that another device took too |
 | `hold.<peer key>` | `{ at, log: "current" \| "older" \| null, profile }`: what a peer last said it holds of this node's persona |
 
-**`leftout` is kept.** Each app leaves the posts out the next time it syncs a context, which
-can be months later, and the file also records that the user has confirmed.
+**`kept` holds for one key.** Each app starts over in the contexts it names when it is next
+opened or hears of a peer, and asks of any other. The next key's store may be this one's,
+carried over, so the file says whose it is.
 
 **A `hold.` receipt** is written whenever the view asks who holds this node's persona: each
-linked peer is asked for the log's last record (`ask`) and what it holds of the profiles
+linked peer is asked how much it has of the log (`ask`) and what it holds of the profiles
 (threadstore's `LIST`). So a peer that is offline still shows, as of its last answer. A
-receipt is deleted after 30 days, so a peer gone for good stops counting. It shows that the
-peer held at least that record, not that no newer one exists.
+receipt is deleted after 30 days, so a peer gone for good stops counting. It is the peer's
+word, and does not show that no newer record exists.
 
 ## The service
 
 Other apps call the `persona` service at `onApp`, in JSON, with ids and peer keys in hex and
 node keys and pictures as bytes (`toJson`, browser/bytes.js). Every call only reads, except
-`compared`, which stores what an app found.
+`found`, which stores what an app has to ask.
 
 | Call | Answer |
 | --- | --- |
-| `self()` | what this node signs as: `id`, `ref` and `key`; `held`, why no app may sign yet, or null; `leftOut`, the posts the user left out; `use`, while held, the peer whose version the user chose. Null when this node's key is no persona's current one |
+| `self()` | what this node signs as: `id`, `ref` and `key`. Null when this node's key is no persona's current one |
+| `mine()` | what this node answers for: `places`, the refs it signs with, its own first, each with `after`, the refs whose place it took; `held`, whether no app may sign yet, and `why` |
+| `kept(key)` | the user's answer by `"<app>.<context>.<ref>"`, `{ ids, trees }`, or null |
 | `idOf(peer key)` | the persona whose current key this is, or null ([From a key to its persona](#from-a-key-to-its-persona)) |
 | `keyOf(id, ref?)` | the key `ref` names, by default the current main key, with its `ref` |
 | `keys(id)` | every key the persona has had, with its `ref` and whether it is `current` |
 | `admit(id, ref)` | whether that key may sign something new: true if it is current, false if not, null if its log, or the list naming it, is not held here |
-| `after(id, a, b)` | whether key `a` replaced key `b`: a later key of the same device |
-| `devices()` | the refs of the keys each persona lists for its devices |
+| `standing(groups)` | for each `[id, refs]`, the refs that are the persona's and whose place no other of them took |
 | `fetch(id?, ref?, peer)` | fetches a persona's log from a linked peer, or with no id the peer's own, and its list of devices when the log does not name the key; answers the current main key |
 | `profiles(ids)` | the nick and picture of each, fetched from linked peers when not held |
 | `version()` | a number that changes whenever this node learns a record or a list; it starts anywhere |
-| `compared(app, context, peer, theirs, mine, other, at, posts, whole)` | stores what an app found a peer to hold of a restored persona's posts, for the view |
+| `found(app, questions)` | stores what waits for the user's answer in an app, for the view: each context and ref, with the versions of the posts, who has them and what each says |
 
 - **`idOf` is for a peer on a live link.** Something signed earlier, by a key since rotated, is
   checked by its `ref` with `keyOf`.
@@ -398,7 +446,8 @@ node keys and pictures as bytes (`toJson`, browser/bytes.js). Every call only re
 | Storage | `fs/*`, scoped to the bundle |
 | Requests | a `persona` protocol, answered at `onPeer` |
 | The service | a `persona` service at `onApp`, and `names` for the shell at `onHost` |
-| Boot from the phrase | the view derives node seed (n) and asks seedshell to boot from it (`boot`); the shell passes `deriveNodeKey(seed)` as the node's `identity`, and keeps the seed on the device with the boot note, which carries the record the recovery key signed |
+| Boot from the phrase | the view derives node seed (n) and asks seedshell to boot from it (`boot`); the shell passes `deriveNodeKey(seed)` as the node's `identity`, and keeps the seed on the device with the boot note, which carries the record the recovery key signed. For the same persona's next key the view says to `keep` what the apps stored |
+| Posts lost here | the context's `lost`: when an app that signs last lost what it kept |
 
 The bundle needs `identity`, `fs` and `_net`, all of which seedshell grants. seedkernel needs no
 change for personas: a node signs with its own key, and the shell signs for the view with
@@ -455,15 +504,9 @@ What differs is how they fit together:
 - **Finding a peer after a recovery.** The phrase gives the persona id but not where its log
   is. A new device needs a first link, by a room or a saved contact link, to a peer or keeper
   that knows the persona. Without one it waits.
-- **A wrong clock can keep a profile.** Of two devices' profiles, the one with the later time
-  counts. A device whose clock is ahead keeps its profile until that time comes, or until it
-  posts another or a new key takes its place.
-- **Learning of a rotation quickly.** A rotation is pushed only to the peers linked when it is
-  signed. Other nodes learn of it when they see something signed by the new key, or fetch the
-  log. Pushing it to peers linked later, while it is recent, would close that gap.
-- **Old posts in contexts not synced after a rotation.** The new key signs the posts again only
-  in contexts it gets all of them back in (THREADSTORE.md, Keys and trees). Elsewhere a node
-  new to the context cannot take that author's old posts, while those who have them keep them.
+- **Between a move and the cutover, a new reader gets nothing.** A node new to a context refuses
+  what a retired key signed, as it cannot tell it from what a thief signs now. Those who have it
+  keep it. Once the user has answered, the key that took its place serves it to all.
 - **Bundle authors as personas.** Admission goes by a bundle author's key, so an author who
   rotates must be admitted again. An embedder could feed persona logs into its admission
   policy, which keeps them out of the kernel's install path.

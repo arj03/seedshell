@@ -143,6 +143,14 @@ async function forget(ctx, author, threads) {
   }
 }
 
+/** What a post of this node's says, in a few words, for its writer to know it by. */
+function saysOf({ kind }, body) {
+  if (kind === DELETE) return "deleted a post";
+  if (!body) return null;
+  const { text, image } = readBody(body), start = text.replace(/\s+/g, " ").trim().slice(0, 80);
+  return (kind === EDIT ? "edited: " : "") + (start || (image ? "an image" : "(no text)"));
+}
+
 /** A start post's title, from its text's first line. */
 const titleOf = (p) => {
   if (p.deleted) return "(deleted)";

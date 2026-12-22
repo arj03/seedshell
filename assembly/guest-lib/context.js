@@ -15,7 +15,8 @@ const answer = (m) => (m instanceof Uint8Array ? m : m ? toJson(m) : EMPTY);
 
 /** The node's last context (docs/APPS.md): this node's key, the rooms with their members,
  *  linked peers, contacts and nicks, every key in hex. */
-let context = { me: HOST.identity, nick: "", rooms: [], linked: [], contacts: [], nicks: {} };
+let context = { me: HOST.identity, nick: "", rooms: [], linked: [], contacts: [], nicks: {},
+  lost: 0 };
 /** Joined rooms: room id hex → Set of member keys. */
 let rooms = new Map();
 /** The linked peers `guest.context` has been told of. */

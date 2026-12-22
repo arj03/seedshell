@@ -7,6 +7,8 @@
   "protocols": ["persona"],
   "services": ["persona", "names"],
   "requires": ["_net", "identity", "fs"],
-  "guest": ["../threadstore/threadstore.js", "../blobstore/blobs.js", "guest.js"],
+  "guest": [
+    "../threadstore/threadstore.js", "../threadstore/restore.js", "../blobstore/blobs.js", "guest.js"
+  ],
   "ui": "ui.html"
 }

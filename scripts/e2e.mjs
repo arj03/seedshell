@@ -1370,6 +1370,13 @@ try {
   await waitFor("D: the room's thread comes back from E", async () => (await threadTitles(D)).includes("Hello forum"), 30000);
   await openThread(D, "Hello forum");
   await waitFor("D: with D's post, E's edited answer and the one E deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
+  //     As D's posts were lost here, no app signs until D says what came back is the latest
+  await waitFor("D: is asked whether that is the latest, and says so", async () => {
+    if (!(await persona(D, shown("latest")))) return false;
+    await persona(D, click("confirm"));
+    return true;
+  }, 30000);
+  await waitFor("D: and is asked no more", async () => persona(D, `!${shown("latest")}`), 30000);
 
   // 37. both clear what circles and forum keep, so neither holds anything the other could give
   //     back: the circle, and its thread, come back from the keeper alone
@@ -1404,17 +1411,26 @@ try {
     await persona(E, click("latest-again"));
     return /Forum · [^·]+ · \S+ has the same/.test(await persona(E, text("latest-list")));
   }, 30000);
+  check(/Circle only/.test(await persona(E, text("latest-list"))), "E: by what the thread says");
   await openApp(E, "Forum");
-  await waitFor("E: the forum offers the circle", async () => (await spaceNames(E)).includes("◯ friends"), 30000);
-  await pickSpace(E, "◯ friends");
+  await waitFor("E: the forum offers the room", async () => (await spaceNames(E)).includes("#forum"), 30000);
+  check(!(await spaceNames(E)).includes("◯ friends"), "E: and D's own circle not yet");
+  await pickSpace(E, "#forum");
   await startThread(E, "Too soon", "Not yet.");
   await waitFor("E: the forum writes nothing, and says why", async () =>
     (await forum(E, "document.body.textContent")).includes("confirm your latest posts in the Persona app first"));
-  //     The last post the forum lists, which started the circle's thread, is left out.
-  await persona(E, "[...document.querySelectorAll('#latest-list label')].find((l) => l.textContent.includes('Forum')).click()");
+  //     The post that started the circle's thread is left out.
+  await persona(E, "[...document.querySelectorAll('#latest-list label')].find((l) => l.textContent.includes('Circle only')).click()");
   check(!(await persona(E, shown("latest-two"))), "E: and says nothing of another version, as there is none");
   await persona(E, click("confirm"));
   await waitFor("E: confirmed, it asks no more", async () => persona(E, `!${shown("latest")}`));
+  await back(E);
+  await waitFor("E: the forum offers the circle", async () => {
+    if ((await spaceNames(E)).includes("◯ friends")) return true;
+    await back(E);
+    return false;
+  }, 30000);
+  await pickSpace(E, "◯ friends");
   await startThread(E, "Moved", "Same me.");
   await waitFor("E: and the forum writes", async () => (await postsShown(E)) === "Same me.", 30000);
   await back(E);
@@ -1448,44 +1464,36 @@ try {
   await waitFor("D: and writes there", async () => (await postsShown(D)) === "Me too.", 30000);
   await waitFor("E: has what D wrote, as its own persona's", async () =>
     (await threadTitles(E)).includes("Two devices"), 30000);
-  // 39. where a peer has another version of the posts, as the view is told here, one click
-  //     restarts the browser with it, on the same key and without asking
-  const booted = async () => JSON.parse(await page(E, "localStorage.getItem('shell.seed')"));
-  const before = await booted(), confirms = dialogs, peer = "ab".repeat(32);
-  const tail = Buffer.from(JSON.stringify({ peer, of: [] })).toString("hex");
-  const found = { app: "forum", at: 1, mine: 1, posts: [], whole: true,
-    peers: [{ peer, nick: "bob", theirs: 1, other: true }] };
-  const hand = (waiting) => {
-    const told = { type: "status", state: "current", id: personaId, epoch: 1,
-      latest: [found], waiting };
-    return page(E, `document.querySelector('.app-frame[title="Persona UI"]').contentWindow
+  // 39. where two devices wrote apart on one key, as the view is told here, one version of the
+  //     posts is picked, and what it says is what is shown
+  const version = (nick, id) => ({ here: false, whole: true,
+    peers: [{ peer: id.repeat(64), nick, same: true }],
+    posts: [{ id: id.repeat(64), time: 1, text: `written by ${nick}` }] });
+  const question = { app: "forum", key: "forum.00.0000000000000002", tree: "0000000000000001",
+    device: null, versions: [version("bob", "a"), version("cat", "b")] };
+  const told = { type: "status", state: "current", id: personaId, epoch: 1, held: true,
+    latest: [question] };
+  const list = text("latest-list");
+  await waitFor("E: is shown one of two versions, and picks the other", async () => {
+    await page(E, `document.querySelector('.app-frame[title="Persona UI"]').contentWindow
       .postMessage({ type: 'render',
         payload: new TextEncoder().encode(${JSON.stringify(JSON.stringify(told))}) }, '*')`);
-  };
-  await waitFor("E: waits for a version to come, or keeps the one here", async () => {
-    await hand({ peer, nick: "bob" });
-    return persona(E, `${text("latest-waiting-for")} === 'bob' && ${shown("latest-waiting")}
-      && document.getElementById('confirm').disabled
-      && ${text("latest-use")} === 'Keep the version here'`);
+    const one = `${shown("latest-two")} && ${list}.includes('written by bob')`;
+    if (!(await persona(E, `${one} && !${list}.includes('written by cat')`))) return false;
+    await persona(E, "document.querySelectorAll('#latest-list input[type=radio]')[1].click()");
+    return persona(E, `${list}.includes('written by cat') && !${list}.includes('written by bob')`);
   });
-  await waitFor("E: is offered a peer's other version, and takes it", async () => {
-    await hand(null);
-    await persona(E, clickButton("latest-use", "Use bob's version"), true);
-    return true;
-  });
-  await waitFor("E: comes back on the same key, with the choice kept", async () => {
-    const { seed, note } = await booted();
-    return seed === before.seed && note === before.note + tail && persona(E, shown("active"));
-  }, 60000);
-  check(dialogs === confirms, "E: and was not asked, as its key is the same");
-  //     The persona's next key is a click away, and its words, and the choice comes along
+  //     The persona's next key is a click away, and its words, and what the apps kept comes along
+  const booted = async () => JSON.parse(await page(E, "localStorage.getItem('shell.seed')"));
+  const before = await booted();
   await persona(E, `${click("move-on")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
   await waitFor("E: is offered the persona's next key, and not the one it has", async () =>
     persona(E, `${shown("found")} && ${shown("move")} && !${shown("again")}`), 60000);
   await persona(E, click("move"), true);
-  await waitFor("E: moves to it, and the choice comes along", async () => {
-    const { seed, note } = await booted();
-    return seed !== before.seed && note.endsWith(tail) && persona(E, shown("latest"));
+  await waitFor("E: moves to it, and is asked of the posts it had", async () => {
+    const { seed, dir } = await booted();
+    return seed !== before.seed && /^[0-9a-f]{64}$/.test(dir)
+      && persona(E, `${shown("latest")} && ${list}.includes('Moved')`);
   }, 60000);
   check(threwIn(D, E).length === 0, "D, E: no page or view threw");
 

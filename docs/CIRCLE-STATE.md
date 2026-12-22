@@ -17,21 +17,21 @@ That matters most after a restore: Persona shows which peers have the same of yo
 
 ## A head
 
-A **head** names one tree and says how far it goes, in 72 bytes:
+A **head** names one tree and says how far it goes, in 76 bytes:
 
 ```
-author 32 | ref u32 | count u32 | top 32
+author 32 | ref 8 | count u32 | top 32
 ```
 
 The count is the number of updates in the tree's log, and the top is the hash that commits to
 all of them. A head can be kept and passed on without a post or an update, so a node can keep
 one for every tree it has heard of, those it does not follow or cannot reach among them:
 
-| Trees | Heads alone | With each signed root, 3,485 B |
+| Trees | Heads alone | With each signed root, 3,449 B |
 | --- | --- | --- |
-| 1,000 | 72 KB | 3.5 MB |
-| 100,000 | 7.2 MB | 349 MB |
-| 1,000,000 | 72 MB | 3.5 GB |
+| 1,000 | 76 KB | 3.4 MB |
+| 100,000 | 7.6 MB | 345 MB |
+| 1,000,000 | 76 MB | 3.4 GB |
 
 **Comparing two heads of one tree** gives one of four answers:
 
@@ -63,13 +63,13 @@ way a log's items make its top (THREADSTORE.md, The model). That Merkle root is 
                                       the circle's state, 32 bytes
 ```
 
-- **Every tree of a member that counts is in it:** one, but for a key that could not start over
-  (THREADSTORE.md). A member who has written nothing has no tree, and no row.
+- **Every tree of a member that counts is in it:** one for each device that has written. A
+  member who has written nothing has no tree, and no row.
 - **Members converge on it.** Who is in follows from the lanes by a fixed rule (CIRCLES.md),
   so members who hold the same lanes work out the same members, and the same state.
 - **A fork comes to light by itself.** An author can show two groups two histories only until
   members of both compare heads, and the author's own two signed roots are then the proof.
-- **Showing one head is cheap.** In a circle of 100 trees the whole list is 7.2 KB, and the
+- **Showing one head is cheap.** In a circle of 100 trees the whole list is 7.6 KB, and the
   path from one head to the state is 224 bytes.
 - **States differ for a while all the time,** whenever a post is on its way. Only two that go
   on differing, once both have read from each other, say that something is wrong.
@@ -140,7 +140,7 @@ Every member holds the circle's heads, and keepers see to it that someone online
 | Holder | Keeps of a tree | Can | Cannot |
 | --- | --- | --- | --- |
 | Member | its head, for every tree it has heard of | pass heads on in an ordinary sync | be relied on to be online |
-| Light keeper | its signed root, 3.5 KB | check signatures, prove a fork of one length, show the newest heads to whoever asks | serve posts, or check a head at another count |
+| Light keeper | its signed root, 3.4 KB | check signatures, prove a fork of one length, show the newest heads to whoever asks | serve posts, or check a head at another count |
 | Keeper | everything, from the first update | all of that, check any lower count, and serve the posts | rule out a newer head it has not seen |
 
 ## How it would work
@@ -175,7 +175,7 @@ The peaks, lanes and update log stay as they are, and so do `lanes()` and `threa
    source, the count, the top and when. A call `heads(context)` answers what is held against
    what has been seen, so that an application can say "3 newer updates, not reachable".
 6. **A `HEADS` request.** The asker sends its state, and gets an empty answer where it
-   matches, else a row of 72 bytes for each tree, in pages. `LIST` answers about 113 bytes for
+   matches, else a row of 76 bytes for each tree, in pages. `LIST` answers about 113 bytes for
    every log and lane, and is not cut.
 
 **In this order:** 1 to 4 help any two peers; then 5 and 6, which are the state; then the
@@ -209,5 +209,5 @@ older node. It would sync as any update does, but `threads()` would list it.
 - **When is a post settled?** An application could count the members who have replied to it,
   or further down its chain, or whose written state covers it. A plain majority is weak: any
   member can let others in, and so fill the circle.
-- **Is 76 bytes a tree too much in a large context?** At 1,000 trees a READ grows from 44 KB
-  to 76 KB. In a circle, sending the state first would skip the list where nothing differs.
+- **Is 80 bytes a tree too much in a large context?** At 1,000 trees a READ grows from 48 KB
+  to 80 KB. In a circle, sending the state first would skip the list where nothing differs.

@@ -63,6 +63,7 @@ const views = {
     const ctx = await spaceArg(space);
     const peers = (await linkedKeys(ctx)).filter((k) => toHex(k) === peer);
     if (!peers.length) return { came: false };
+    await getBack(peers);
     if (thread) return { came: await catchUp(ctx, { peers, wanted: [thread] }) };
     const came = await catchUp(ctx, { peers, bodies: [] });
     return { came: (await fetchListed(ctx, peers, count)) || came };
@@ -236,9 +237,10 @@ async function own(space, thread, link) {
 
 guest.defer = true;
 
-guest.view = (request) => answerView(request, (ask) => {
+guest.view = (request) => answerView(request, async (ask) => {
   if (!views[ask.op]) throw new Error(`forum: no call ${ask.op}`);
-  return views[ask.op](ask);
+  await getBack();
+  return await views[ask.op](ask);
 });
 
 /** Keep a post's body, about to be written in the space, for good. */

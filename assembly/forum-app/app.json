@@ -7,7 +7,8 @@
   "protocols": ["forum"],
   "requires": ["_net", "identity", "fs", "persona", "circles"],
   "guest": [
-    "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../blobstore/blobs.js",
+    "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../threadstore/restore.js",
+    "../blobstore/blobs.js",
     "spaces.js", "posts.js", "images.js", "sync.js", "copies.js", "guest.js"
   ],
   "ui": "ui.html"

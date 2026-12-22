@@ -22,11 +22,11 @@
 //   app.sign(seed, msg)            a hybrid signature over `msg` by the key a master seed
 //                                  gives, under this app's own scope, so its guest's
 //                                  identity/verify-hybrid checks it: a promise
-//   app.boot(seed, note)           ask the shell to restart the browser as the node `seed`
+//   app.boot(seed, note, keep)     ask the shell to restart the browser as the node `seed`
 //                                  gives, keeping `note`, not empty, for this app; `seed`
-//                                  null goes back to the browser's own key, and undefined
-//                                  keeps the one in use, with another note. Only from a
-//                                  click; the user is asked first, but for the last
+//                                  null goes back to the browser's own key. With `keep`, what
+//                                  the apps keep under this app's last seed comes along. Only
+//                                  from a click, and the user is asked first
 //
 // The view side of guest-lib/room-pipe.js:
 //
@@ -118,8 +118,8 @@ const app = (() => {
     nameOf: (key) => (key === ctx?.me ? ctx.nick : ctx?.nicks[key]) || key.slice(0, 8),
     keysOf: (seeds) => askCrypto("keys", { seeds: seeds.map(bytesOf) }),
     sign: (seed, msg) => askCrypto("sign", { seed: bytesOf(seed), msg: bytesOf(msg) }),
-    boot: (seed, note = new Uint8Array(0)) =>
-      post({ type: "boot", seed: seed && bytesOf(seed), note: bytesOf(note) }),
+    boot: (seed, note = new Uint8Array(0), keep = false) =>
+      post({ type: "boot", seed: seed && bytesOf(seed), note: bytesOf(note), keep }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.
     cast: (room, msg) => { call({ room, msg }).catch(() => {}); },
     tell: (room, to, msg) => { call({ room, to, msg }).catch(() => {}); },

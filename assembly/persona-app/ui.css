@@ -21,5 +21,7 @@ input[type="number"] { width: 5em; }
 button.primary { background: #17344a; border-color: #2b5a7a; color: #e6f4ff; padding: 0.35em 0.9em; }
 #found { margin-top: 0.6em; }
 
+.latest-app { font-weight: 600; margin-top: 0.4em; }
+
 /* who keeps this persona */
 ul.copies-list { list-style: none; margin: 0.3em 0 0.5em; padding: 0; font-size: 0.9em; display: flex; flex-direction: column; gap: 0.15em; }

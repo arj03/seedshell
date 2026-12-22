@@ -27,24 +27,25 @@ const DOMAIN_DEVICE = utf8Encode("persona-device-v1\0");
 /** The threadstore context a persona's profile and its devices are posted under, by kind. */
 const PROFILES = utf8Encode("profiles");
 const PROFILE = 0, DEVICES = 1;
-/** A `ref`, 4 bytes, names one of a persona's keys: below DEVICE a main key, by its epoch,
- *  and from it on a device's key, by the hash of its request. */
-const DEVICE = 0x80000000;
+/** A `ref`, 16 hex digits, names one of a persona's keys: a main key by its epoch, and a
+ *  device's by the hash of its request, with the top bit set, so the first is 8 or more. */
+const refOf = (epoch) => epoch.toString(16).padStart(16, "0");
+const isDevice = (ref) => ref >= "8";
 /** The epoch in the boot note of a node that is to be one of the persona's devices. */
 const ASKS = 0xffffffff;
-/** The most keys a persona's devices have had, in all. */
+/** The most keys a persona's devices have had, in all. The main key may take the place of each. */
 const MAX_DEVICE_KEYS = 64;
 /** A nick's most characters, and a picture's most bytes: a small JPEG, as the view makes it. */
 const MAX_NICK = 32, MAX_PICTURE = 16 * 1024;
 
 // ---- what this node knows -------------------------------------------------------------------
 //   log.<persona id>   the log: its records end to end, each [length u32][record]
-//   fork.<persona id>  [index u32][record]: a second record at an index held, the proof of a fork
-//   leftout            once the user has confirmed a restored persona's latest posts: the
-//                      ids of those they left out, in JSON
+//   kept               what the user confirmed under this node's key, in JSON: `said`, below
+//   twice              [epoch u32]: a move this node made that another device made too
 // and threadstore's (t., tl., d.) and blobstore's (x., xc., xu.) for the profiles.
 
-const logs = new Map();       // persona id hex -> { id, records: [record], frozen: index | null }
+// persona id hex -> { id, records: [record], last: the hash of the last, once asked for }
+const logs = new Map();
 // The devices each persona lists: persona id hex -> { hash, list: [{ name, keys }] },
 // `keys` as `readRequest` has them, the newest last, and `hash` of the body that says so.
 const devices = new Map();
@@ -52,19 +53,16 @@ let named = new Map();        // peer key hex -> Set of persona id hex naming it
 // Moves whenever a record is learned. It starts anywhere, so that an app holding the count
 // from before this one restarted does not meet it again.
 let version = Math.floor(Math.random() * 0x100000000);
-// { id, epoch, record, end } as the shell said: the record as the recovery key signed it, and
-// where the note ends before what follows it.
+// { id, epoch, record } as the shell said: the record as the recovery key signed it.
 let self = null;
-let confirmed = false;        // whether the user has confirmed a restored persona's posts
-let leftOut = [];             // the ids of an earlier key's posts the user says are not theirs
-// Until then, the peer whose version of the posts the user chose, { peer, of }, `of` the keys
-// in `latest` where it had another. The boot note ends with it, after `self.end`.
-let use = null;
+let step = null;              // the record this node signed, as it did
+let twice = null;             // the epoch of a move another device made too
+// What the user answered, or null: { by, lost, kept }, `by` this node's key, `lost` the
+// context's as they did, and `kept` by "<app>.<context>.<ref>", the key's that starts over:
+// { ids, trees }, the posts they kept and the trees they were shown.
+let said = null;
 let bootNote = EMPTY;
-// What the apps found peers to have of a restored persona's posts, by app and context:
-// { app, at, mine, posts, whole, peers: peer hex -> { theirs, other } }, `at` the newest post
-// here, in ms, `posts` those that can be left out, { id, time }, as signed, and of each peer
-// how many updates it has, and whether it has another history.
+// What waits for the user's answer in each app, as threadstore/restore.js asks it.
 const latest = new Map();
 let myKey = null;
 let ready = null;
@@ -104,7 +102,7 @@ async function recordValid(r, id, first) {
   if (!r) return false;
   const of = r.n === 0 ? equal(await sha256([DOMAIN_ID, r.body]), id) : equal(r.id, id);
   const recovery = r.n === 0 ? r.recovery : first?.recovery;
-  if (!of) return false;
+  if (!of || (r.n > 0 && zero(recovery))) return false;   // one with no phrase never moves
   if (r.sigR && !(await signedBy(recovery, r.sigR, DOMAIN_RECORD, r.body))) return false;
   return !r.sig || (await signedBy(r.key, r.sig, DOMAIN_RECORD, r.body));
 }
@@ -119,9 +117,12 @@ function load() {
     for (const k of await fs.list("log.")) {
       const h = k.slice(4), b = await fs.get(k), r = new Reader(b), records = [];
       try { while (r.o < b.length) { const rec = parseRecord(r.bytes(r.u32())); if (!rec) break; records.push(rec); } } catch {}
-      const forked = await fs.get("fork." + h);
-      logs.set(h, { id: fromHex(h), records, frozen: forked ? readU32(forked, 0) : null });
+      if (records.length) logs.set(h, { id: fromHex(h), records, last: null });
     }
+    const kept = await fs.get("kept"), again = await fs.get("twice");
+    if (kept) said = fromJson(kept);
+    if (said?.by !== toHex(myKey.subarray(0, ED))) said = null;
+    if (again) twice = readU32(again, 0);
     reindex();
     await relist();
   })();
@@ -140,72 +141,84 @@ function reindex() {
   }
 }
 
-/** The index of a log's current record: the last, or where a fork froze it. */
-const lastOf = (log) => (log.frozen !== null ? log.frozen : log.records.length - 1);
+/** Whether a log ends in two records for one step. The phrase gives one body for each, so the
+ *  recovery key leaked. */
+const forked = (log) => log?.records.length > 1 && log.records.at(-1).n === log.records.at(-2).n;
 /** Whether a log ends in the record that closes its persona: one naming no key. */
-const closed = (log) => !!log?.records.length && zero(log.records[lastOf(log)].key);
+const closed = (log) => !!log?.records.length && zero(log.records.at(-1).key);
+/** Whether a log's persona counts for nothing any more. Nothing follows either end. */
+const ended = (log) => forked(log) || closed(log);
+/** The hash that names a log's last record, signatures and all. */
+const lastHash = async (log) => (log.last ??= await sha256([log.records.at(-1).bytes]));
 
-/** Take records `from` onward of persona `id`. Each new one must follow the last, and none
- *  follows one that closes it. One that differs from a record held at its index is a fork,
- *  which only the recovery key could sign: it freezes the persona at the record before it and
- *  is kept as the proof. Records are taken one answer at a time, since several peers may
- *  answer at once. */
+/** Take records of persona `id`, in order, and tell the linked peers what is new, as they may
+ *  hold the log and not hear of it otherwise. Answers whether any was. Records are taken one
+ *  answer at a time, since several peers may answer at once. */
 let taking = Promise.resolve();
-const takeLog = (id, from, raw) => (taking = taking.catch(() => {}).then(() => takeLogNow(id, from, raw)));
-async function takeLogNow(id, from, raw) {
-  const h = toHex(id);
-  const log = logs.get(h) ?? { id: id.slice(), records: [], frozen: null };
-  if (from > log.records.length) return false;
-  let changed = false;
-  for (let i = 0; i < raw.length && from + i < MAX_RECORDS; i++) {
-    const index = from + i, r = parseRecord(raw[i]), first = log.records[0];
-    if (!r || r.n !== index) break;
-    if (index < log.records.length) {
-      // Signing is randomized, so a record signed again (by a node that lost its log, before
-      // it could fetch it back) differs in its signatures alone: records compare by what they
-      // say, never byte for byte, and the one held stands.
-      if (equal(log.records[index].body, r.body)) continue;
-      // Two different records at one index: the phrase gives one body for each, so the
-      // recovery key leaked.
-      if (log.frozen === null && (await recordValid(r, id, first))) {
-        log.frozen = index - 1;
-        await fs.put("fork." + h, concat([u32(Math.max(0, index - 1)), r.bytes]));
-        changed = true;
-      }
-      break;
-    }
-    if (closed(log) || !(await recordValid(r, id, first))) break;
-    log.records.push(r);
-    changed = true;
+async function takeLog(id, raw) {
+  const got = await (taking = taking.catch(() => {}).then(() => takeLogNow(id, raw)));
+  const push = { id, records: got.filter((r) => r.n > 0).map((r) => r.bytes) };
+  if (push.records.length) {
+    await Promise.all(context.linked.map((p) => sendPush(fromHex(p), push).catch(() => {})));
   }
-  if (!changed) return false;
+  return got.length > 0;
+}
+/** Each new record must follow the last, or differ from the one held for its step: that is a
+ *  fork, and the log then ends with the two. Answers the records to tell others of. */
+async function takeLogNow(id, raw) {
+  const h = toHex(id), log = logs.get(h) ?? { id: id.slice(), records: [] }, got = [];
+  for (const bytes of raw) {
+    const r = parseRecord(bytes), held = r && log.records[r.n];
+    if (!r) break;
+    // Signing is randomized, so a record signed again differs in its signatures alone: records
+    // compare by what they say, and the one held stands.
+    const same = !!held && equal(held.body, r.body);
+    if (same && equal(held.bytes, r.bytes)) continue;
+    if (!same && (ended(log) || r.n > log.records.length || r.n >= MAX_RECORDS)) break;
+    if (!(await recordValid(r, id, log.records[0]))) break;
+    if (madeTwice(id, r)) await fs.put("twice", u32(twice = r.n));
+    if (same) continue;
+    log.records.splice(r.n + 1, Infinity, r);
+    got.push(r);
+  }
+  if (!got.length) return got;
+  log.last = null;
   logs.set(h, log);
   await fs.put("log." + h, encodeLog(log.records));
   reindex();
   version = (version + 1) >>> 0;
-  return true;
+  return forked(log) ? log.records.slice(-2) : got;
 }
+/** Whether `r` is the move this node booted to make, signed by its key on another device. A
+ *  node that lost what it kept may have signed it itself. */
+const madeTwice = (id, r) => bootNote[36] === NEXT && !context.lost && r.n === self.epoch &&
+  equal(id, self.id) && equal(r.body, stepBody()) && !(step && equal(step, r.bytes));
 
 // ---- the names --------------------------------------------------------------------------
 
 const devicesOf = (id) => devices.get(toHex(id))?.list ?? [];
 
+/** The epoch at which `key` was persona `id`'s main one, or -1 where it never was. */
+const epochOf = (id, key) =>
+  logs.get(toHex(id))?.records.findIndex((r) => equal(r.key, key)) ?? -1;
+
 /** Every key persona `id` has had, { ref, key, current }: the main ones by epoch, then each
- *  device's in order. The last of each is current, but none of a retired device, and none
- *  once the persona is frozen or closed: it counts for nothing then. */
+ *  device's in order. The last of each is current, but none once the persona's log has ended.
+ *  A device whose last key is the main one's is retired, and no older main key is current there.
+ *  Neither record of a fork names a key. */
 function keys(id) {
   const log = logs.get(toHex(id));
   if (!log?.records.length) return [];
-  const shut = log.frozen !== null || closed(log);
-  const main = log.records.slice(0, lastOf(log) + 1).filter((r) => !zero(r.key))
-    .map((r) => ({ ref: r.n, key: r.key }));
-  return [{ keys: main }, ...devicesOf(id)].flatMap(({ keys: of, retired }) => of.map(
-    ({ ref, key }, i) => ({ ref, key, current: !shut && !retired && i === of.length - 1 })));
+  const main = log.records.slice(0, forked(log) ? -2 : undefined).filter((r) => !zero(r.key))
+    .map((r) => ({ ref: refOf(r.n), key: r.key }));
+  const past = (key) => main.slice(0, -1).some((m) => equal(m.key, key));
+  return [{ keys: main }, ...devicesOf(id)].flatMap(({ keys: of }) => of.map(({ ref, key }, i) =>
+    ({ ref, key, current: !ended(log) && i === of.length - 1 && !past(key) })));
 }
 
 /** The key of `id`'s that `ref` names (null: its current main one), with its ref, or null. */
 function keyOf(id, ref) {
-  const is = (k) => (ref === null ? k.current && k.ref < DEVICE : k.ref === ref);
+  const is = (k) => (ref === null ? k.current && !isDevice(k.ref) : k.ref === ref);
   const k = keys(id).find(is);
   return k ? { ref: k.ref, key: k.key } : null;
 }
@@ -214,17 +227,30 @@ function keyOf(id, ref) {
  *  known here: no log of it is held, or no list with that key. */
 function admit(id, ref) {
   const log = logs.get(toHex(id));
-  if (!log?.records.length || (ref >= DEVICE && !keyOf(id, ref))) return null;
+  if (!log?.records.length || (isDevice(ref) && !keyOf(id, ref))) return null;
   return keys(id).some((k) => k.current && k.ref === ref);
 }
 
-/** Whether `id`'s key `a` took the place of its key `b`: a later one of the same device. */
-function after(id, a, b) {
-  if (a < DEVICE || b < DEVICE) return a < DEVICE && a > b;
-  return devicesOf(id).some(({ keys: of }) => {
-    const at = (ref) => of.findIndex((k) => k.ref === ref);
-    return at(b) >= 0 && at(a) > at(b);
-  });
+/** The place of `id`'s key `ref`, { of, at, main }: the main keys are one device's, `at` their
+ *  epochs, and each device's keys take the place of those before them on the list. `main` is the
+ *  main key, by its ref, that has held the place since, or null. Null for a device's key that is
+ *  not on the list. */
+function placeOf(id, ref) {
+  if (!isDevice(ref)) return { of: "main", at: ref, main: ref };
+  const list = devicesOf(id), of = list.findIndex((d) => d.keys.some((k) => k.ref === ref));
+  if (of < 0) return null;
+  const all = list[of].keys, at = all.findIndex((k) => k.ref === ref);
+  const epoch = Math.max(...all.slice(at).map((k) => epochOf(id, k.key)));
+  return { of, at, main: epoch < 0 ? null : refOf(epoch) };
+}
+
+/** Of `id`'s keys `refs`, those that are its still and whose place no other of them took: a
+ *  later key of the same device did, and of a device the main key had, a later main key. */
+function standing(id, refs) {
+  const places = refs.map((ref) => placeOf(id, ref));
+  const took = (a, b) => (a.of === b.of && a.at > b.at) ||
+    (a.of === "main" && b.main !== null && a.at > b.main);
+  return refs.filter((ref, i) => places[i] && !places.some((p) => p && took(p, places[i])));
 }
 
 /** The persona that has this Ed25519 half as a current key: only when exactly one known here
@@ -237,20 +263,35 @@ function idOf(peer) {
   return current ? id : null;
 }
 
-/** Why no app may sign with this node's key `ref` yet, or null: it was restored, or took the
- *  place of a device's earlier key, and the user has not confirmed what it got back. */
-function heldBack(id, ref) {
-  const restored = ref < DEVICE ? bootNote[36] === 1
-    : keys(id).some((k) => after(id, ref, k.ref));
-  return restored && !confirmed ? "confirm your latest posts in the Persona app first" : null;
-}
-
 /** What this node signs as, for this app and the others, or null where its key is no
  *  persona's current one. */
 function signer() {
   const id = idOf(myKey.subarray(0, ED)), k = id && keys(id).find((x) => equal(x.key, myKey));
-  if (!k) return null;
-  return { id, ref: k.ref, key: myKey, held: heldBack(id, k.ref), leftOut, use: use?.peer };
+  return k ? { id, ref: k.ref, key: myKey } : null;
+}
+
+const HELD = "confirm your latest posts in the Persona app first";
+/** What this node answers for, as threadstore/restore.js has it, or null. It may sign nothing
+ *  while `held`: its key was restored, or took the place of an earlier one, or the browser lost
+ *  posts signed with it; and the user has not said since that what is here is their latest. */
+function mine() {
+  const me = signer();
+  if (!me) return null;
+  const { id } = me, all = keys(id);
+  const restored = isDevice(me.ref) ? placeOf(id, me.ref).at > 0 : bootNote[36] > NEW;
+  const held = (restored && !said) || context.lost !== (said?.lost ?? 0);
+  const places = all.filter((k) => k.current && equal(k.key, myKey)).map(({ ref }) =>
+    ({ ref, after: all.map((k) => k.ref).filter((r) => !standing(id, [ref, r]).includes(r)) }));
+  return { id, held, why: HELD, places };
+}
+const keptAt = (key) => said?.kept[key] ?? null;
+/** What waits for the user's answer in `app`, but for what they answered as it was said: a tree
+ *  they were shown, or while no longer held, any of this key's own. */
+function noteFound(app, questions) {
+  const held = mine()?.held, due = questions.filter(({ context, place, tree }) => held ||
+    (tree !== place && !keptAt(`${app}.${context}.${place}`)?.trees.includes(tree)));
+  if (due.length) latest.set(app, due);
+  else latest.delete(app);
 }
 
 /** This node's own persona when it was booted from no phrase: record 0 naming its key and no
@@ -259,7 +300,7 @@ async function ownPersona() {
   if (named.has(toHex(myKey.subarray(0, ED)))) return;
   const body = concat([u8(2), u32(0), new Uint8Array(KEY), myKey]);
   const record = concat([body, await host.call("identity/sign-hybrid", [DOMAIN_RECORD, body])]);
-  await takeLog(await sha256([DOMAIN_ID, body]), 0, [record]);
+  await takeLog(await sha256([DOMAIN_ID, body]), [record]);
 }
 
 // ---- profiles -----------------------------------------------------------------------------
@@ -292,7 +333,9 @@ async function askProfiles(ids) {
   }
 }
 
-const store = Threadstore.open({
+const blobs = Blobs.open({ send: sendAs(PERSONA, "blobs") });
+const store = Restore.open({
+  blobs,
   send: sendAs(PERSONA, "threadstore"),
   // Who signs is what the logs here say; a persona not held is asked of the peer that sent it.
   names: {
@@ -301,33 +344,35 @@ const store = Threadstore.open({
       if (!me) throw new Error("this node does not hold a key its persona has now");
       return me;
     },
-    /** With which of the posts are lists of devices, which the view names so. */
-    async compared(found) {
-      const all = await store.posts(self.id, PROFILES);
-      const lists = new Set(all.filter((p) => p.kind === DEVICES).map((p) => toHex(p.id)));
-      const posts = found.posts.map((p) => ({ ...p, list: lists.has(p.id) }));
-      noteLatest({ app: PERSONA, ...found, posts });
-    },
     async keyOf(id, ref, from) {
-      if (!keyOf(id, ref)) await askPeer(from, id);
+      if (!keyOf(id, ref)) await askPeer(from, [toHex(id)]);
       return keyOf(id, ref);
     },
     async admit(id, ref) { return admit(id, ref); },
-    async after(id, a, b) { return after(id, a, b); },
-    async listed(trees) {
-      return trees.filter((t) => t.ref < DEVICE || keyOf(t.author, t.ref));
-    },
+    async standing(groups) { return groups.map(([id, refs]) => standing(id, refs)); },
+    async mine() { return mine(); },
+    async kept(ctx, ref) { return keptAt(`${PERSONA}.${ctx}.${ref}`); },
+    async found(questions) { noteFound(PERSONA, questions); },
+  },
+  describe({ kind }, body) {
+    if (!body) return null;
+    if (kind === PROFILE) return `nick: ${readProfile(body)?.nick || "none"}`;
+    return `your devices: ${fromJson(body).map((d) => d.name).join(", ") || "none"}`;
   },
   accepts: takesProfile,
   keeps: () => true,
   // A peer not known may have got Persona after it was linked: its log comes first.
   onPush: async (peer, ctx) => {
     if (!equal(ctx, PROFILES)) return false;
-    if (!idOf(peer)) await askPeer(peer, ZERO32);
+    if (!idOf(peer)) await askPeer(peer, [THEIRS]);
     return await syncProfiles([peer]);
   },
 });
-const blobs = Blobs.open({ send: sendAs(PERSONA, "blobs") });
+/** The personas whose profiles are here, and this node's own, whose may wait for an answer. */
+async function authors() {
+  const all = await store.authors(PROFILES), me = signer()?.id;
+  return !me || all.some((id) => equal(id, me)) ? all : [...all, me];
+}
 
 /** A profile's body read, `{ nick, picture }`, or null for one out of bounds. */
 function readProfile(body) {
@@ -338,14 +383,17 @@ function readProfile(body) {
 }
 
 /** Persona `id`'s posts that count, by kind: [its profile, its list of devices], each or null.
- *  Each is the last posted, but for those of a key whose place another took that posted one
- *  too, so a rotation outranks whatever the old key signs. A list is the main key's alone. */
+ *  Each names the one it takes the place of. A list is the main key's alone. This node's own
+ *  go by those that wait for an answer too, as it has to know its devices to ask of all. */
 async function newestPosts(id) {
-  const all = await store.posts(id, PROFILES);            // the oldest first
-  const last = (posts) => posts
-    .filter((p) => !posts.some((q) => after(id, q.ref, p.ref))).at(-1) ?? null;
-  const lists = all.filter((p) => p.kind === DEVICES && p.ref < DEVICE);
-  return [last(all.filter((p) => p.kind === PROFILE)), last(lists)];
+  const me = signer(), all = await store.posts(id, PROFILES);         // the oldest first
+  if (me && equal(me.id, id)) {
+    const here = new Set(all.map((p) => toHex(p.id)));
+    all.push(...(await store.waiting(PROFILES)).filter((p) => !here.has(toHex(p.id))));
+    all.sort((a, b) => a.time - b.time);
+  }
+  const lists = all.filter((p) => p.kind === DEVICES && !isDevice(p.ref));
+  return [all.filter((p) => p.kind === PROFILE), lists].map(Threadstore.newest);
 }
 
 /** A persona's profile, `{ nick, picture, ref, at }`, or null while none is held. */
@@ -355,13 +403,14 @@ async function profileOf(id) {
   return read && { ...read, ref: p.ref, at: Math.floor(p.time / 1000), hash: p.bodyHash };
 }
 
-/** Post `body` as this node's persona's profile or list of devices, by `kind`, in the thread
- *  of those or a new one, and tell whoever is linked. */
+/** Post `body` as this node's persona's profile or list of devices, by `kind`, in the place of
+ *  the one that counts, in the thread of those or a new one, and tell whoever is linked. */
 async function publish(kind, body) {
   const me = await store.names.self();
   await blobs.keep(PROFILES, await sha256([body]), body, true);
   const thread = (await store.posts(me.id, PROFILES))[0]?.thread ?? null;
-  const { posts } = await store.publish(PROFILES, [{ thread, kind, body }]);
+  const parent = (await newestPosts(me.id))[kind]?.link;
+  const { posts } = await store.publish(PROFILES, [{ thread, kind, parent, body }]);
   await store.push(context.linked.map(fromHex), PROFILES, [posts[0].thread]);
 }
 
@@ -373,35 +422,23 @@ async function signProfile(nick, picture) {
   await publish(PROFILE, body);
 }
 
-/** Take what `peers` hold of the profiles and the lists of devices that is new here, and the
- *  newest bodies missing; and once more where a list was new, as the devices it names may have
- *  posted too. Answers whether anything came. */
+/** Take what `peers` hold of the profiles and the lists of devices that is new here, get back
+ *  this node's own, and the newest bodies missing; and once more where a list was new, as the
+ *  devices it names may have posted too, or this be one. Answers whether anything came. */
 async function syncProfiles(peers) {
   let came = false;
   do {
     const { changed } = await store.sync(peers, PROFILES, "all"), missing = [];
-    for (const id of await store.authors(PROFILES)) {
+    const started = await store.review(peers);
+    for (const id of await authors()) {
       for (const p of await newestPosts(id)) {
         if (p && !(await blobs.get(PROFILES, p.bodyHash))) missing.push(p.bodyHash);
       }
     }
     const got = await blobs.fetch(peers, PROFILES, missing, { pinned: true });
-    came ||= changed.length + got.size > 0;
+    came ||= changed.length + started.length + got.size > 0;
   } while (await relist());
-  if (came) await republish();
   return came;
-}
-
-/** Once this node's key has taken the place of an earlier one, the profile and the list of
- *  devices that one posted last are posted again under it, so that they count, and the peers
- *  hear of the move. */
-async function republish() {
-  const me = signer();
-  if (!me || me.held) return;
-  for (const [kind, p] of (await newestPosts(me.id)).entries()) {
-    const body = p && after(me.id, me.ref, p.ref) && (await blobs.get(PROFILES, p.bodyHash));
-    if (body) await publish(kind, body);
-  }
 }
 
 /** The nick of the persona whose current key is `peer`, in hex, or null. */
@@ -414,7 +451,7 @@ async function nickOf(peer) {
  *  persona names the key too. */
 async function names() {
   const out = {};
-  for (const id of await store.authors(PROFILES)) {
+  for (const id of await authors()) {
     const nick = (await profileOf(id))?.nick;
     for (const { key } of nick ? keys(id) : []) {
       const ed = key.subarray(0, ED);
@@ -430,34 +467,38 @@ const profileJson = (p) => (p ? { nick: p.nick, picture: p.picture.length ? p.pi
 
 // ---- devices ------------------------------------------------------------------------------
 // The main device keeps the list of the others, a post of kind DEVICES under PROFILES, its body
-// `toJson` of [{ name, requests, retired }], `requests` one for each key the device has had, in
-// order, and none of them current where it is `retired`. A request is the key's own word that
-// it is to be a device of the persona, so nobody lists a key whose holder did not ask:
-// [persona id 32][node key 1984], and the key's signature of those. The hash of the two names
-// the key: to the user, who carries the start of it to the main device, and in a root, so
-// that no two keys ever go by one ref.
+// `toJson` of [{ name, requests }], `requests` one for each key the device has had, in order. A
+// request is the key's own word that it is to be a device of the persona, so nobody lists a key
+// whose holder did not ask: [persona id 32][node key 1984][the ref it takes over 8, or zeros],
+// and the key's signature of those. The start of their hash is the key's `ref`: the user carries
+// it to the main device as a code, and roots name the key by it, so that no two keys go by one
+// ref. To retire a device is to put the main key in its place: a request of its own, which says
+// whose, so that it has a ref in each such place, and a tree beside its own.
 
-const requestBody = () => concat([self.id, myKey]);
-async function requestNames(body) {
-  const hash = await sha256([DOMAIN_DEVICE, body]);
-  return { ref: DEVICE + (readU32(hash, 0) & 0x3fffffff), code: toHex(hash.subarray(0, 8)) };
+const REQUEST = 32 + KEY + 8;
+const requestBody = (id, over = new Uint8Array(8)) => concat([id, myKey, over]);
+const signRequest = async (body) =>
+  concat([body, await host.call("identity/sign-hybrid", [DOMAIN_DEVICE, body])]);
+async function requestRef(body) {
+  const start = (await sha256([DOMAIN_DEVICE, body])).slice(0, 8);
+  start[0] |= 0x80;
+  return toHex(start);
 }
 
 /** The answer to a peer's `join`: this node's request, where it is to be a device of `id`. */
 async function answerJoin(id) {
   if (self?.epoch !== ASKS || !(id instanceof Uint8Array) || !equal(id, self.id)) return EMPTY;
-  const body = requestBody();
-  return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_DEVICE, body])]);
+  return await signRequest(requestBody(id));
 }
 
-/** A request to be a device of `id` read, { bytes, key, ref, code }, or null for one that is
- *  to another persona or that its key did not sign. */
+/** A request to be a device of `id` read, { bytes, key, ref }, or null for one that is to
+ *  another persona or that its key did not sign. */
 async function readRequest(raw, id) {
-  if (!(raw instanceof Uint8Array) || raw.length !== 32 + KEY + SIG) return null;
-  const bytes = raw.slice(), body = bytes.subarray(0, 32 + KEY), key = body.subarray(32);
+  if (!(raw instanceof Uint8Array) || raw.length !== REQUEST + SIG) return null;
+  const bytes = raw.slice(), body = bytes.subarray(0, REQUEST), key = body.subarray(32, 32 + KEY);
   if (!equal(body.subarray(0, 32), id)) return null;
-  if (!(await signedBy(key, bytes.subarray(32 + KEY), DOMAIN_DEVICE, body))) return null;
-  return { bytes, key, ...(await requestNames(body)) };
+  if (!(await signedBy(key, bytes.subarray(REQUEST), DOMAIN_DEVICE, body))) return null;
+  return { bytes, key, ref: await requestRef(body) };
 }
 
 const deviceName = (name) =>
@@ -468,12 +509,12 @@ async function readDevices(id, body) {
   const out = [];
   try {
     const list = fromJson(body);
-    if (list.flatMap((d) => d.requests).length > MAX_DEVICE_KEYS) return [];
-    for (const { name, requests, retired } of list) {
+    if (list.flatMap((d) => d.requests).length > 2 * MAX_DEVICE_KEYS) return [];
+    for (const { name, requests } of list) {
       const of = [];
       for (const raw of requests) of.push(await readRequest(raw, id));
       if (!of.length || of.includes(null)) return [];
-      out.push({ name: deviceName(name), keys: of, retired: retired === true });
+      out.push({ name: deviceName(name), keys: of });
     }
   } catch { return []; }
   return out;
@@ -483,7 +524,7 @@ async function readDevices(id, body) {
  *  is still to come leaves that. Answers whether any was new. */
 async function relist() {
   let moved = false;
-  for (const id of await store.authors(PROFILES)) {
+  for (const id of await authors()) {
     const h = toHex(id), [, p] = await newestPosts(id), hash = p && toHex(p.bodyHash);
     if ((devices.get(h)?.hash ?? null) === hash) continue;
     const body = p && (await blobs.get(PROFILES, p.bodyHash));
@@ -503,11 +544,10 @@ async function relist() {
 async function changeDevices(change) {
   await syncProfiles(context.linked.map(fromHex));
   const me = await store.names.self();
-  if (me.ref >= DEVICE) throw new Error("only your main device changes the list");
+  if (isDevice(me.ref)) throw new Error("only your main device changes the list");
   const list = devicesOf(me.id).map((d) => ({ ...d, keys: [...d.keys] }));
-  change(list);
-  const of = list.map((d) =>
-    ({ name: d.name, requests: d.keys.map((k) => k.bytes), retired: d.retired }));
+  await change(list);
+  const of = list.map((d) => ({ name: d.name, requests: d.keys.map((k) => k.bytes) }));
   await publish(DEVICES, toJson(of));
   await relist();
 }
@@ -520,7 +560,7 @@ function deviceIn(list, ref) {
 }
 
 /** List the linked peer that asks with `code`: as a new device called `name`, or as the next
- *  key of the one whose newest key is `place`, which is then retired no more. */
+ *  key of the one whose newest key is `place`, retired or not. */
 async function addDevice(code, name, place) {
   const { id } = await store.names.self();
   const asks = await Promise.all(context.linked.map(async (p) => {
@@ -528,95 +568,107 @@ async function addDevice(code, name, place) {
     return got?.[0] === 1 ? await readRequest(got.subarray(1), id) : null;
   }));
   const wanted = String(code ?? "").toLowerCase().replace(/\s/g, "");
-  const request = asks.find((r) => r?.code === wanted);
+  const request = asks.find((r) => r?.ref === wanted);
   if (!request) throw new Error("no peer linked now shows that code");
   await changeDevices((list) => {
-    const full = list.flatMap((d) => d.keys).length >= MAX_DEVICE_KEYS;
-    if (full) throw new Error("the list is full");
+    const joined = list.flatMap((d) => d.keys).filter((k) => epochOf(id, k.key) < 0);
+    if (joined.length >= MAX_DEVICE_KEYS) throw new Error("the list is full");
     const taken = named.has(toHex(request.key.subarray(0, ED)));
     if (taken) throw new Error("it has a persona already");
-    if (place === null) {
-      list.push({ name: deviceName(name), keys: [request] });
-    } else {
-      const d = deviceIn(list, place);
-      d.keys.push(request);
-      d.retired = false;
-    }
+    if (place === null) list.push({ name: deviceName(name), keys: [request] });
+    else deviceIn(list, place).keys.push(request);
   });
 }
 
-/** Retire the device whose newest key is `ref`: it adds nothing more, for everyone who has
- *  the new list, and what it wrote stays. A key that later takes its place, as for one that
- *  was stolen, starts over with its posts, and its user leaves out what the thief wrote. What
- *  an attacker did to the list is undone as their other posts are, by leaving it out when the
- *  persona moves to its next key. */
+/** Retire the device whose newest key is `ref`: this one's key takes its place. It adds nothing
+ *  more, for everyone who has the new list, and what it wrote stays until the user says which of
+ *  it they keep, which this key then signs. What an attacker did to the list is undone as their
+ *  other posts are, by leaving it out when the persona moves to its next key. */
 async function retireDevice(ref) {
-  await changeDevices((list) => {
-    deviceIn(list, ref).retired = true;
-  });
+  const { id } = await store.names.self();
+  const request = await readRequest(await signRequest(requestBody(id, fromHex(ref))), id);
+  await changeDevices((list) => { deviceIn(list, ref).keys.push(request); });
+  await syncProfiles(context.linked.map(fromHex));
 }
 
 // ---- peers --------------------------------------------------------------------------------
 
 // What persona peers say to each other, beside threadstore's and blobstore's frames
 // (`peerJson`, base.js), records as their bytes:
-//   { ask: { id, from } }                → { id, from, records }, or {} for a log not held
-//   { push: { id, from, records } }        one-way: records a log has gained
+//   { ask: [{ id, count, last }] }       → for each, { id, count, records } or null: the asker
+//                                          has `count` records of that log, and `last` names
+//                                          its last; the answer has those that are news to it.
+//                                          An id of zeros is for the asked node's own persona
+//   { push: { id, records } }              one-way: records a log has gained
 //   { join: id }                         → the asked node's request to be a device of persona
 //                                          `id`, or nothing
 
-/** Whether `m` names part of a log: its `id`, 32 bytes, and the index `from`. A record
- *  that is not one is refused as it is taken (`parseRecord`). */
-const ofLog = (m) =>
-  m?.id instanceof Uint8Array && m.id.length === 32 && Number.isInteger(m.from);
+const THEIRS = toHex(ZERO32);
 const sendAsk = sendAs(PERSONA, "ask"), sendPush = sendAs(PERSONA, "push");
 const sendJoin = sendAs(PERSONA, "join");
-/** Ask `peer` for the log `id` (zero: its own) from `from`: its answer, or null for none. */
-async function ask(peer, id, from) {
-  const got = await sendAsk(peer, { id, from }, true).catch(() => null);
-  return got && got[0] === 1 ? peerJson(got.subarray(1)) : null;
-}
+/** Whether `m` is of a log, by its `id`. A record that is not one is refused as it is taken. */
+const ofLog = (m) => m?.id instanceof Uint8Array && m.id.length === 32;
 
-/** Ask `peer` about `id` (zero: about itself), and take what it answers. Answers whether it
- *  knows that persona. */
-async function askPeer(peer, id) {
-  const log = equal(id, ZERO32) ? null : logs.get(toHex(id));
-  const a = await ask(peer, id, log ? log.records.length : 0);
-  if (!ofLog(a) || (!equal(id, ZERO32) && !equal(a.id, id))) return false;
-  heard.add(toHex(a.id));
-  await takeLog(a.id, a.from, a.records).catch(() => {});
-  return true;
+/** Ask `peer` for what is new in the logs of `ids`, in hex, THEIRS its own persona's, and take
+ *  it. Answers what it holds of each, { id, count }, or null for one it does not know; or null
+ *  where it does not answer. */
+async function askPeer(peer, ids) {
+  const asks = [];
+  for (const h of ids) {
+    const log = logs.get(h), count = log?.records.length ?? 0;
+    asks.push({ id: fromHex(h), count, last: count ? await lastHash(log) : EMPTY });
+  }
+  const got = await sendAsk(peer, asks, true).catch(() => null);
+  const answers = got?.[0] === 1 ? peerJson(got.subarray(1)) : null;
+  if (!Array.isArray(answers)) return null;
+  for (const [i, h] of ids.entries()) {
+    const a = answers[i];
+    if (!ofLog(a) || !Array.isArray(a.records) || (h !== THEIRS && toHex(a.id) !== h)) {
+      answers[i] = null;
+      continue;
+    }
+    heard.add(toHex(a.id));
+    await takeLog(a.id, a.records).catch(() => {});
+  }
+  return answers;
 }
 
 /** Learn from `peer` of persona `id`, or with none of the peer's own: its log, and where that
  *  does not name the key `ref`, or the peer's, its devices, whose list is with the profiles. */
 async function learn(peer, id, ref) {
-  if (!(await askPeer(peer, id ?? ZERO32))) return;
+  const answers = await askPeer(peer, [id ? toHex(id) : THEIRS]);
+  if (!answers?.[0]) return;
   if (!(id ? keyOf(id, ref) : idOf(peer))) await syncProfiles([peer]);
 }
 
-/** The answer to a peer's ask. */
-async function answerAsk(id, from) {
-  if (equal(id, ZERO32)) {
-    const mine = idOf(myKey.subarray(0, ED));
-    if (!mine) return {};
-    id = mine;
-    from = 0;
+/** The answer to a peer's ask. What is news starts at the asker's last record, which shows
+ *  where two logs part; and of a log that ended, it is always the last two, for an asker that
+ *  went on past the end. */
+async function answerAsk(asks) {
+  const out = [], mine = idOf(myKey.subarray(0, ED));
+  for (const { id, count, last } of asks) {
+    const own = toHex(id) === THEIRS;
+    const log = own ? mine && logs.get(toHex(mine)) : logs.get(toHex(id));
+    if (!log?.records.length || (own && asks.some((a) => equal(a.id, mine)))) {
+      out.push(null);
+      continue;
+    }
+    const n = log.records.length, same = count === n && equal(last, await lastHash(log));
+    const from = Math.min(count - 1, ended(log) ? n - 2 : n);
+    const records = same ? [] : log.records.slice(Math.max(0, from)).map((r) => r.bytes);
+    out.push({ id: log.id, count: n, records });
   }
-  const log = logs.get(toHex(id));
-  if (!log) return {};
-  const records = log.records.slice(from, lastOf(log) + 1).map((r) => r.bytes);
-  return { id: log.id, from, records };
+  return out;
 }
 
 /** A peer's push: records a log held here has gained. Only a log held here moves on, so a
  *  peer cannot push logs of personas it minted. A rotation past what is held: the records
  *  between are asked of the sender. Answers whether the log moved. */
-async function pushed(peer, m) {
-  const log = ofLog(m) && logs.get(toHex(m.id)), was = version;
+async function pushed(peer, { id, records }) {
+  const log = logs.get(toHex(id)), was = version;
   if (!log) return false;
-  if (m.from > log.records.length) await askPeer(peer, m.id);
-  else await takeLog(m.id, m.from, m.records);
+  if (parseRecord(records[0])?.n > log.records.length) await askPeer(peer, [toHex(id)]);
+  else await takeLog(id, records);
   return version !== was;
 }
 
@@ -630,7 +682,7 @@ guest.defer = true;
 guest.peer = async (peer, frame) => {
   await load();
   const m = peerJson(frame);
-  if (ofLog(m?.ask)) return toJson(await answerAsk(m.ask.id, m.ask.from));
+  if (Array.isArray(m?.ask)) return m.ask.every(ofLog) ? toJson(await answerAsk(m.ask)) : EMPTY;
   if (m?.join) return await answerJoin(m.join);
   if (m?.push) return (await pushed(peer, m.push).catch(() => false)) ? { type: "changed" } : null;
   if (m?.blobs) return await blobs.onFrame(peer, m.blobs);
@@ -641,69 +693,65 @@ guest.peer = async (peer, frame) => {
 
 // ---- this node's own persona ----------------------------------------------------------------
 
+/** How this node came by its key, as the boot note says (phrase.js). */
+const NEW = 0, NEXT = 2;
+const TWICE = "another device made this move too, and has this key: move to the next one";
+/** What the record in the boot note says, which the recovery key signed there. */
+const stepBody = () => self.record.subarray(0, Math.max(0, self.record.length - SIG));
+
 /** Where this node stands as the persona the shell said it is, signing what is its to sign:
  *  record 0 at epoch 0, or the rotation to its key at a later epoch, once it holds the log
  *  up to there. The log comes from each peer as it links (`ctx`), and pushed. One that is to
  *  be a device signs no record: it is `asking`, by its `code`, until a list names its key. */
-async function standing() {
+async function stand() {
   if (!self) return { state: "own" };
   const h = toHex(self.id);
   const log = logs.get(h), have = log ? log.records.length : 0;
   const out = self.epoch === ASKS ? { id: h, device: true } : { id: h, epoch: self.epoch };
-  if (log && log.frozen !== null) return { ...out, state: "frozen", at: log.frozen };
+  if (forked(log)) return { ...out, state: "frozen" };
   if (closed(log)) return { ...out, state: "closed" };
   if (self.epoch === ASKS) {
     const mine = keys(self.id).find((k) => equal(k.key, myKey));
     const state = !mine ? "asking" : mine.current ? "current" : "rotated";
-    return { ...out, state, code: (await requestNames(requestBody())).code };
+    return { ...out, state, code: await requestRef(requestBody(self.id)) };
   }
-  // The recovery key signed the record in the note; this node's key signs it too.
-  const body = self.record.subarray(0, Math.max(0, self.record.length - SIG));
+  const body = stepBody();
   if (have > self.epoch) {
     // Another record at this epoch, which the recovery key signed too: the user says whether
     // it leaked, and closes the persona if so.
     const why = "another step, signed with your phrase, holds this one: if you did not make " +
       "it, your phrase has leaked, so close the persona";
     if (!equal(log.records[self.epoch].body, body)) return { ...out, state: "refused", why };
-    return { ...out, state: have === self.epoch + 1 ? "current" : "rotated" };
+    if (have > self.epoch + 1) return { ...out, state: "rotated" };
+    return { ...out, state: "current", why: twice === self.epoch ? TWICE : null };
   }
   if (have < self.epoch) return { ...out, state: "waiting", why: "the log up to the epoch before is not here yet" };
   // This node's key may belong to no other persona.
   const naming = named.get(toHex(myKey.subarray(0, ED)));
   if (naming && [...naming].some((x) => x !== h)) return { ...out, state: "refused", why: "another persona names this node's key" };
-  const sig = await host.call("identity/sign-hybrid", [DOMAIN_RECORD, body]);
-  const record = concat([self.record, sig]);
-  const signed = await takeLog(self.id, self.epoch, [record]);
+  // The recovery key signed the record in the note; this node's key signs it too.
+  step = concat([self.record, await host.call("identity/sign-hybrid", [DOMAIN_RECORD, body])]);
+  const signed = await takeLog(self.id, [step]);
   // Not taken, it may be that a call beside this one signed the same record first.
   const held = logs.get(h)?.records[self.epoch];
   if (!held || !equal(held.body, body)) return { ...out, state: "refused", why: "the record did not check" };
-  if (signed) await tell(self.id, self.epoch, record);
-  await republish();
   return { ...out, state: "current", signed };
-}
-
-/** Push record `n` of persona `id` to whoever is linked, so they need not wait to see a newer
- *  epoch somewhere. */
-async function tell(id, n, record) {
-  const push = { id, from: n, records: [record] };
-  await Promise.all(context.linked.map((p) => sendPush(fromHex(p), push).catch(() => {})));
 }
 
 /** Close the persona by `record`, which names no key and which its recovery key signed: no
  *  key of it counts after it, anywhere it reaches. */
 async function close(record) {
   const r = parseRecord(record);
-  if (!r?.id || !zero(r.key) || !(await takeLog(r.id, r.n, [record]))) {
+  if (!r?.id || !zero(r.key) || !(await takeLog(r.id, [record]))) {
     throw new Error("its newest step is not here: link to a peer that holds it, and look again");
   }
-  await tell(r.id, r.n, record);
 }
 
 // ---- who keeps this node's persona --------------------------------------------------------
 //
-// Every linked peer is asked for the last record of this node's persona's log (ask), and what
-// it holds of the profiles (threadstore's LIST); each answer is kept with its time, so a
-// peer offline still shows, as of when it last answered. A peer holding the log
+// Every linked peer is asked how much it holds of this node's persona's log (ask), and of the
+// profiles (threadstore's LIST); each answer is kept with its time, so a peer offline still
+// shows, as of when it last answered. A peer holding the log
 // to its newest record can hand it back to this persona on a new device. A receipt goes once
 // it is older than RECEIPT_AGE, so a peer gone for good stops counting.
 //
@@ -714,17 +762,13 @@ const RECEIPT_AGE = 30 * 24 * 3600;
 /** What `peer` holds of this node's persona, `mine` with its log and its newest profile
  *  post: null when it does not answer. */
 async function heldBy(peer, mine, log, post) {
-  const last = lastOf(log);
-  const [a, rows] = await Promise.all([
-    ask(fromHex(peer), mine, last),
+  const [answers, rows] = await Promise.all([
+    askPeer(fromHex(peer), [toHex(mine)]),
     post ? store.list(fromHex(peer), PROFILES).catch(() => []) : [],
   ]);
-  if (!a) return null;
-  let held = null;
-  if (ofLog(a) && equal(a.id, mine) && a.from === last) {
-    const rec = parseRecord(a.records?.[0]);
-    held = rec && equal(rec.body, log.records[last].body) ? "current" : rec ? null : "older";
-  }
+  if (!answers) return null;
+  const count = answers[0]?.count ?? 0;
+  const held = !count ? null : count < log.records.length ? "older" : "current";
   const profile = rows.some((l) => equal(l.author, mine) && l.ref === post.ref && l.thread &&
     equal(l.thread, post.thread) && l.end > post.index);
   return { log: held, profile };
@@ -749,79 +793,65 @@ async function copies() {
     if (!got.log && !got.profile) continue;
     holders.push({ peer, nick: await nickOf(peer), live: live.has(peer), ...got });
   }
-  return { records: lastOf(log) + 1, holders };
+  return { records: log.records.length, holders };
 }
 
-// ---- a restored persona's latest posts ------------------------------------------------------
+// ---- the cutover to this node's key ---------------------------------------------------------
 //
 // A node restored from the phrase, or in the place of a device's earlier key, has only what
-// the peers it meets hold, and any of them may be behind. So no app signs (`heldBack`) until
-// the user, shown the newest posts found and who has the same, says they are the latest. Those
-// a thief signed with the key before are left out then (`leftOut`), and only then. Where a
-// peer has another version, the user may choose it (`use`): the browser restarts, and as each
-// app meets that peer, its copy replaces the one here. They confirm nothing until all of it
-// came.
+// the peers it meets hold, and any of them may be behind; and so has one whose browser lost
+// what it kept. So no app signs (`mine`) until the user, shown what was found and who has the
+// same, says which version is theirs and which posts they keep. A new key then starts over in
+// each context shown, with those posts and no other. One found later waits, and is asked of
+// again, and so is what a retired device wrote. The asking is threadstore/restore.js's, in each
+// app; the answers are kept here.
 
-function noteLatest({ app, context, peer, theirs, other, ...found }) {
-  const key = `${app}.${context}`, peers = latest.get(key)?.peers;
-  latest.set(key, { app, ...found, peers: { ...peers, [peer]: { theirs, other } } });
-}
-
-/** What was found, newest first, each peer with its nick. */
+/** What waits for an answer, the newest first: { app, key, tree, device, versions }, `key` what
+ *  the answer goes by, and `device` the name of the one that signed it, or null for the main. */
 async function latestFound() {
-  const out = [];
-  for (const { peers, ...found } of latest.values()) {
-    const having = [];
-    for (const [peer, has] of Object.entries(peers)) {
-      having.push({ peer, nick: await nickOf(peer), ...has });
+  const out = [], me = signer().id;
+  for (const [app, questions] of latest) {
+    for (const { context, place, tree, versions } of questions) {
+      for (const p of versions.flatMap((v) => v.peers)) p.nick = await nickOf(p.peer);
+      const device = devicesOf(me).find((d) => d.keys.some((k) => k.ref === tree))?.name ?? null;
+      out.push({ app, key: `${app}.${context}.${place}`, tree, device, versions });
     }
-    out.push({ ...found, peers: having });
   }
-  return out.sort((a, b) => b.at - a.at);
+  const at = ({ versions: [v] }) => Math.max(0, ...v.posts.map((p) => p.time));
+  return out.sort((a, b) => at(b) - at(a));
 }
 
-/** The peer whose version the user chose, while some of it is still to come, or null. */
-async function waitingFor() {
-  const came = (key) => latest.get(key)?.peers[use.peer]?.other === false;
-  return use && !use.of.every(came) ? { peer: use.peer, nick: await nickOf(use.peer) } : null;
-}
-
-/** The boot note with `peer`'s version chosen, or with null the one that is here. */
-function noteFor(peer) {
-  const of = [...latest.keys()].filter((key) => latest.get(key).peers[peer]?.other);
-  return concat([bootNote.subarray(0, self.end), peer ? toJson({ peer, of }) : EMPTY]);
-}
-
-/** The user says so, but for the posts `out`: the apps may write, and a new key starts over
- *  in each as it next syncs. */
-async function confirmLatest(out = []) {
-  await fs.put("leftout", toJson(out));
-  leftOut = out;
-  confirmed = true;
-  use = null;
+/** The user says what is shown is their latest, and by each question's key which posts they
+ *  keep, and which trees they were shown: { ids, trees }. The apps may write, and this node's
+ *  key starts over in each as the app next opens or hears of a peer. */
+async function confirmLatest(kept = {}) {
+  const by = toHex(myKey.subarray(0, ED));
+  said = { by, lost: context.lost, kept: { ...said?.kept, ...kept } };
+  await fs.put("kept", toJson(said));
+  latest.clear();
   const peers = context.linked.map(fromHex);
   await syncProfiles(peers);
-  await republish();
   await store.push(peers, PROFILES, []);          // a profile left out is gone there too
 }
 
 /** A device as the view draws it, named by its newest key. */
-const deviceJson = ({ name, keys: of, retired }) =>
-  ({ name, retired, ref: of.at(-1).ref, key: toHex(of.at(-1).key.subarray(0, ED)) });
+function deviceJson(id, { name, keys: of }) {
+  const { ref, key } = of.at(-1);
+  return { name, ref, key: toHex(key.subarray(0, ED)), retired: epochOf(id, key) >= 0 };
+}
 
 async function status() {
-  const now = await standing(), me = signer();      // as it stands once its record is signed
+  const now = await stand(), me = signer();      // as it stands once its record is signed
   return {
     ...now, self: me ? toHex(me.id) : null,
     profile: me ? profileJson(await profileOf(me.id)) : null,
-    devices: me ? devicesOf(me.id).map(deviceJson) : [],
-    latest: me?.held ? await latestFound() : null,
-    waiting: await waitingFor(), chose: bootNote.slice(self?.end ?? 0),
+    devices: me ? devicesOf(me.id).map((d) => deviceJson(me.id, d)) : [],
+    held: !!mine()?.held,
+    latest: me && (mine().held || latest.size) ? await latestFound() : null,
   };
 }
 
-/** The view's calls: `status`; `confirm`, a restored persona's latest but for the posts
- *  `leftOut`; `use`, which answers the note to restart with for `peer`'s version of them;
+/** The view's calls: `status`; `confirm`, that the posts shown are the latest, and those `kept`;
  *  `find`, which asks linked peers for a persona's log and answers its newest epoch, and
  *  whether that closed it; `close`, which takes the `record` that closes a persona, and tells
  *  the peers; `profile`, which signs this node's persona's profile: `nick`, and `picture`, a
@@ -833,9 +863,8 @@ async function status() {
 async function view(ask) {
   if (ask.op === "status") return await status();
   if (ask.op === "copies") return await copies();
-  if (ask.op === "use") return { note: noteFor(ask.peer) };
   if (ask.op === "confirm") {
-    await confirmLatest(ask.leftOut);
+    await confirmLatest(ask.kept);
     return await status();
   }
   if (ask.op === "profile") {
@@ -857,31 +886,28 @@ async function view(ask) {
   if (ask.op === "keep") {
     const ids = [...new Set(Array.isArray(ask.ids) ? ask.ids.filter((h) => /^[0-9a-f]{64}$/.test(h)) : [])];
     for (const h of ids) asked.add(h);
-    await Promise.all(ids.flatMap((h) => context.linked.map((p) => askPeer(fromHex(p), fromHex(h)))));
+    await Promise.all(context.linked.map((p) => askPeer(fromHex(p), ids)));
     await syncProfiles(context.linked.map(fromHex));
     let held = 0;
     for (const h of ids) if (logs.get(h)?.records.length) held++;
     return { personas: logs.size, held, asked: ids.length, profiles: (await store.authors(PROFILES)).length };
   }
   if (ask.op === "find" && /^[0-9a-f]{64}$/.test(ask.id)) {
-    const id = fromHex(ask.id);
-    await Promise.all(context.linked.map((p) => askPeer(fromHex(p), id)));
-    const log = logs.get(ask.id), epoch = log?.records.length ? lastOf(log) : null;
-    return { id: ask.id, epoch, closed: closed(log) };
+    await Promise.all(context.linked.map((p) => askPeer(fromHex(p), [ask.id])));
+    const log = logs.get(ask.id);
+    return { id: ask.id, epoch: log?.records.at(-1)?.n ?? null, closed: ended(log) };
   }
   throw new Error("persona: no such call");
 }
 
-/** Each peer newly linked, once while it stays linked, is asked for its own log, for this
- *  node's persona's, to catch up to its epoch or learn it moved on, and for the profiles. */
+/** Each peer newly linked, once while it stays linked, is asked for its own log, so the profile
+ *  it offers is taken as a linked peer's, for what is new in every log here, this node's
+ *  persona's among them, and for the profiles. */
 guest.context = async (ctx, met) => {
   await load();
-  // Each peer's own log too, so the profile it offers is taken as a linked peer's.
-  await Promise.all(met.map((p) => askPeer(p, ZERO32)));
-  if (self) {
-    await Promise.all(met.map((p) => askPeer(p, self.id)));
-    await standing();
-  }
+  const ids = new Set([THEIRS, ...(self ? [toHex(self.id)] : []), ...logs.keys()]);
+  await Promise.all(met.map((p) => askPeer(p, [...ids])));
+  await stand();
   await syncProfiles(met);
 };
 
@@ -896,15 +922,10 @@ guest.boot = async (note) => {
     await ownPersona();
     return { type: "status", ...(await status()) };
   }
-  const end = note.length < 41 ? Infinity : 41 + readU32(note, 37);
-  if (note.length < end) return EMPTY;
+  if (note.length < 41 || note.length !== 41 + readU32(note, 37)) return EMPTY;
   bootNote = note.slice();
-  const said = await fs.get("leftout");
-  confirmed = !!said;
-  if (said) leftOut = fromJson(said);
-  else use = note.length > end ? fromJson(note.slice(end)) : null;
-  self = { id: note.slice(0, 32), epoch: readU32(note, 32), record: note.slice(41, end), end };
-  const now = await standing();
+  self = { id: note.slice(0, 32), epoch: readU32(note, 32), record: note.slice(41) };
+  const now = await stand();
   return { type: "status", ...(await status()), ...now };
 };
 
@@ -922,15 +943,15 @@ async function onApp(app, body) {
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
   if (ask.op === "self") return toJson(signer());
   if (ask.op === "keyOf") return toJson(keyOf(id, ask.ref ?? null));
-  if (ask.op === "compared") {
-    noteLatest(ask);
-    return toJson(true);
-  }
   if (ask.op === "admit") return toJson(admit(id, ask.ref));
-  if (ask.op === "after") return toJson(after(id, ask.a, ask.b));
-  if (ask.op === "devices") {
-    const refs = ({ list }) => list.flatMap((d) => d.keys.map((k) => k.ref));
-    return toJson(Object.fromEntries([...devices].map(([h, of]) => [h, refs(of)])));
+  if (ask.op === "standing") {
+    return toJson(ask.groups.map(([of, refs]) => standing(fromHex(of), refs)));
+  }
+  if (ask.op === "mine") return toJson(mine());
+  if (ask.op === "kept") return toJson(keptAt(ask.key));
+  if (ask.op === "found") {
+    noteFound(ask.app, ask.questions);
+    return toJson(true);
   }
   if (ask.op === "idOf") { const found = idOf(peer); return toJson(found ? toHex(found) : null); }
   if (ask.op === "version") return toJson(version);

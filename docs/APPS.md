@@ -161,7 +161,8 @@ prelude's `utf8Decode`, since its realm has no `TextDecoder`:
   "rooms": [{ "id": "<room id>", "name": "cats", "members": ["<key>"] }],
   "linked": ["<key>"],
   "contacts": ["<key>"],
-  "nicks": { "<key>": "<what the names app calls that peer>" }
+  "nicks": { "<key>": "<what the names app calls that peer>" },
+  "lost": 0
 }
 ```
 
@@ -172,7 +173,10 @@ none. Nicks are not the shell's: they are what the app serving `names` answers t
 `names` op, if one is installed, and none otherwise. Any app may claim `names`, and no
 app needs it: an app reads nicks from the context, or calls the service itself. A contact's
 secret is never in it. A view hears it as `app.onContext`, and `app.nameOf(key)` reads a
-peer's nick out of the last one.
+peer's nick out of the last one. `lost` is when an app that signs (`requires` has `identity`)
+last lost what it kept here, in ms, or 0: it was cleared or removed, or the browser dropped the
+store and not the key. What was signed is then still with peers, and the persona app has the
+user confirm what came back before anything more is signed.
 
 The context does not say when another app's service has something new. The shell hides the
 views not in front and never loads one again, so a view that shows what other apps serve
@@ -242,7 +246,7 @@ shell only via `postMessage`:
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | The public node keys these master seeds give, `[ed pk 32][ml pk 1952]` each, up to 16: what seedkernel derives from a seed (`deriveNodeKey`, `deriveHybridKey`), which only the page's crypto can. Nothing of this node's own goes back. |
 | shell → view | `{ type: "keys", id, keys }` | The answer, or `error`. |
-| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array }` | Restart the browser as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. With no `seed` the one in use stays, if this app gave it, and only the note changes: the browser restarts without asking. The shell keeps the seed and the note (at most 4 KiB) on the device, and hands the note back to this app (`boot` op) after every boot. The browser is one node, so every tab of it is that node, run by one at a time. `seed: null` goes back to the browser's own key. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 4 KiB or an empty one with a seed (empty is what an app hears of a key it gave no seed of), an ask not made from a click, or one the user declined. |
+| view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, keep?: boolean }` | Restart the browser as the node `seed` gives, which is how a persona app makes the node a persona's key. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 4 KiB) on the device, and hands the note back to this app (`boot` op) after every boot. The browser is one node, so every tab of it is that node, run by one at a time. `seed: null` goes back to the browser's own key. A node starts with an empty store, unless `keep` is set and this app gave the last seed too: what the apps kept then comes along, as for a persona's next key. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 4 KiB or an empty one with a seed (empty is what an app hears of a key it gave no seed of), an ask not made from a click, or one the user declined. |
 
 So a view learns of rooms, peers and nicks from its own guest, as a render, and the two
 never hold different pictures.

@@ -22,7 +22,7 @@
     <div class="inline" id="active" hidden>
       <button id="copy" class="small">Copy persona id</button>
       <button id="new-key" class="small"
-              title="Your posts come back from peers: let them catch up first"></button>
+              title="What this browser keeps comes along"></button>
       <button id="move-on" class="small"
               title="If someone else may have this key, or another device writes with it">Move to its next key</button>
       <button id="forget" class="small" title="Go back to this browser's own key; the phrase can restore the persona with a peer or keeper that holds its history">Stop using it in this browser</button>
@@ -36,23 +36,19 @@
 
   <section id="latest" hidden>
     <h2>Is this your latest?</h2>
-    <p>This persona was restored, so your posts came from the peers linked since. These are the
-      newest found:</p>
-    <p id="latest-pick">Untick any you did not write, as someone with your old device may have:
-      they are gone for everyone who learns of your new key. They are in the order they were
-      signed, the last first, as whoever writes a post sets its time. If some are not here yet,
-      link to a peer that has them first, or they go too. You can only do this now.</p>
-    <div id="latest-two">
-      <p>There are two versions of your posts, probably because two devices used the same key.
-        You see one of them here. The buttons below show you another: the browser restarts, and
-        you can switch back until you confirm.</p>
-      <p>Did you restore with <b>Use it here again</b>? Then also press <b>Move to its next
-        key</b>. Otherwise some people will keep seeing the other version.</p>
-      <p id="latest-waiting">Waiting for the version from <b id="latest-waiting-for"></b>. You
-        need to be linked to them. Press <b>Look again</b> to see if it has arrived. Until then
-        you see the version you had.</p>
-      <div class="inline" id="latest-use"></div>
-    </div>
+    <p>These are your posts from before this browser's key, or from a device you retired, or
+      what is left after it lost some. They are the newest found, here and with the peers linked
+      since.</p>
+    <p id="latest-pick">Untick any you did not write, as someone with your old device may have.
+      This browser signs the rest, and those you untick are gone for everyone who learns of it.
+      They are in the order they were signed, the last first, as whoever writes a post sets its
+      time. If some are not here yet, link to a peer that has them first, or they go too. If
+      more turn up later, somewhere not listed here, you are asked about those then.</p>
+    <p id="latest-two">Where there are two versions of your posts, probably because two devices
+      used the same key, pick one: it becomes everybody's.</p>
+    <p id="latest-same-key">There are two versions of your posts, probably because two devices
+      used this same key. To pick one, press <b>Move to its next key</b>. Until then some people
+      keep seeing the other.</p>
     <ul id="latest-list" class="copies-list"></ul>
     <button id="latest-older" class="small">Show older</button>
     <p id="latest-none">None yet: link to someone who has them.</p>
@@ -60,9 +56,9 @@
       <button id="confirm" class="primary">Yes, this is my latest</button>
       <button id="latest-again" class="small">Look again</button>
     </div>
-    <p class="muted">Until you say so you can read in every app, but not write. If something newer
-      is missing, link to a peer that has it first: what you wrote after these may otherwise
-      be lost.</p>
+    <p id="latest-held" class="muted">Until you say so you can read in every app, but not write,
+      and your own posts from before may not show. If something newer is missing, link to a peer
+      that has it first: what you wrote after these may otherwise be lost.</p>
   </section>
 
   <section id="profile" hidden>
@@ -94,9 +90,9 @@
                aria-label="A name for it" placeholder="a name, such as phone" />
         <button id="device-add" class="small">Add</button>
       </div>
-      <p class="muted">If a device was lost or stolen, add the new one in its place: you then
-        say which of its posts are yours, and the old one counts no more. Anyone who knows you
-        can see the names.</p>
+      <p class="muted">If a device was lost or stolen, retire it, or add the new one in its
+        place. Either way you say which of its posts are yours, and it counts no more. Anyone who
+        knows you can see the names.</p>
     </div>
   </section>
 
@@ -162,8 +158,9 @@
         <p class="muted"><b>Use it here again</b> if this browser had it and forgot it: the same
           key as before. <b>Move it to this device</b> if it lives on another one now, or someone
           may have its key: this device gets the persona's next key, and the other device's key
-          stops counting. Your posts come from the peers linked: if only one device has them
-          all, move on another one, with that one open and linked. Either way the browser
+          stops counting. Your posts come from the peers linked, and from this browser if it
+          had the persona already. If only one device has them all, move there, or with that
+          one open and linked. Either way the browser
           restarts as the persona, after the shell asks you to confirm.</p>
         <p class="muted"><b>Close it for good</b> if someone else may have these words: then
           the persona counts for nothing, for everyone who hears of it, and you create

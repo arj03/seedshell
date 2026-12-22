@@ -66,8 +66,8 @@ trade-off: a post you signed is not there for good, since you can leave it out w
 
 You can be the same persona on several devices. Each has a key of its own, on a list that your
 main device keeps, so they can write at the same time, and peers see one person. If your phone
-is stolen, a new one takes its place on the list: the thief can no longer write as you, and
-you leave out what they wrote. You need the phrase only if the main device is stolen.
+is stolen, you retire it on the main device: the thief can no longer write as you, and you leave
+out what they wrote. You need the phrase only if the main device is stolen.
 
 Other systems choose differently. In Scuttlebutt a feed can only be added to, so nobody can
 change what was said. But then a lost or stolen key means

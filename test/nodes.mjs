@@ -29,12 +29,12 @@ export const author = hybridAuthorKeysFromSeed(sodium, new Uint8Array(32).fill(3
 const ASSEMBLY = fileURLToPath(new URL("../assembly/", import.meta.url));
 
 /** The app `label` signed from its source, assembly/<label>-app, as the builder signs it, with
- *  `patch` ([from, to]) changed in its guest's. */
-export async function appBundle(label, { patch } = {}) {
+ *  `patch` ([from, to]), or each of `patches`, changed in its guest's. */
+export async function appBundle(label, { patch, patches = patch ? [patch] : [] } = {}) {
   const source = await readAppSource(join(ASSEMBLY, `${label}-app`), guestOpFraming);
-  if (patch) {
-    if (source.guestSource.split(patch[0]).length !== 2) throw new Error("patch: " + patch[0]);
-    source.guestSource = source.guestSource.replace(patch[0], () => patch[1]);
+  for (const [from, to] of patches) {
+    if (source.guestSource.split(from).length !== 2) throw new Error("patch: " + from);
+    source.guestSource = source.guestSource.replace(from, () => to);
   }
   return authorBundle(sodium, author, { ...source, version: 1 }).blob;
 }
@@ -148,10 +148,10 @@ export async function standUp(name, { identity, requestMs = REQUEST_MS } = {}) {
     /** What the app's view would call (`ui`). */
     async ui(label, bytes) { return await node.op(label, APP_OP_UI, bytes); },
     /** Tell every app the context, as the shell does when it changes. */
-    async context({ rooms = [], nicks = {} } = {}) {
+    async context({ rooms = [], nicks = {}, lost = 0 } = {}) {
       const linked = await peersOf(shell);
       node.linked = linked;
-      const json = contextJson({ me: node.me, nick: name, rooms, linked, contacts: [], nicks: new Map(Object.entries(nicks)) });
+      const json = contextJson({ me: node.me, nick: name, rooms, linked, contacts: [], nicks: new Map(Object.entries(nicks)), lost });
       for (const label of node.apps.keys()) await node.op(label, APP_OP_CONTEXT, utf8(json)).catch(() => {});
       return linked;
     },

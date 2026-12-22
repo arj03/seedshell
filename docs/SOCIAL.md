@@ -42,14 +42,15 @@ again** (the same key: this browser forgot it) or **Move it to this device**: th
 next key, which only the phrase can put in place, after which the old one counts for nothing.
 The new node fetches the log from the witness and signs its record. The forum gets your own
 posts back from the members who hold them, thread by thread. The Persona app then asks **Is
-this your latest?**: it shows when your newest post in each app was, and which peers have the
-same. You can read meanwhile, but write nothing until you say yes. If a newer post is missing,
-link to a peer that has it first: what you wrote after the ones shown may otherwise be lost.
+this your latest?**: it shows your posts in each app, what they say and when, and which peers
+have the same. You can read meanwhile, but write nothing until you say yes, and on a new device
+your own old posts and circles appear in the apps only then. If a newer post is missing, link to
+a peer that has it first: what you wrote after the ones shown may otherwise be lost.
 
 **When a device is stolen,** move the persona to another, as above, with **Move it to this
-device**. **Is this your latest?** then also lists your posts in each app, the last first, as
-the app and the time. Untick those you did not write. They are gone for everyone who learns of
-your new key, and the thief can write no more as you. You can only do it then.
+device**. Under **Is this your latest?**, untick the posts you did not write. They are gone for
+everyone who learns of your new key, and the thief can write no more as you. You can only do it
+then.
 
 **When someone else may have your words,** they can take the persona over at any time, and
 only closing it stops that. **Restore from phrase**, type the words, **Continue**, and press
@@ -57,11 +58,10 @@ only closing it stops that. **Restore from phrase**, type the words, **Continue*
 Create another, and tell those who know you.
 
 **When two devices used the same key,** there may be two versions of your posts. Press **Move
-to its next key**, or restore on a new device, and **Is this your latest?** says which peers
-have another version than the one shown. Press **Use Bob's version** to see his: the browser
-restarts with it, and you can switch back the same way. Then say which is your latest, and
-everyone gets that one. Your posts come from the peers linked, so if only one device has them
-all, move on another one, with that one open.
+to its next key**, or restore on a new device, and **Is this your latest?** lists both, with what
+each says and who has it. Pick one, and everyone gets that one. Your posts come from the peers
+linked, and from the browser if it had the persona already, so if only one device has them all,
+move there, or with that one open.
 
 **To use a persona on several devices,** do not type the phrase on each: give each a key of its
 own. On the new one press **Add to a persona I have** and paste the persona id, which **Copy
@@ -70,9 +70,9 @@ room, and type the code under **Your devices** on the main device, with a name f
 write as you, at the same time if you like, and peers see one person. The names are public.
 
 - **If one is lost or stolen,** press **Retire** on the main device at once: it can write no
-  more. Later, add a new one **in place of** it. The new one then asks which of that device's
-  posts are yours, and what the thief wrote goes.
-- **If one is no longer used,** press **Retire**. What it wrote stays.
+  more. **Is this your latest?** then asks which of its posts are yours, and what the thief wrote
+  goes. You can add a new one **in place of** it, before or after.
+- **If one is no longer used,** press **Retire** too, and keep all it wrote.
 - **If the main one is lost or stolen,** press **Make this the main device** on another, or
   restore from the phrase on a new one. Under **Is this your latest?**, untick any change to
   **Your list of devices** that you did not make: a device the thief added goes, with all it
@@ -127,7 +127,8 @@ them signs the same bytes:
 
 ```json
 "guest": [
-  "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../blobstore/blobs.js",
+  "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../threadstore/restore.js",
+  "../blobstore/blobs.js",
   "guest.js"
 ]
 ```
@@ -140,13 +141,13 @@ interface, and [BLOBSTORE](BLOBSTORE.md) blobstore's. Their tests run them in-pr
 (`test/guest-harness.mjs`), beside each in `assembly/`.
 An app hands each the peers' frames that name it (The wire).
 
-`names` answers who signs: `personaNames()` (`guest-lib/persona-names.js`) asks the persona
-app in JSON, so persona must be installed beside an app on threadstore. A root names its key by
-`ref`: the epoch of a persona's main key, or part of the hash of a device key's request
+`names` answers who signs: `personaNames()` (`guest-lib/persona-names.js`) asks the persona app
+in JSON, so persona must be installed beside an app on threadstore. A root names its key by
+`ref`: the epoch of a persona's main key, or the start of the hash of a device key's request
 (PERSONA.md, Several devices). Its `idOf`, `keys`, `version` and `profiles` are for the apps;
-threadstore itself asks only `self`, `keyOf`, `admit`, `after` and `listed`. Every node is a
-persona, or one of its devices: one booted from a phrase, or else a persona of its own key (The
-bundles).
+threadstore asks `self`, `keyOf`, `admit` and `standing`, and restore.js `mine`, `kept` and
+`found`. Every node is a persona, or one of its devices: one booted from a phrase, or else a
+persona of its own key (The bundles).
 
 ## The wire
 
@@ -196,13 +197,13 @@ The designs left the exact bytes open; these are they. Threadstore's are in THRE
 | --- | --- |
 | Persona record | body `[2][0 u32][recovery key 1984][node key 1984]` for record 0, and `[2][n u32][persona id 32][node key 1984]` for any other, then the hybrid signature of the recovery key and of the node key, each over `"persona-record-v2\0" ‖ body`. A record with no recovery key, or no node key, has no signature of it. Persona id `SHA-256("persona-id-v2\0" ‖ record 0 body)`. |
 | Phrase | 12 BIP-39 English words (128 bits and a checksum). Root: PBKDF2-HMAC-SHA256, 600,000 rounds, salt `"persona-phrase-v1\0"`. `seed_R = SHA-256("persona-recovery-v1\0" ‖ root)` and `seed_n = SHA-256("persona-seed-v1\0" ‖ root ‖ n u32)`; the recovery key is seedkernel's `deriveNodeKey(seed_R)`, and the node key `deriveNodeKey(seed_n)`. |
-| Persona requests | `{ ask: { id, from } }`, the id zero for the peer's own → `{}` or `{ id, from, records }`; one-way `{ push: { id, from, records } }` (PERSONA.md). A main device's `{ join: id }` → the asked node's request to be a device of that persona, or nothing. A persona of a node's own key is record 0 with a recovery key of zero, so it never moves. |
-| Persona devices | a request: `[persona id 32][node key 1984]`, then the hybrid signature over `"persona-device-v1\0" ‖ body`. The list: a threadstore post of kind 1 under `profiles`, in the main key's tree, its body a blob: `[{ name, requests }]` in JSON with bytes, the newest counts. A device key's `ref`: `2^31 +` the low 30 bits of the first 4 bytes of `SHA-256("persona-device-v1\0" ‖ body)`. |
-| Persona profile | a threadstore post in the persona's tree under the context `profiles`, its body a blob: `[n u8][nick, UTF-8, ≤ 32 characters][picture, a JPEG ≤ 16 KB, or none]`. The newest counts, but none of a key once a later one of the same device has posted. |
-| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `after`, `devices`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
-| Persona boot note | `[persona id 32][epoch u32][restored u8][n u32][record n bytes]`, `restored` 1 after **Restore from phrase**, and the record the recovery key signed; the epoch `0xffffffff` and no record for one that is to be a device; kept by the shell with the seed and handed back at the `boot` op. |
-| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, the newest counts): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
-| Knock | `[2][circle 32][joiner id 32][ref u32][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v2\0" ‖ those 121 bytes`. Its id is SHA-256 of the 121 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
+| Persona requests | `{ ask: [{ id, count, last }] }`, an id zero for the peer's own → for each `{ id, count, records }` or null; one-way `{ push: { id, records } }` (PERSONA.md). A main device's `{ join: id }` → the asked node's request to be a device of that persona, or nothing. A persona of a node's own key is record 0 with a recovery key of zero, so it never moves. |
+| Persona devices | a request: `[persona id 32][node key 1984][ref 8]`, the ref the main key takes over or zeros, then the hybrid signature over `"persona-device-v1\0" ‖ body`. The list: a threadstore post of kind 1 under `profiles`, in the main key's tree, its body a blob: `[{ name, requests }]` in JSON with bytes, its parent the one it replaces; a device whose last request is the main key's is retired. A device key's `ref`: the first 8 bytes of `SHA-256("persona-device-v1\0" ‖ body)`, the top bit set. |
+| Persona profile | a threadstore post in the persona's tree under the context `profiles`, its body a blob: `[n u8][nick, UTF-8, ≤ 32 characters][picture, a JPEG ≤ 16 KB, or none]`. Its parent is the one it replaces, which counts no more. |
+| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `standing`, `mine`, `kept`, `found`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
+| Persona boot note | `[persona id 32][epoch u32][how u8][n u32][record n bytes]`, `how` 0 for a new persona, 1 for **Use it here again** and 2 for its next key, and the record the recovery key signed; the epoch `0xffffffff` and no record for one that is to be a device; kept by the shell with the seed and handed back at the `boot` op. |
+| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
+| Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
 | Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
 
 The KDF is PBKDF2 because WebCrypto has it on every platform the phrase is typed on, and the
@@ -231,16 +232,16 @@ never makes one it must drop. Every entrypoint defers, so two nodes asking each 
 not each hold their realm and wait out the deadline.
 
 A persona's **profile**, its nick and picture, is a threadstore tree under `profiles`, its body
-a blob; the newest counts (PERSONA.md, The profile). The list of its devices is another post
-there, and is read again after each sync. A node takes the profile trees of its own
-persona, a linked peer's or a contact's, those an app or a keeper asked for, and those it holds
-already (`accepts`); any other a peer offers is refused, so a peer cannot fill a node with
-personas it minted. A profile signed here is pushed to the linked peers, one asked for and not
-held is synced from them, and one of this node's own persona at an earlier epoch is signed
-again by its current key once it is back.
-The guest claims the shell's `names` service too: the shell asks it at `onHost` `names`, and
-it answers each persona's current keys with its nick, which the shell puts in every app's
-context. Circles and forum ask the `profiles` call for their views' names and pictures.
+a blob; the last counts (PERSONA.md, The profile). The list of its devices is another post
+there, and is read again after each sync. A node takes the profile trees of its own persona, a
+linked peer's or a contact's, those an app or a keeper asked for, and those it holds already
+(`accepts`); any other a peer offers is refused, so a peer cannot fill a node with personas it
+minted. A profile signed here is pushed to the linked peers, one asked for and not held is
+synced from them, and this node's own persona's is signed again by a new key as every post is
+(PERSONA.md, The cutover). The guest claims the shell's `names` service too: the shell asks it
+at `onHost` `names`, and it answers each persona's current keys with its nick, which the shell
+puts in every app's context. Circles and forum ask the `profiles` call for their views' names
+and pictures.
 
 **Circles** (`circles-app/guest.js`) keeps the circles it is in under `c.<circle>`, its own knock
 while it waits under `j.<circle>`, and knocks peers sent it under `k.<circle>.<knock id>`. It
@@ -288,13 +289,14 @@ image to a JPEG as chat does, and draws a thread as a tree of replies.
 which lanes of it they hold (`LIST`), and keeps each answer as a receipt with its time
 (`hold.<context>.<peer>`): a holder offline still shows, as of when it last answered. A member
 keeps an author's posts when it has every lane of that author this node knows of, from its
-first post; one with only some of their threads, or only a lane's end, is no copy. A holder of all of this node's own posts is asked for
-one body of them, picked at random, as a blob (`proves`), so a holder that says it keeps the posts and
-has dropped them is caught. A receipt goes after 30 days, or once its member leaves the
-circle. Persona's `copies` does the same for this node's persona: `ask` for its last record
-and `LIST` for its profile, receipts under `hold.<peer>`, for 30 days. Both ask every linked
-peer at once. A receipt is what a witness has seen, not proof it is the newest: no node can
-show that no later rotation exists, only the latest valid log it holds.
+first post; one with only some of their threads, or only a lane's end, is no copy. A holder of
+all of this node's own posts is asked for one body of them, picked at random, as a blob
+(`proves`), so a holder that says it keeps the posts and has dropped them is caught. A receipt
+goes after 30 days, or once its member leaves the circle. Persona's `copies` does the same for
+this node's persona: `ask` for its last record and `LIST` for its profile, receipts under
+`hold.<peer>`, for 30 days. Both ask every linked peer at once. A receipt is what a witness
+says it has, not proof it is the newest: no node can show that no later rotation exists, only
+the latest valid log it holds.
 
 **The shell knows nothing of personas.** A persona's key at an epoch is the node key, which
 only the embedder sets, when it stands the node up, and only the page's crypto derives a key
@@ -306,7 +308,7 @@ with a note from the app and hands the note back at the `boot` op after every bo
 persona is the app's: the Persona view derives the persona id, the epoch's seed and its record
 from the phrase (`phrase.js`, by WebCrypto, with the public keys asked of the shell), has the
 shell sign the record with the recovery key, asks for the boot with the note `[persona id]
-[epoch][restored][record]`, and the guest, handed the note, signs the record too if it names
+[epoch][how][record]`, and the guest, handed the note, signs the record too if it names
 the node's key. The phrase and the recovery key live in the view alone, while the phrase is
 shown or typed.
 

@@ -92,14 +92,15 @@ const PersonaPhrase = (() => {
     return { epoch: n, seed: seeds[2], id, record };
   }
 
-  /** The note the persona app keeps with the seed: [id 32][epoch u32][restored u8][n u32]
-   *  [record n bytes], `restored` where the persona may have posts this node has to get back,
-   *  and the record as the recovery key signed it, or none. */
-  const note = (p, restored) => {
+  /** How a node came by its key: its persona is new, or the key was the persona's already, or
+   *  is its next. After the last two there may be posts to get back. */
+  const NEW = 0, AGAIN = 1, NEXT = 2;
+  /** The note the persona app keeps with the seed: [id 32][epoch u32][how u8][n u32]
+   *  [record n bytes], the record as the recovery key signed it, or none. */
+  const note = (p, how = NEW) => {
     const record = p.record ?? new Uint8Array(0);
-    const said = Uint8Array.of(restored ? 1 : 0);
-    return concat(p.id, u32(p.epoch), said, u32(record.length), record);
+    return concat(p.id, u32(p.epoch), Uint8Array.of(how), u32(record.length), record);
   };
 
-  return { newPhrase, normalise, root, seed, recordBody, plan, note, ROUNDS };
+  return { newPhrase, normalise, root, seed, recordBody, plan, note, ROUNDS, NEW, AGAIN, NEXT };
 })();

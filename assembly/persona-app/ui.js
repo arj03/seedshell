@@ -3,10 +3,10 @@
 // typed: the view derives the epoch's seed and what the guest needs from it (phrase.js),
 // asks the shell for the public keys only its crypto derives (`app.keysOf`), has it sign the
 // epoch's record with the recovery key (`app.sign`), and asks it to restart the browser as the
-// node that seed gives (`app.boot`), keeping a note for the guest: [persona id][epoch]
-// [restored][the record as the recovery key signed it][whose version of its posts was chosen,
-// if any]. The shell hands the note to the guest after every boot, and the guest signs the
-// record too if it names this node's key. With the phrase, the view can also close a persona.
+// node that seed gives (`app.boot`), keeping a note for the guest: [persona id][epoch][how it
+// came by the key][the record as the recovery key signed it]. The shell hands the note to the
+// guest after every boot, and the guest signs the record too if it names this node's key. With
+// the phrase, the view can also close a persona.
 //
 // A browser becomes one of a persona's devices with no phrase: it restarts with a key of its
 // own, from a random seed, and shows a code, which the user types on the main device.
@@ -15,9 +15,8 @@
 // square JPEG of at most PICTURE_BYTES, which the guest signs with the persona's key.
 //
 //   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
-//           { op: "confirm", leftOut }, a restored persona's posts here are its latest, but for
-//           those, by id | { op: "use", peer }, the note to restart with for that peer's
-//           version of them, or with null the one here | { op: "add", code, name, place } and
+//           { op: "confirm", kept }, the posts shown are the latest, and of each question the ids
+//           of those kept and the trees shown | { op: "add", code, name, place } and
 //           { op: "retire", ref }, the main device's list of the others | { op: "close",
 //           record }, the record that closes a persona
 //   render  { type: "status" }, after a boot; { type: "changed" }, a log or a profile taken
@@ -122,13 +121,13 @@ async function change(request) {
 function drawDevices(s) {
   const main = s.state === "current" && !s.device, { devices = [] } = s;
   $("devices").hidden = !!chosen || !s.self || !s.id || (!main && !devices.length);
-  $("devices-add").hidden = !main || !!s.latest;
+  $("devices-add").hidden = !main || s.held;
   $("devices-list").replaceChildren(...devices.map(({ name, key, ref, retired }) => {
     const says = [name, short(key), key === me ? "this one" : "", retired ? "retired" : ""];
     const row = el("li", {}, says.filter(Boolean).join(" · "), " ");
-    if (main && !s.latest && !retired) {
-      const why = "It can write no more, and what it wrote stays. If it was stolen, add a " +
-        "new one in its place later, to leave out what the thief wrote.";
+    if (main && !s.held && !retired) {
+      const why = "It can write no more. You are then asked which of its posts are yours, and " +
+        "this browser signs those.";
       row.append(armed("Retire", why, { op: "retire", ref }));
     }
     return row;
@@ -137,68 +136,73 @@ function drawDevices(s) {
   const inPlace = ({ name, key, ref }) =>
     el("option", { value: ref }, `in place of ${name} ${short(key)}`);
   place.replaceChildren(el("option", { value: "" }, "a new device"), ...devices.map(inPlace));
-  place.value = devices.some((d) => String(d.ref) === was) ? was : "";
+  place.value = devices.some((d) => d.ref === was) ? was : "";
   $("device-name").hidden = place.value !== "";
 }
 
 const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your profile" };
 const timeText = (ms) => new Date(ms).toLocaleString();
 const nameOf = (p) => p.nick ?? short(p.peer);
-/** The posts unticked, by id, and how many of each list are shown. */
-const leftOut = new Set();
+/** The posts unticked, by id, how many of each list are shown, and where a question has more
+ *  than one version, the last post of the one picked, by its key and tree. */
+const leftOut = new Set(), picked = new Map();
 let postsShown = 10;
+const lastId = (version) => version.posts.at(-1)?.id;
+const versionOf = ({ key, tree, versions }) =>
+  versions.find((v) => lastId(v) === picked.get(key + tree)) ?? versions[0];
+/** Whether a question is of the key this browser has: its posts are signed by it already. */
+const isOwn = ({ key, tree }) => key.endsWith(tree);
 
-/** A post of `app`'s that may be left out, with a tick while it is not; `list` where it is the
- *  persona's list of devices. */
-function postRow(app, { id, time, list }) {
+/** A post, by what it says and when, with a tick while it is kept, unless it is signed by this
+ *  browser's key already (`own`). */
+function postRow({ id, time, text }, own) {
+  const says = ` ${text ?? "a post whose text is not here"} · ${timeText(time)}`;
+  if (own) return el("li", {}, says);
   const box = el("input", { type: "checkbox", checked: !leftOut.has(id) });
   box.addEventListener("change", () => {
     if (box.checked) leftOut.delete(id);
     else leftOut.add(id);
   });
-  const what = list ? "Your list of devices" : app;
-  return el("li", {}, el("label", {}, box, ` ${what} · ${timeText(time)}`));
+  return el("li", {}, el("label", {}, box, says));
 }
 
-/** After a restore, until the user confirms: the newest posts each app found, and who has the
- *  same (`latest`, the guest's `latestFound`), with the posts they may leave out, the last
- *  signed first; or null. */
+/** Who has version `v` of some posts, and when its last was signed. */
+function versionText(v) {
+  const who = v.peers.map((p) => `${nameOf(p)} has ${p.same ? "the same" : "an older copy"}`);
+  const some = v.whole ? [] : ["some of your posts are not here yet"];
+  const when = v.posts.length ? timeText(v.posts.at(-1).time) : "no posts";
+  return [when, ...who, ...some].join(" · ");
+}
+/** A version of a question's posts to pick, where it has more than one. */
+function versionRow(question, v) {
+  const box = el("input", { type: "radio", checked: v === versionOf(question) });
+  box.addEventListener("change", () => {
+    picked.set(question.key + question.tree, lastId(v));
+    draw();
+  });
+  return el("li", {}, el("label", {}, box, ` ${versionText(v)}`));
+}
+
+/** Until the user answers: what was found in each app (`latest`, the guest's `latestFound`),
+ *  the versions there are and who has them, with the posts they may leave out, the last signed
+ *  first; or null. */
 function drawLatest(latest) {
   $("latest").hidden = !latest;
   if (!latest) return;
+  const two = latest.filter((q) => q.versions.length > 1);
   $("latest-none").hidden = latest.length > 0;
-  $("latest-pick").hidden = !latest.some((l) => l.posts.length);
-  $("latest-older").hidden = !latest.some((l) => l.posts.length > postsShown);
-  drawVersions(latest, status.waiting);
-  $("latest-list").replaceChildren(...latest.flatMap((found) => {
-    const { app: of, at, mine, peers, posts, whole } = found;
-    const has = ({ theirs: n, other }) => (other ? "has another version" : n === mine
-      ? "has the same" : n < mine ? "has an older copy" : "has more");
-    const who = peers.map((p) => `${nameOf(p)} ${has(p)}`);
-    const when = at ? timeText(at) : "not here yet", name = APP_NAMES[of] ?? of;
-    const some = whole ? [] : ["some of your posts are not here yet"];
-    return [el("li", {}, [name, when, ...who, ...some].join(" · ")),
-      ...posts.slice(-postsShown).reverse().map((p) => postRow(name, p))];
-  }));
-}
-
-/** A button to restart with each other version of the posts that peers have, and while the one
- *  chosen is `waiting` to come, with the one here. */
-function drawVersions(latest, waiting) {
-  const others = latest.flatMap((l) => l.peers)
-    .filter((p) => p.other && p.peer !== waiting?.peer);
-  const uses = new Map(others.map((p) => [p.peer, `Use ${nameOf(p)}'s version`]));
-  if (waiting) uses.set(null, "Keep the version here");
-  $("latest-two").hidden = !uses.size;
-  $("latest-waiting").hidden = !waiting;
-  $("latest-waiting-for").textContent = waiting ? nameOf(waiting) : "";
-  $("confirm").disabled = !!waiting;
-  $("latest-use").replaceChildren(...[...uses].map(([peer, label]) => {
-    const button = el("button", { className: "small" }, label);
-    button.addEventListener("click", () => run(async () => {
-      app.boot(undefined, (await ask({ op: "use", peer })).note);
-    }));
-    return button;
+  $("latest-pick").hidden = latest.every(isOwn);
+  $("latest-two").hidden = !two.some((q) => !isOwn(q));
+  $("latest-same-key").hidden = !two.some(isOwn);
+  $("latest-older").hidden = !latest.some((q) => versionOf(q).posts.length > postsShown);
+  $("latest-held").hidden = !status.held;
+  $("latest-list").replaceChildren(...latest.flatMap((q) => {
+    const v = versionOf(q), own = isOwn(q);
+    const name = [APP_NAMES[q.app] ?? q.app, ...(q.device ? [`from ${q.device}`] : [])].join(" ");
+    const choose = q.versions.length > 1 && !own ? q.versions.map((x) => versionRow(q, x)) : [];
+    const head = choose.length ? `${name} · two versions` : `${name} · ${versionText(v)}`;
+    return [el("li", { className: "latest-app" }, head), ...choose,
+      ...v.posts.slice(-postsShown).reverse().map((p) => postRow(p, own))];
   }));
 }
 
@@ -207,7 +211,8 @@ function drawFound() {
   const f = chosen.found;
   $("found").hidden = !f;
   if (!f) return;
-  $("found-text").textContent = f.closed ? `Persona ${long(chosen.id)} was closed.`
+  $("found-text").textContent = f.closed
+    ? `Persona ${long(chosen.id)} counts for nothing now: it was closed, or its words leaked.`
     : f.epoch === null
       ? `Nobody linked knows persona ${long(chosen.id)} yet. If it was never used anywhere, use it here. If it was, join a room with someone who has met you on the Network tab, then continue again.`
       : `Found persona ${long(chosen.id)}${f.epoch ? `, on its key ${f.epoch + 1}` : ""}.`;
@@ -259,7 +264,14 @@ $("copies-again").addEventListener("click", () => run(showCopies));
 $("latest-again").addEventListener("click", () => run(refresh));
 $("latest-older").addEventListener("click", () => { postsShown += 50; draw(); });
 $("confirm").addEventListener("click", () => run(async () => {
-  status = await ask({ op: "confirm", leftOut: [...leftOut] });
+  const kept = {};
+  for (const q of status.latest) {
+    kept[q.key] ??= { ids: [], trees: [] };
+    kept[q.key].trees.push(q.tree);
+    const ids = versionOf(q).posts.map((p) => p.id);
+    kept[q.key].ids.push(...ids.filter((id) => !leftOut.has(id)));
+  }
+  status = await ask({ op: "confirm", kept });
   draw();
 }));
 
@@ -275,12 +287,12 @@ async function derive(words, created) {
   return chosen;
 }
 
-/** Ask the shell to restart as the persona's node at `epoch`, with its record as the recovery
- *  key signs it: where it is this one's, with the version of its posts chosen here. */
-async function start(epoch) {
+/** Ask the shell to restart as the persona's node at `epoch`, a key it came by `how` (phrase.js),
+ *  with its record as the recovery key signs it. Where the persona is this browser's already,
+ *  what the browser keeps comes along. */
+async function start(epoch, how) {
   const plan = await PersonaPhrase.plan(chosen.root, epoch, app.keysOf, app.sign);
-  const note = PersonaPhrase.note(plan, !chosen.created);
-  app.boot(plan.seed, chosen.id === status?.id ? concat([note, status.chose]) : note);
+  app.boot(plan.seed, PersonaPhrase.note(plan, how), chosen.id === status?.id);
   notice("The shell asks you to confirm, then the browser restarts as this persona.");
 }
 
@@ -307,7 +319,7 @@ for (const id of ["cancel", "cancel-restore", "cancel-join"]) {
 function startDevice(id) {
   if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("A persona id is 64 hex digits.");
   const note = PersonaPhrase.note({ id: fromHex(id), epoch: ASKS });
-  app.boot(crypto.getRandomValues(new Uint8Array(32)), note);
+  app.boot(crypto.getRandomValues(new Uint8Array(32)), note, id === status?.id);
   notice("The shell asks you to confirm, then the browser restarts and shows a code.");
 }
 $("join").addEventListener("click", () => { chosen = { joining: true }; notice(""); draw(); });
@@ -317,8 +329,7 @@ $("new-key").addEventListener("click", () => run(async () => startDevice(status.
 $("device-place").addEventListener("change", draw);
 $("device-add").addEventListener("click", () => run(async () => {
   const code = $("device-code").value, name = $("device-name").value;
-  const ref = $("device-place").value;
-  await change({ op: "add", code, name, place: ref ? Number(ref) : null });
+  await change({ op: "add", code, name, place: $("device-place").value || null });
   $("device-code").value = $("device-name").value = "";
   notice("It is one of your devices now.");
 }));
@@ -345,9 +356,10 @@ $("close").addEventListener("click", () => run(async () => {
   draw();
 }));
 $("words").addEventListener("input", () => { if (chosen && !chosen.created && chosen.found) { chosen.found = null; draw(); } });
-$("use").addEventListener("click", () => run(() => start(0)));
-$("again").addEventListener("click", () => run(() => start(chosen.found.epoch ?? 0)));
-$("move").addEventListener("click", () => run(() => start(chosen.found.epoch + 1)));
+const { NEW, AGAIN, NEXT } = PersonaPhrase;
+$("use").addEventListener("click", () => run(() => start(0, NEW)));
+$("again").addEventListener("click", () => run(() => start(chosen.found.epoch ?? 0, AGAIN)));
+$("move").addEventListener("click", () => run(() => start(chosen.found.epoch + 1, NEXT)));
 $("copy").addEventListener("click", () => copyText(status.id));
 $("forget").addEventListener("click", () => {
   app.boot(null);

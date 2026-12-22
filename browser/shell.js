@@ -173,15 +173,17 @@ const untoldPeers = new Map();
 // The browser keeps one store in IndexedDB (seedkernel-wasm/fs-idb): the page's own state
 // (`kept`), so its apps, rooms, contacts and relay are there again whenever it starts, and
 // each node's apps' data in a directory of that node's key (`nodeDir`), so a key from a seed
-// starts with nothing of another's. One tab runs the node at a time (`holdNode`).
+// starts with nothing of another's, unless the app that gives it says it goes on from its last
+// (`dir`, that one's directory). One tab runs the node at a time (`holdNode`).
 const SEED_STORE = "shell.seed";
 const OWN_KEY = "shell.identity";
-/** The seed this node boots from, if any: `{ seed, app, note }` in hex. */
+/** The seed this node boots from, if any: `{ seed, app, note, dir? }` in hex. */
 function storedSeed() {
   try {
     const b = JSON.parse(localStorage.getItem(SEED_STORE) ?? "null");
     const fine = b && HEX32_RE.test(b.seed) && typeof b.app === "string" && typeof b.note === "string";
-    if (fine && /^([0-9a-f]{2})*$/.test(b.note)) return b;
+    const dirFine = b?.dir === undefined || HEX32_RE.test(b.dir);
+    if (fine && dirFine && /^([0-9a-f]{2})*$/.test(b.note)) return b;
   } catch {}
   return null;
 }
@@ -196,6 +198,8 @@ function ownKeys() {
   return { publicKey: privateKey.slice(32), privateKey };
 }
 const booted = storedSeed();
+/** Whether this is the browser's first start, whose store is empty as it should be. */
+const firstStart = !booted && localStorage.getItem(OWN_KEY) === null;
 const { publicKey, privateKey } = booted
   ? deriveNodeKey(sodium, fromHex(booted.seed))
   : ownKeys();
@@ -289,18 +293,26 @@ const kept = {
 /** The directory of the node `keyHex`'s files: its apps' data and the bundle freshness marks
  *  beside them (seedkernel `freshnessPathFor`). */
 const nodeDir = (keyHex) => `node.${keyHex}`;
+/** The key whose directory this node's is: its own, or the one it went on from. */
+const homeHex = booted?.dir ?? myPkHex;
+/** When an app that signs with this node's key last lost what it kept, as every app is told
+ *  (app-api.js `contextJson`): it was cleared or removed (`emptyStore`), or the browser dropped
+ *  the store and not the key. Posts signed since could belie those lost. */
+const LOST = `shell.lost.${myPkHex}`;
+let lost = Number(await kept.get(LOST)) || 0;
 // A browser keeps two nodes at most: its own key's, and the one a seed gives. The node that
 // ran before this one, if it was neither, was a seed's since forgotten, and what it kept goes.
 {
   const before = await kept.get("shell.node"), own = localStorage.getItem(OWN_KEY)?.slice(64);
-  if (before && before !== myPkHex && before !== own) {
+  if (before === null && !firstStart) kept.set(LOST, String(lost = Date.now()));
+  if (before && before !== homeHex && before !== own) {
     const dir = nodeDir(before);
     for (const name of files.list(dir).split("\n").filter(Boolean)) {
       files.remove(`${dir}/${name}`);
     }
     files.remove(`${dir}.freshness.json`);
   }
-  kept.set("shell.node", myPkHex);
+  kept.set("shell.node", homeHex);
 }
 
 const from = booted ? `, from a seed ${booted.app} keeps on this device` : "";
@@ -324,7 +336,7 @@ const net = combineChannels(new WsNetwork(), new RtcNetwork());
 // `admit` pins the shell boot bundle by author and app, and otherwise requires a consent
 // (`admitGate`). The transport bundle never goes through it.
 const { shell } = await host.standUp({
-  dir: nodeDir(myPkHex),
+  dir: nodeDir(homeHex),
   files,
   identity: myKeys,
   // Never idle out links: rooms keep members linked, and peers.js redials dropped ones.
@@ -342,6 +354,7 @@ const peers = new Peers({
   shell, identity: myKeys,
   tell: tellPage,
   names: () => askNames(),
+  lost,
   changed: () => followPeers(),
   onRooms: (renamed) => {
     if (renamed) kept.set("shell.rooms", JSON.stringify([...peers.rooms.keys()]));
@@ -1005,7 +1018,14 @@ function renderAppList() {
 /** The bytes an app keeps, from its own files. */
 const storedBytes = ({ guest: { fs } }) => (fs?.list() ?? []).reduce((n, k) => n + Math.max(0, fs.size(k)), 0);
 /** Delete what an app keeps. */
-function emptyStore({ guest: { fs } }) { for (const k of fs?.list() ?? []) fs.delete(k); }
+/** Delete what `rec` keeps. If it signs with this node's key, every app is told (`lost`). */
+function emptyStore({ guest: { fs }, requires }) {
+  for (const k of fs?.list() ?? []) fs.delete(k);
+  if (!requires.includes("identity")) return;
+  peers.lost = Date.now();
+  kept.set(LOST, String(peers.lost));
+  postContext();
+}
 function byteSize(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1 << 20) return `${(n / 1024).toFixed(0)} KB`;
@@ -1089,9 +1109,9 @@ function removeApp(key) {
     if (refused()) return;
     // Uninstall drops the label's slot: its protocol claims and guest realm (§12.5).
     shell.uninstall(key);
+    installedApps.delete(key);
     // What it kept goes with it: the store is the node's apps', not a place apps leave things.
     emptyStore(rec);
-    installedApps.delete(key);
     unmountView(rec);
     if (activeAppKey === key) showNoApp();
     forgetApp(key);
@@ -1264,11 +1284,10 @@ async function tellBooted(rec) {
 
 /** An app asks to restart the browser's node as the one `msg.seed` gives, or, for null, as
  *  the browser's own again. The user decides: the key is who this node is to every peer and
- *  app. With no seed named, the app that gave the one in use changes its note alone, and the
- *  user is not asked. */
+ *  app. With `msg.keep`, the node goes on from the last seed the same app gave, with what the
+ *  apps kept under it. */
 function bootFromSeed(rec, msg) {
-  const same = msg.seed === undefined && booted?.app === rec.key;
-  const seed = same ? fromHex(booted.seed) : msg.seed;
+  const { seed } = msg;
   const note = msg.note instanceof Uint8Array ? msg.note : EMPTY;
   // A boot not done is never silent: the view is told why (`boot-refused`), as the log is.
   const refuse = (why) => {
@@ -1288,10 +1307,11 @@ function bootFromSeed(rec, msg) {
       "from a seed it gives, kept on this device. Peers and apps will know this browser by that key."
     : `${rec.name} asks to restart this browser as its own key, ` +
       "forgetting the seed it gave and what was kept for it.";
-  if (!same && !confirm(asked)) return refuse("you declined");
+  if (!confirm(asked)) return refuse("you declined");
   forgetSeed();
   if (seed) {
     const keep = { seed: toHex(seed), app: rec.key, note: toHex(note) };
+    if (msg.keep === true && booted?.app === rec.key) keep.dir = homeHex;
     localStorage.setItem(SEED_STORE, JSON.stringify(keep));
   }
   void restart();

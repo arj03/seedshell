@@ -21,7 +21,11 @@ async function keeping() {
  *  on a keeper. */
 const keepsAll = async (ctx) => ctx[0] === CIRCLE && (await keeping());
 
-const store = Threadstore.open({
+/** Bodies and images: blobs of a space, served to whoever may read it. */
+const blobs = Blobs.open({ send: sendAs(FORUM, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
+const store = Restore.open({
+  blobs,
+  describe: (post, body) => saysOf(post, body),
   send: sendAs(FORUM, "threadstore"),
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
@@ -29,9 +33,6 @@ const store = Threadstore.open({
   keeps: keepsAll,
   onPush: (peer, ctx, threads) => taken(peer, ctx, threads),
 });
-/** Bodies and images: blobs of a space, served to whoever may read it. */
-const blobs = Blobs.open({ send: sendAs(FORUM, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
-
 /** A circle's members, by context in hex, as of the circles service's version. */
 const circleMembers = new Map();
 /** Whether this node takes `author`'s posts in the space: in a circle, a member's only. */
@@ -181,16 +182,32 @@ async function catchUp(ctx, options = {}) {
   return came;
 }
 
-/** A peer says threads of a space have something new. A keeper takes no room's. */
+/** A peer says threads of a space have something new, or with none named, that its author has
+ *  started over there. A keeper takes no room's. */
 async function taken(peer, ctx, threads) {
   const s = spaceOf(ctx);
-  if (!s || !threads.length || (s.kind === ROOM && (await keeping())) || !(await amIn(ctx))) return null;
-  return (await read(ctx, [peer], threads)) ? { changed: toHex(ctx) } : null;
+  if (!s || (s.kind === ROOM && (await keeping())) || !(await amIn(ctx))) return null;
+  const came = threads.length ? await read(ctx, [peer], threads)
+    : await catchUp(ctx, { peers: [peer] });
+  return came ? { changed: toHex(ctx) } : null;
+}
+
+/** Get back this node's posts, from `peers` too (threadstore/restore.js): where its user has
+ *  answered for them its key starts over, and the members are told. */
+async function getBack(peers = [], all = peers) {
+  for (const ctx of await store.review(peers, all)) {
+    const { id } = await store.names.self(), members = await linkedKeys(ctx);
+    const threads = new Set((await store.posts(id, ctx)).map((p) => toHex(p.thread)));
+    await forget(ctx, id, threads);
+    await fetchBodies(ctx, members, threads);
+    await store.push(members, ctx, []);
+  }
 }
 
 /** Peers newly linked: catch up on the spaces shared with them, the circles they just gave
- *  back among them. */
+ *  back among them, and get back this node's own posts. */
 guest.context = async (_, peers) => {
+  await getBack(peers, context.linked.map(fromHex));
   if (peers.length === 0) return;
   const keeps = await keeping();
   for (const sp of await spaces(true)) {

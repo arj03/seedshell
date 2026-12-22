@@ -20,6 +20,7 @@ import { MemoryFs } from "seedkernel-wasm/fs-memory";
 const source = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const BASE = source("../assembly/guest-lib/base.js");
 const THREADSTORE = source("../assembly/threadstore/threadstore.js");
+const RESTORE = source("../assembly/threadstore/restore.js");
 const BLOBS = source("../assembly/blobstore/blobs.js");
 export const sodium = await loadCrypto();
 export const hex = (b) => Buffer.from(b).toString("hex");
@@ -38,7 +39,7 @@ function drivers(patch) {
     store = store.replace(patch[0], () => patch[1]);
   }
   return new Function("host", "utf8Encode", "utf8Decode", "toHex", "fromHex", "concat", "EMPTY", "netSend",
-    `${BASE}\n${store}\n${BLOBS}\nreturn { Threadstore, Blobs };`);
+    `${BASE}\n${store}\n${RESTORE}\n${BLOBS}\nreturn { Threadstore, Restore, Blobs };`);
 }
 const plain = drivers();
 const later = () => new Promise((r) => setImmediate(r));
@@ -58,11 +59,12 @@ export function network() {
 /** Names as persona answers them for nodes without a recovery phrase: each node is a persona
  *  of its own key, its only key, and any node's key can be looked up, as persona fetches it
  *  from a peer. Here the id is just a hash of the key. */
+const OWN = "0000000000000000";
 const ownKeys = (net) => (self) => {
   const keyOfNode = (n) => n.host.call("identity/hybrid-key", new Uint8Array(0));
   const idOfKey = (key) => sha(Buffer.concat([Buffer.from("persona of a key\0"), key]));
   const keyOf = async (id, ref = null) => {
-    if (ref !== null && ref !== 0) return null;
+    if (ref !== null && ref !== OWN) return null;
     for (const n of net.ever) {
       const key = await keyOfNode(n);
       if (hex(idOfKey(key)) === hex(id)) return { key };
@@ -72,12 +74,11 @@ const ownKeys = (net) => (self) => {
   return {
     async self() {
       const key = await keyOfNode(self);
-      return { id: idOfKey(key), ref: 0, key };
+      return { id: idOfKey(key), ref: OWN, key };
     },
     keyOf,
-    async admit(id, ref) { return ref === 0 && !!(await keyOf(id)); },
-    async after() { return false; },
-    async listed(trees) { return trees; },
+    async admit(id, ref) { return ref === OWN && !!(await keyOf(id)); },
+    async standing(groups) { return groups.map(([, refs]) => refs); },
   };
 };
 
@@ -85,8 +86,8 @@ const ownKeys = (net) => (self) => {
  *  so two nodes of one seed are one author's two devices. `mayRead(self, peer, author,
  *  context)` decides what peers may read of either store, `names` replaces the trivial names,
  *  `patch` ([from, to]) changes threadstore's source, `blobs` are Blobs.open's own options,
- *  and the rest are Threadstore.open's. */
-export function node(net, { name, patch, app = "forum", seed = sha(new TextEncoder().encode(name)), mayRead, names, blobs = {}, ...options } = {}) {
+ *  `restores` opens its store with restore.js, and the rest are Threadstore.open's. */
+export function node(net, { name, patch, app = "forum", seed = sha(new TextEncoder().encode(name)), mayRead, names, blobs = {}, restores = false, ...options } = {}) {
   const kp = sodium.crypto_sign_seed_keypair(seed);
   const store = new MemoryFs();
   const handlers = {
@@ -127,10 +128,14 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
     out.set(answer, 1);
     return out;
   };
-  const { Threadstore, Blobs } = (patch ? drivers(patch) : plain)(host, ...prelude, netSend);
+  const { Threadstore, Restore, Blobs } = (patch ? drivers(patch) : plain)(host, ...prelude, netSend);
   const self = { name, key: kp.publicKey, fs: store, host, Threadstore, Blobs, calls: () => calls, verifies: () => verifies };
   const send = (peer, frame, reply) => netSend(peer, app, frame, reply);
-  self.open = (more = {}) => Threadstore.open({
+  // An app names whose a frame is; here blobstore's are told by a first byte of 0xff.
+  const sendBlobs = (peer, frame, reply) => send(peer, Uint8Array.from([0xff, ...frame]), reply);
+  self.blobs = Blobs.open({ send: sendBlobs, mayRead: mayRead ? (peer, context) => mayRead(self, peer, null, context) : undefined, ...blobs });
+  self.open = (more = {}) => (restores ? Restore : Threadstore).open({
+    blobs: self.blobs, describe: (post, body) => (body ? new TextDecoder().decode(body) : null),
     send,
     mayRead: mayRead ? (peer, author, context) => mayRead(self, peer, author, context) : undefined,
     names: (names ?? ownKeys(net))(self),
@@ -138,9 +143,6 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
     ...more,
   });
   self.store = self.open();
-  // An app names whose a frame is; here blobstore's are told by a first byte of 0xff.
-  const sendBlobs = (peer, frame, reply) => send(peer, Uint8Array.from([0xff, ...frame]), reply);
-  self.blobs = Blobs.open({ send: sendBlobs, mayRead: mayRead ? (peer, context) => mayRead(self, peer, null, context) : undefined, ...blobs });
   /** A peer's frame, as an app answers it: blobstore's request, else threadstore's. */
   self.onFrame = async (peer, frame) => (frame[0] === 0xff
     ? await self.blobs.onFrame(peer, frame.subarray(1)) : await self.store.onFrame(peer, frame));
@@ -156,7 +158,7 @@ export function crashAt(n, dies) {
   for (const op of ["put", "append", "delete"]) {
     const real = n.fs[op].bind(n.fs);
     n.fs[op] = (key, value) => {
-      if (/^forum\.(t|tl|d)\./.test(key) && ++writes >= dies) {
+      if (/^forum\.(old\.\w+\.)?(t|tl|d)\./.test(key) && ++writes >= dies) {
         n.died = true;
         throw new Error("crash");
       }

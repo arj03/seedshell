@@ -78,16 +78,17 @@ kick the knocks it voids, an unban the ban it lifts.
 All are in the circle's thread, each in its writer's lane:
 
 ```
-list     owner only: the circle's name, and the admins it names. The newest counts.
+list     owner only: the circle's name, and the admins it names. Its parent is the list it
+         replaces, and the last of the chain counts.
          [3][name length u8][name utf8][admins u16][id ..][secret 16]
 accept   any member: a knock, carried whole.      [knock]
 kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32 ..]
 ban      the same as a kick
 unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
 
-knock    [2][circle id 32][joiner id 32][ref u32][expires u32][nonce 16][proof 32],
-         then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v2\0" ‖
-         those 121 bytes. Its id is SHA-256 of the 121 bytes. `expires` is Unix seconds, at most
+knock    [3][circle id 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32],
+         then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v3\0" ‖
+         those 125 bytes. Its id is SHA-256 of the 125 bytes. `expires` is Unix seconds, at most
          seven days ahead when signed. `proof` is H("circles-code-v1\0" ‖ secret ‖ joiner
          id). A new knock has a new nonce, so a knock made after a kick is not the knock the
          kick voided.
@@ -160,12 +161,12 @@ In is computed from the owner outward until nothing changes. The admins are memb
 
 ## When a writer rotates
 
-**A rotated writer need do nothing of its own.** Its new node, syncing the circle back, starts a
-tree there under the new key, with every post of the writer's signed again, even with no new
-one (THREADSTORE.md, Keys and trees), and its next post goes in that tree. Once a node knows a
-writer is at a later epoch, it refuses a new tree, post or knock signed at an earlier one. A
-restored writer signs nothing until its user confirms what was found (PERSONA.md, Rotating),
-and what they leave out then, a thief's, no longer counts: someone let in by it is out.
+**A rotated writer signs nothing until its user confirms what was found** (PERSONA.md, The
+cutover). Then its new node starts a tree in the circle under the new key, with the posts they
+kept signed again, even with no new one, and tells the members. What they leave out, a thief's,
+no longer counts: someone let in by it is out. Once a node knows a writer is at a later epoch,
+it refuses a new tree, post or knock signed at an earlier one, the writer's own new node too. An
+owner's new node knows its circle again once its user has confirmed.
 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
 syncs a circle before it writes in it.

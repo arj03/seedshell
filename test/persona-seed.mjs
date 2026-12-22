@@ -26,11 +26,25 @@ export const signWith = (sodium) => async (seed, msg) => {
 };
 
 /** What booting from the phrase at `epoch` takes: the node's identity, and the note the view
- *  keeps with its seed for the persona app. A later epoch is always a restored persona's. */
-export async function bootFrom(sodium, root, epoch, restored = epoch > 0) {
+ *  keeps with its seed for the persona app, which came by the key `how` (phrase.js). */
+export async function bootFrom(sodium, root, epoch, how = epoch ? PersonaPhrase.NEXT : PersonaPhrase.NEW) {
   const plan = await PersonaPhrase.plan(root, epoch, keysWith(sodium), signWith(sodium));
-  const note = PersonaPhrase.note(plan, restored);
+  const note = PersonaPhrase.note(plan, how);
   return { ...plan, identity: deriveNodeKey(sodium, plan.seed), note };
+}
+
+/** What the view's `confirm` says of `latest`, the persona app's, where the user picks a version
+ *  of each question's posts, the first unless `pick` says, and unticks those `leftOut` names,
+ *  by id: by each question's key, the ids kept and the trees shown. */
+export function keeping(latest, leftOut = [], pick = (versions) => versions[0]) {
+  const kept = {};
+  for (const { key, tree, versions } of latest ?? []) {
+    kept[key] ??= { ids: [], trees: [] };
+    kept[key].trees.push(tree);
+    const ids = pick(versions).posts.map((p) => p.id);
+    kept[key].ids.push(...ids.filter((id) => !leftOut.includes(id)));
+  }
+  return kept;
 }
 
 /** What booting as one of the devices of persona `id` takes, from a seed of 32 `fill` bytes. */

@@ -2,8 +2,8 @@
 //
 // A circle is one threadstore thread, whose id is the circle id: the id of the owner's first
 // post. The circle id is the thread's context too, so each writer's lane is signed for that
-// circle alone; a writer whose persona moved to a new key writes on in a new tree, and the
-// posts of all its trees count. A post names its body by hash, and the bodies are blobs
+// circle alone; a writer whose persona moved to a new key writes on in a new tree, which takes
+// the old one's place, and the posts of each of its devices' trees count. A post names its body by hash, and the bodies are blobs
 // (blobstore), fetched after each sync, kept for good for the circle and served to its
 // members. Who is in is a function of every post in every writer's lane, by ranks as Matrix
 // has power levels: the owner, the admins it names, and members. So every node keeps its
@@ -32,10 +32,10 @@
 //   BAN     [target 32][n u16][knock id ..][m u16][target's accept post id ..]
 //   UNBAN   [n u16][knock id ..]                 parent: the ban's link
 // A circle's code is its id and the secret of the owner's newest list. A knock:
-// [2][circle 32][joiner 32][ref u32][expires u32][nonce 16][proof 32], then the joiner's
-// hybrid signature, by the key of theirs `ref` names, over "circles-knock-v2\0" ‖ those 121
-// bytes, `expires` in Unix seconds and the proof H("circles-code-v1\0" ‖ secret ‖ joiner). Its
-// id is SHA-256 of the 121. Under this app's protocol, beside threadstore's and blobstore's
+// [3][circle 32][joiner 32][ref 8][expires u32][nonce 16][proof 32], then the joiner's hybrid
+// signature, by the key of theirs `ref` names, over "circles-knock-v3\0" ‖ those 125 bytes,
+// `expires` in Unix seconds and the proof H("circles-code-v1\0" ‖ secret ‖ joiner). Its id is
+// SHA-256 of the 125. Under this app's protocol, beside threadstore's and blobstore's
 // frames (`peerJson`, base.js), one-way, a knock travels to members as { knock }, and
 // { knocks: [knock id hex] } asks a peer for the knocks it holds for the circles the asker is
 // in, but those named, which it sends as knocks.
@@ -58,19 +58,24 @@
 const CIRCLES = APP.protocols[0];
 const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, UNBAN = 4;
 const OWNER_LIST = 3;
-const KNOCK_BODY = 121, KNOCK_SIG = 3373, ED = 32;
+const KNOCK_BODY = 125, KNOCK_SIG = 3373, ED = 32;
 const KNOCK_TTL = 7 * 24 * 3600;  // seconds
 const MAX_KNOCKS = 32, SECRET = 16;
-const DOMAIN_KNOCK = utf8Encode("circles-knock-v2\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
+const DOMAIN_KNOCK = utf8Encode("circles-knock-v3\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
 const OWNER = 2, ADMIN = 1;
-const store = Threadstore.open({
+const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
+/** What each kind of post says, for its writer to know it by. */
+const SAYS = ["the circle's name, code or admins", "let someone in", "removed someone",
+  "banned someone", "lifted a ban"];
+const store = Restore.open({
+  blobs,
+  describe: ({ kind }) => SAYS[kind] ?? null,
   send: sendAs(CIRCLES, "threadstore"),
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
   keeps: () => true,
   onPush: (peer, ctx) => taken(peer, ctx),
 });
-const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
 // Threadstore keeps under t., tl. and d., blobstore under x., xc. and xu.; beside them:
@@ -170,11 +175,11 @@ async function keepBodies(circle, items) {
 
 /** A knock read, with its id, or null. */
 async function parseKnock(bytes) {
-  if (!bytes || bytes.length !== KNOCK_BODY + KNOCK_SIG || bytes[0] !== 2) return null;
+  if (!bytes || bytes.length !== KNOCK_BODY + KNOCK_SIG || bytes[0] !== 3) return null;
   const body = bytes.subarray(0, KNOCK_BODY);
   return {
     bytes, body, sig: bytes.subarray(KNOCK_BODY), circle: body.slice(1, 33), joiner: body.slice(33, 65),
-    ref: readU32(body, 65), expires: readU32(body, 69), proof: body.slice(89),
+    ref: toHex(body.subarray(65, 73)), expires: readU32(body, 73), proof: body.slice(93),
     id: await sha256([body]),
   };
 }
@@ -198,7 +203,7 @@ async function makeKnock(circle, secret, ttl) {
   const me = await store.names.self();
   const nonce = (await sha256([me.key, circle, utf8Encode(String(Date.now()) + Math.random())])).subarray(0, 16);
   const expires = Math.floor(Date.now() / 1000) + Math.min(ttl, KNOCK_TTL);
-  const body = concat([u8(2), circle, me.id, u32(me.ref), u32(expires), nonce,
+  const body = concat([u8(3), circle, me.id, fromHex(me.ref), u32(expires), nonce,
     await proofOf(secret, me.id)]);
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_KNOCK, body])]);
 }
@@ -247,13 +252,15 @@ async function circleState(circle) {
   if (!owner) return state;
   const o = toHex(owner);
 
-  // What each writer said. Only the owner's newest list names the circle and its admins.
-  const accepts = [], kicks = [], bans = [], unbans = [];
-  let list = null;
+  // What each writer said. Only the owner's newest list names the circle and its admins, and
+  // each names the one it takes the place of.
+  const lists = [], accepts = [], kicks = [], bans = [], unbans = [];
   for (const p of await postsOf(circle)) {
     const by = toHex(p.author);
-    if (p.kind === LIST && by === o) { const l = parseOwnerList(p.body); if (l && (!list || p.time >= list.time)) list = { ...l, time: p.time, link: p.link }; }
-    else if (p.kind === ACCEPT) {
+    if (p.kind === LIST && by === o) {
+      const l = parseOwnerList(p.body);
+      if (l) lists.push({ ...l, id: p.id, parent: p.parent, link: p.link });
+    } else if (p.kind === ACCEPT) {
       const k = await parseKnock(p.body);
       if (k && equal(k.circle, circle)) accepts.push({ by, post: toHex(p.id), k, joiner: toHex(k.joiner), knock: toHex(k.id) });
     } else if (p.kind === KICK) {
@@ -268,7 +275,7 @@ async function circleState(circle) {
       unbans.push({ by, ban: toHex(p.parent.author) + toHex(p.parent.id), knocks: new Set(knocks.map(toHex)) });
     }
   }
-  state.lists = list;
+  const list = state.lists = Threadstore.newest(lists);
   state.secret = list ? list.secret : null;
   state.name = list ? list.name : "";
   state.named = list ? list.admins.map(toHex) : [];
@@ -356,8 +363,9 @@ async function keysOf(circle) {
       }
       if (await a.answer) keys = await store.names.keys(m.id);
     }
-    const peersOf = (current) => keys.filter((k) => k.current === current)
-      .map((k) => toHex(k.key.subarray(0, 32)));
+    // A key may be there twice, once in the place of a device it retired.
+    const peersOf = (current) => [...new Set(keys.filter((k) => k.current === current)
+      .map((k) => toHex(k.key.subarray(0, 32))))];
     out.push({ ...m, keys: peersOf(true), retired: peersOf(false) });
   }
   return out;
@@ -378,8 +386,8 @@ async function endsHeld(circle) {
 }
 
 /** The circles `peer` lets this node read (threadstore's `list`), by hex, each with whether
- *  the peer holds more of it than this node: a log or lane that goes further, one not held
- *  here, or another history. */
+ *  the peer holds more of it than this node: a log or lane that goes further, or one not held
+ *  here. */
 async function listedBy(peer) {
   const out = new Map(), held = new Map();
   for (const l of await store.list(peer, null).catch(() => [])) {
@@ -388,7 +396,7 @@ async function listedBy(peer) {
     if (!held.has(h)) held.set(h, await endsHeld(l.context));
     const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
     // A tree not held is more, though empty: a new key's that started over with nothing.
-    out.set(h, !!out.get(h) || !!l.other || l.end > (held.get(h).get(at) ?? -1));
+    out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? -1));
   }
   return out;
 }
@@ -403,8 +411,7 @@ async function sync(peers, only = null) {
     const of = only ? new Map([[toHex(only), true]]) : await listedBy(p);
     for (const [h, more] of of) {
       const circle = fromHex(h);
-      // With nothing more to take, no peer is asked, but a new key still starts over.
-      const came = (await store.sync(more ? [p] : [], circle, "all")).changed.length > 0;
+      const came = more && (await store.sync([p], circle, "all")).changed.length > 0;
       const bodies = await fetchBodies(circle, [p]);
       if (!came && !bodies) continue;
       moved = true;
@@ -413,6 +420,19 @@ async function sync(peers, only = null) {
   }
   if (moved) changed();
   return moved;
+}
+
+/** Get back this node's posts, from `peers` too (threadstore/restore.js): where its user has
+ *  answered for them its key starts over, a circle of its own is known again by them, and the
+ *  members are told. */
+async function getBack(peers = [], all = peers) {
+  for (const circle of await store.review(peers, all)) {
+    changed();
+    if (!circles.has(toHex(circle))) await adopt(circle);
+    await fetchBodies(circle, linked());
+    changed();
+    await tell(circle);
+  }
 }
 
 /** A circle not known here, whose lanes are held: its owner is the writer with a post whose
@@ -510,10 +530,11 @@ async function askKnocks(peers) {
   await Promise.all(peers.map((p) => sendKnocksAsk(p, held).catch(() => {})));
 }
 
-/** This node's own knock on circle `h`, while it is fresh; dropped once it expires. */
+/** This node's own knock on circle `h`, while it is fresh; dropped once it expires, or its key
+ *  counts no more. */
 async function waiting(h) {
   const k = await parseKnock(await fs.get("j." + h));
-  if (k && fresh(k)) return k;
+  if (k && fresh(k) && (await store.names.admit(k.joiner, k.ref)) !== false) return k;
   await fs.delete("j." + h);
   return null;
 }
@@ -701,6 +722,7 @@ const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
 /** A change the view asks for, or a catch-up; `state` is neither. */
 async function act(ask) {
   await loadIndex();
+  await getBack();
   const known = () => {
     if (!isId(ask.circle) || !circles.has(ask.circle)) throw new Error("circles: not a circle this node knows");
     return fromHex(ask.circle);
@@ -725,6 +747,7 @@ async function act(ask) {
     // `keep` is a keeper's call, made by its script: the same catch-up, from every linked peer.
     await knockAt(linked());                  // again, as one sent before may have been lost
     await sync(linked());
+    await getBack(linked());
     await askKnocks(linked());
   }
 }
@@ -738,14 +761,16 @@ guest.view = async (request) => (request.op === "profiles"
 guest.defer = true;
 
 /** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
- *  node is in and it does not know, catch up on every circle from them, and ask them for the
- *  knocks they hold. A key no peer knew is asked again, of them too. */
+ *  node is in and it does not know, catch up on every circle from them, get back this node's own
+ *  posts, and ask them for the knocks they hold. A key no peer knew is asked again, of them
+ *  too. */
 async function catchUp(met) {
   await loadIndex();
-  if (met.length === 0) return;
+  if (met.length === 0) return await getBack([], linked());
   asking.clear();
   await knockAt(met);
   await sync(met);
+  await getBack(met, linked());
   await askKnocks(met);
 }
 /** The last catch-up, which the service's `caughtUp` waits for. */
@@ -780,6 +805,7 @@ async function onApp(app, body) {
     await namesChecked();
     return toJson(version);
   }
+  if (ask.op === "circles" || ask.op === "members") await getBack();
   const me = toHex((await store.names.self()).id);
   if (ask.op === "circles") {
     if (ask.caughtUp) await catchingUp;

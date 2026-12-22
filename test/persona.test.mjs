@@ -12,7 +12,7 @@ import { deriveNodeKey } from "seedkernel-wasm/subkeys";
 
 import { sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
 import { toJson, fromJson } from "../browser/bytes.js";
-import { PersonaPhrase as P, keysWith, signWith, bootFrom, deviceOf } from "./persona-seed.mjs";
+import { PersonaPhrase as P, keysWith, signWith, bootFrom, deviceOf, keeping } from "./persona-seed.mjs";
 
 const hex = (b) => Buffer.from(b).toString("hex");
 const text = (b) => new TextDecoder().decode(b);
@@ -24,8 +24,8 @@ const persona = await appBundle("persona");
 /** An app that asks the persona service, as threadstore's names do: op `ask` hands its bytes on. */
 const probe = probeOf("persona");
 
-const personaNode = async (name, root, epoch, restored) =>
-  await nodeOf(name, root ? await bootFrom(sodium, root, epoch, restored) : null);
+const personaNode = async (name, root, epoch, how) =>
+  await nodeOf(name, root ? await bootFrom(sodium, root, epoch, how) : null);
 async function nodeOf(name, boot) {
   const n = await standUp(name, boot ? { identity: boot.identity } : {});
   n.booted = rendered(await n.install(persona, { note: boot?.note }));
@@ -45,13 +45,17 @@ const rendered = (r) => {
 const boot = async (n, note) => rendered(await n.op("persona", "boot", note));
 /** A call of the persona service, as threadstore's names make it: JSON, keys and ids in hex. */
 const ask = async (n, request) => fromJson(await n.op("probe", "ask", toJson(request)));
-const keyOf = async (n, id, epoch = null) => {
-  const k = await ask(n, { op: "keyOf", id: hex(id), ref: epoch });
-  return k ? { epoch: k.ref, ed: hex(k.key.subarray(0, 32)) } : null;
+/** A key's `ref`, given a main one's by its epoch. */
+const refOf = (ref) => (typeof ref === "number" ? ref.toString(16).padStart(16, "0") : ref);
+const keyOf = async (n, id, ref = null) => {
+  const k = await ask(n, { op: "keyOf", id: hex(id), ref: refOf(ref) });
+  return k ? { epoch: parseInt(k.ref, 16), ed: hex(k.key.subarray(0, 32)) } : null;
 };
-const selfOf = (n) => ask(n, { op: "self" });
 const idOf = (n, key) => ask(n, { op: "idOf", peer: hex(key) });
-const admit = (n, id, ref) => ask(n, { op: "admit", id: hex(id), ref });
+const admit = (n, id, ref) => ask(n, { op: "admit", id: hex(id), ref: refOf(ref) });
+/** The user says the posts shown are their latest, but for those `leftOut` names, by id. */
+const confirm = async (n, leftOut) =>
+  await act(n, { op: "confirm", kept: keeping((await status(n)).latest, leftOut) });
 
 const phraseOf = (fill) => P.newPhrase(new Uint8Array(16).fill(fill));
 const rootOf = async (fill) => await P.root(await phraseOf(fill), ROUNDS);
@@ -124,7 +128,7 @@ test("a node booted from no phrase is a persona of its own key; a key two person
   await plain.context();
   await asker.context();
   const got = await ask(asker, { op: "fetch", peer: plain.me });
-  assert.deepEqual([got.ref, hex(got.key.subarray(0, 32))], [0, plain.me]);
+  assert.deepEqual([got.ref, hex(got.key.subarray(0, 32))], [refOf(0), plain.me]);
   const id = await idOf(asker, plain.key);
   assert.ok(id, "the peer's persona, of its own key");
   assert.deepEqual(await keyOf(asker, Buffer.from(id, "hex")), { epoch: 0, ed: plain.me });
@@ -225,14 +229,15 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
   await fresh.context();
   assert.equal((await status(fresh)).state, "current");
   // It signs nothing until its user, shown what was found and who has the same, confirms it.
-  const { profile, latest: [found] } = await status(fresh);
-  assert.deepEqual([profile.nick, profile.ref, found.app], ["mallory", 0, "persona"]);
-  assert.deepEqual([found.posts.length, found.whole], [3, true]);
-  assert.deepEqual(found.peers, [{ peer: b.me, nick: "bob", theirs: found.mine, other: false }]);
+  const { profile, latest: [{ app, versions: [found, ...others] }] } = await status(fresh);
+  assert.deepEqual([profile.nick, profile.ref, app], ["mallory", refOf(0), "persona"]);
+  assert.deepEqual([found.whole, others], [true, []]);
+  assert.deepEqual(found.posts.map((p) => p.text), ["nick: ann", "nick: annie", "nick: mallory"]);
+  assert.deepEqual(found.peers, [{ peer: b.me, same: true, nick: "bob" }]);
   assert.match((await setProfile(fresh, "too soon")).error, /confirm your latest posts/);
-  const confirmed = fromJson(await fresh.ui("persona", toJson({ op: "confirm", leftOut: [found.posts[2].id] })));
-  assert.deepEqual([confirmed.ok, confirmed.latest], [true, null]);
-  await until(async () => (await status(fresh)).profile?.ref === 1, 8000, "the profile signed again at epoch 1");
+  const confirmed = await confirm(fresh, [found.posts[2].id]);
+  assert.equal(confirmed.latest, null);
+  assert.equal(confirmed.profile.ref, refOf(1), "the profile signed again at epoch 1");
   assert.equal((await status(fresh)).profile.nick, "annie");
   await until(async () => (await names(b))[fresh.me] === "annie", 8000, "the peer names the new key");
   assert.equal((await names(b))[a.me], undefined, "and not the retired one");
@@ -242,13 +247,29 @@ test("a persona's nick and picture: signed by its key, kept by peers, and back a
 test("only a persona restored from its phrase waits to be confirmed, and once", async () => {
   const root = await rootOf(10);
   assert.equal((await status(await personaNode("made", root, 0))).latest, null);
-  const again = await personaNode("restored", root, 0, true);
+  const again = await personaNode("restored", root, 0, P.AGAIN);
   assert.deepEqual((await status(again)).latest, []);
-  assert.ok((await selfOf(again)).held, "which the apps hear with its key");
-  await again.ui("persona", toJson({ op: "confirm" }));
+  assert.equal((await ask(again, { op: "mine" })).held, true, "which the apps hear");
+  await confirm(again);
   await boot(again, again.boot.note);
   assert.equal((await status(again)).latest, null);
-  assert.equal((await selfOf(again)).held, null);
+  assert.equal((await ask(again, { op: "mine" })).held, false);
+
+  // Where the browser loses what an app that signs kept, any persona waits so, and once.
+  const made = await personaNode("made once", null, 0);
+  await made.context({ lost: 5 });
+  assert.match((await setProfile(made, "too soon")).error, /confirm your latest posts/);
+  await confirm(made);
+  await made.context({ lost: 5 });
+  // An app that was still looking says what it found of this key's own posts, and it is not
+  // asked of again.
+  const versions = [{ posts: [], peers: [], whole: true, here: false }];
+  const late = [{ context: "00", place: refOf(0), tree: refOf(0), versions }];
+  await ask(made, { op: "found", app: "forum", questions: late });
+  assert.equal((await status(made)).latest, null);
+  assert.equal((await setProfile(made, "ann")).ok, true);
+  await made.context({ lost: 6 });
+  assert.equal((await ask(made, { op: "mine" })).held, true);
 });
 
 test("a profile a peer offers of a stranger is kept only once an app asks for it", async () => {
@@ -364,13 +385,32 @@ test("a persona's other device: listed by the code it shows, it writes as the pe
   const nick = async () => (await names(bob))[laptop.me];
   await until(async () => (await nick()) === "phoney", 8000, "the phone's nick");
   const { devices: [retired] } = await act(laptop, { op: "retire", ref });
-  assert.deepEqual([retired.ref, retired.retired], [ref, true]);
+  assert.deepEqual([retired.name, retired.retired], ["phone", true]);
   await knows(bob, phone, null, "bob hears that it is retired");
   assert.equal(await admit(bob, id, ref), false);
   assert.equal((await keyOf(bob, id, ref))?.ed, phone.me, "still listed");
   assert.equal(await nick(), "phoney");
   assert.match((await setProfile(phone, "late")).error, /does not hold a key/);
   assert.equal((await status(phone)).state, "rotated");
+
+  // The laptop is asked which of the phone's posts are its user's, may write meanwhile, and
+  // signs those kept: a newcomer, who takes nothing of the phone's, has them from the laptop.
+  const { held, latest: [question] } = await status(laptop);
+  const { app, device, versions: [{ posts }] } = question;
+  assert.deepEqual([held, app, device], [false, "persona", "phone"]);
+  assert.deepEqual(posts.map((p) => p.text), ["nick: annie", "nick: phoney"]);
+  assert.equal((await confirm(laptop)).latest, null);
+  const eve = await personaNode("eve", null, 0);
+  await meet(eve, laptop);
+  await until(async () => (await names(eve))[laptop.me] === "phoney", 8000, "eve has the nick");
+
+  // Once the main key moves on, the old one is nobody, in the phone's place too.
+  const [{ ref: place }] = (await status(laptop)).devices;
+  assert.equal(await admit(bob, id, place), true);
+  const fresh = await personaNode("fresh", await rootOf(21), 1);
+  await meet(fresh, bob);
+  await knows(bob, fresh, hex(id), "bob hears of the move");
+  assert.deepEqual([await idOf(bob, laptop.key), await admit(bob, id, place)], [null, false]);
 });
 
 test("a stolen device: retired at once, then undone by a new key in its place", async () => {
@@ -396,18 +436,19 @@ test("a stolen device: retired at once, then undone by a new key in its place", 
   await link(next, laptop);
   await link(next, bob);
   for (const n of [next, laptop, bob]) await n.context();
-  const { devices } = await list(laptop, next, "ignored", old.ref);
+  const [{ ref: place }] = (await status(laptop)).devices;
+  const { devices } = await list(laptop, next, "ignored", place);
   const listing = devices.map((d) => [d.name, d.key, d.retired]);
   assert.deepEqual(listing, [["phone", next.me, false]], "retired no more");
   await knows(bob, next, hex(id), "bob hears of the new key");
   assert.equal(await admit(bob, id, old.ref), false);
   assert.equal(await admit(bob, id, devices[0].ref), true);
   // The new phone is asked which posts are its user's, and the laptop is not.
-  const posts = async () => (await status(next)).latest?.[0]?.posts ?? [];
+  const posts = async () => (await status(next)).latest?.[0]?.versions[0].posts ?? [];
   await until(async () => (await posts()).length === 2, 8000, "both posts");
   assert.match((await setProfile(next, "soon")).error, /confirm your latest posts/);
-  assert.equal((await selfOf(laptop)).held, null);
-  await act(next, { op: "confirm", leftOut: [(await posts())[1].id] });
+  assert.equal((await status(laptop)).held, false);
+  await confirm(next, [(await posts())[1].id]);
   await until(async () => (await names(bob))[next.me] === "ann", 8000, "the nick is hers again");
   assert.equal((await names(bob))[laptop.me], "ann");
 });
@@ -434,9 +475,10 @@ test("an attacker with the main key: what it does to the list goes with its post
   await link(fresh, bob);
   await fresh.context();
   await bob.context();
-  const { latest: [found], state } = await status(fresh);
-  assert.deepEqual([state, found.posts.map((p) => p.list)], ["current", [true, true]]);
-  const { devices } = await act(fresh, { op: "confirm", leftOut: [found.posts[1].id] });
+  const { latest: [{ versions: [found] }], state } = await status(fresh);
+  assert.equal(state, "current");
+  assert.deepEqual(found.posts.map((p) => p.text), ["your devices: phone", "your devices: phone"]);
+  const { devices } = await confirm(fresh, [found.posts[1].id]);
   assert.deepEqual(devices.map((d) => [d.name, d.key]), [["phone", phone.me]]);
   await knows(bob, phone, hex(id), "the phone counts again");
   for (const n of [theirs, laptop]) assert.equal(await idOf(bob, n.key), null, n.name);
@@ -496,7 +538,7 @@ test("another record at the owner's step is shown, and the owner decides to clos
   const seed = new Uint8Array(32).fill(77), [key] = await keysWith(sodium)([seed]);
   const body = P.recordBody(1, id, key);
   const record = cat(body, await signWith(sodium)(seedR, cat(RECORD, body)));
-  const note = P.note({ id, epoch: 1, record }, true);
+  const note = P.note({ id, epoch: 1, record }, P.NEXT);
   const theirs = await nodeOf("theirs", { identity: deriveNodeKey(sodium, seed), note });
   await meet(laptop, bob, theirs);
   await knows(bob, theirs, hex(id), "bob follows the attacker");
@@ -510,6 +552,122 @@ test("another record at the owner's step is shown, and the owner decides to clos
   const { record: close } = await P.plan(root, 2, keysWith(sodium), signWith(sodium), true);
   await act(fresh, { op: "close", record: close });
   await knows(bob, theirs, null, "the attacker's key is nobody");
+});
+
+test("what ends a persona reaches who was not there: a close, and the proof of a fork", async () => {
+  // Carol hears of a close from Bob, whom she links to later, and Dan from Carol, linked then.
+  const root = await rootOf(28), laptop = await personaNode("laptop", root, 0), id = laptop.boot.id;
+  const others = ["bob", "carol", "dan"].map((name) => personaNode(name, null, 0));
+  const [bob, carol, dan] = await Promise.all(others);
+  await meet(laptop, bob);
+  for (const n of [carol, dan]) {
+    await link(laptop, n);
+    await n.context();
+  }
+  await meet(carol, dan);
+  const closer = await personaNode("closer", null, 0);
+  await meet(closer, bob);
+  await act(closer, { op: "find", id: hex(id) });
+  const { record } = await P.plan(root, 1, keysWith(sodium), signWith(sodium), true);
+  await act(closer, { op: "close", record });
+  await knows(bob, laptop, null, "bob hears of it");
+  assert.equal(await idOf(carol, laptop.key), hex(id));
+  await link(bob, carol);
+  await carol.context();
+  for (const n of [carol, dan]) await knows(n, laptop, null, `${n.name} hears of it`);
+
+  // The phrase's holders make two moves. Whoever has either learns of both from one who does,
+  // and a newcomer is told that none of its keys count, the first one least of all.
+  const second = await rootOf(29), ann = await personaNode("ann", second, 0);
+  const seedR = createHash("sha256").update("persona-recovery-v1\0").update(second).digest();
+  const seed = new Uint8Array(32).fill(78), [key] = await keysWith(sodium)([seed]);
+  const body = P.recordBody(1, ann.boot.id, key);
+  const forged = cat(body, await signWith(sodium)(seedR, cat(RECORD, body)));
+  const theirs = await nodeOf("theirs", { identity: deriveNodeKey(sodium, seed),
+    note: P.note({ id: ann.boot.id, epoch: 1, record: forged }, P.NEXT) });
+  const [one, two, late] = await Promise.all(["one", "two", "late"].map((n) => personaNode(n, null, 0)));
+  const fresh = await personaNode("fresh", second, 1);
+  // The two know her by two devices, as what one hears it tells whoever else is linked.
+  await meet(ann, one);
+  await meet(await personaNode("ann too", second, 0), two);
+  await meet(one, theirs);
+  await meet(two, fresh);
+  await knows(one, theirs, hex(ann.boot.id), "one has a move");
+  await knows(two, fresh, hex(ann.boot.id), "and two the other");
+  await meet(one, two);
+  for (const n of [one, two]) {
+    for (const key of [theirs, fresh, ann]) await knows(n, key, null, `${n.name} has both`);
+  }
+  await meet(late, one);
+  await ask(late, { op: "fetch", id: hex(ann.boot.id), ref: refOf(0), peer: one.me });
+  assert.equal(await admit(late, ann.boot.id, 0), false);
+  assert.equal((await keyOf(late, ann.boot.id, 0))?.ed, ann.me, "what it signed still checks");
+  // So does one who followed the persona past there, from one who knew of both already.
+  const far = await personaNode("far", null, 0);
+  let last = null;
+  for (const epoch of [0, 1, 2]) {
+    last = await personaNode(`ann at ${epoch}`, second, epoch);
+    await meet(last, far);
+  }
+  await knows(far, last, hex(ann.boot.id), "far has a third key");
+  await meet(far, one);
+  await knows(far, last, null, "far hears of the two moves");
+});
+
+test("a move another device made too is said to be, and one signed again by its own is not", async () => {
+  const root = await rootOf(30), first = await personaNode("first", root, 0);
+  const [bob, carol] = [await personaNode("bob", null, 0), await personaNode("carol", null, 0)];
+  await meet(await personaNode("first too", root, 0), bob);
+  await meet(first, carol);
+  // A thief has the next key, and only Carol knows that it was used.
+  const stolen = await personaNode("stolen", root, 1);
+  await meet(stolen, carol);
+  await knows(carol, stolen, hex(first.boot.id), "carol hears of the move");
+  const mine = await personaNode("mine", root, 1);
+  await meet(mine, bob);
+  const s = await status(mine);
+  assert.deepEqual([s.state, s.why ?? null], ["current", null]);
+  await meet(mine, carol);
+  const why = async () => (await status(mine)).why ?? "";
+  await until(async () => /another device made this move/.test(await why()), 8000, "it is told");
+  await boot(mine, mine.boot.note);
+  assert.match(await why(), /another device made this move/, "and still, after a restart");
+  // Used again on purpose, the same key is no surprise.
+  const again = await personaNode("again", root, 1, P.AGAIN);
+  await meet(again, bob);
+  await meet(again, carol);
+  assert.equal((await status(again)).why ?? null, null);
+});
+
+test("a retired device adds nothing to its persona's others, and its nick can be replaced", async () => {
+  const laptop = await personaNode("laptop", await rootOf(31), 0), id = laptop.boot.id;
+  // The phone's clock is ten years ahead, and its thief's persona app ignores the list.
+  const ahead = ["now = () => Date.now(), maxAnswer", "now = () => Date.now() + 3e11, maxAnswer"];
+  const stubborn = ["!ended(log) && i === of.length - 1 &&", "!ended(log) &&"];
+  const [wrong, thiefs] = [await deviceNode("wrong", id, 71), await deviceNode("thiefs", id, 72)];
+  const bob = await personaNode("bob", null, 0);
+  await wrong.install(await appBundle("persona", { patch: ahead }), { note: wrong.boot.note });
+  await meet(laptop, wrong, thiefs, bob);
+  const { devices: [clock] } = await list(laptop, wrong, "clock");
+  await listed(wrong);
+  await setProfile(wrong, "mallory");
+  const nick = async () => (await names(bob))[laptop.me];
+  await until(async () => (await nick()) === "mallory", 8000, "a nick from the future");
+  await act(laptop, { op: "retire", ref: clock.ref });
+  assert.equal((await setProfile(laptop, "ann")).profile.nick, "ann");
+  await until(async () => (await nick()) === "ann", 8000, "the laptop's");
+
+  // Retired before it wrote any, the phone's posts are nobody's, on her laptop too.
+  const { devices } = await list(laptop, thiefs, "phone");
+  await listed(thiefs);
+  await thiefs.install(await appBundle("persona", { patch: stubborn }), { note: thiefs.boot.note });
+  await thiefs.context();
+  await act(laptop, { op: "retire", ref: devices[1].ref });
+  await knows(bob, thiefs, null, "bob hears");
+  assert.equal((await setProfile(thiefs, "eve")).ok, true);
+  // Each asks the thief's node whose it is, and takes what it has of the profiles.
+  for (const n of [laptop, bob]) await ask(n, { op: "fetch", peer: thiefs.me });
+  assert.deepEqual([(await names(laptop))[laptop.me], await nick()], ["ann", "ann"]);
 });
 
 test("a key whose holder did not ask, put on a list, is nobody's device", async () => {
@@ -528,9 +686,9 @@ test("a key whose holder did not ask, put on a list, is nobody's device", async 
   const device = await deviceNode("device", id, 61);
   await link(main, device);
   for (const n of [main, device]) await n.context();
+  const version = () => ask(bob, { op: "version" }), before = await version();
   await list(main, device, "mine");
-  const taken = async () => (await ask(bob, { op: "devices" }))[hex(id)];
-  await until(taken, 8000, "bob has the list");
-  assert.deepEqual(await taken(), [], "and takes none of it");
+  await until(async () => (await version()) !== before, 8000, "bob has the list");
+  assert.equal((await ask(bob, { op: "keys", id: hex(id) })).length, 1, "and takes none of it");
   assert.equal(await idOf(bob, victim.key), was, "the victim is who it was");
 });

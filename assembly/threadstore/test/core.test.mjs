@@ -246,130 +246,135 @@ test("a sync ends with all it asked for, where another took the log meanwhile", 
 
 // ---- keys -------------------------------------------------------------------------------------
 
-// Three names for keys. Their numbers say nothing: only `after` says which is after which.
-const FIRST = 7, LATER = 3, LAST = 5;
+/** A key's name, as threadstore has it. */
+const refOf = (n) => n.toString(16).padStart(16, "0");
 
-/** One author, `P`, who signs with whichever key a node is given, and the order of the keys:
- *  all threadstore is told of them. */
-function keyed() {
-  const P = sha(enc("an author")), keys = new Map(), order = [FIRST, LATER, LAST], selves = new Map();
-  const named = (ref) => ({ ref, key: keys.get(ref) });
-  const names = (node) => ({
-    async self() { return selves.get(node); },
-    async keyOf(id, ref = null) {
-      const k = ref ?? order.findLast((r) => keys.has(r));
-      return hex(id) === hex(P) && keys.has(k) ? named(k) : null;
+/** One author, `P`, whose `lines` are the keys of each of their devices by number, in order: a
+ *  key takes the place of those before it on its line. A node signs with the first key `become`
+ *  gives it, and answers for the others. A key `gone` is the author's no more. */
+function author(lines) {
+  const P = sha(enc("an author")), keys = new Map(), nodes = new Map(), gone = new Set();
+  const num = (ref) => parseInt(ref, 16), held = (n) => keys.has(n) && !gone.has(n);
+  const lineOf = (n) => lines.find((l) => l.includes(n)) ?? [];
+  const names = (self) => ({
+    async self() {
+      const [n] = nodes.get(self)?.has ?? [];
+      return n === undefined ? n : { id: P, ref: refOf(n), key: keys.get(n) };
     },
-    async admit(id, ref) {
-      return hex(id) === hex(P) && keys.has(ref) && ref === order.findLast((r) => keys.has(r));
+    async keyOf(id, ref) { return held(num(ref)) ? { key: keys.get(num(ref)) } : null; },
+    async admit(id, ref) { return lineOf(num(ref)).findLast(held) === num(ref); },
+    async standing(groups) {
+      const took = (a, b) => lineOf(a).indexOf(a) > lineOf(a).indexOf(b) && lineOf(a).includes(b);
+      return groups.map(([, refs]) => refs.filter((r) =>
+        held(num(r)) && !refs.some((x) => held(num(x)) && took(num(x), num(r)))));
     },
-    async after(id, a, b) { return order.indexOf(a) > order.indexOf(b); },
-    async listed(trees) { return trees; },
+    async mine() {
+      const { has, held: may } = nodes.get(self) ?? {};
+      if (!has) return null;
+      const after = (n) => lineOf(n).slice(0, lineOf(n).indexOf(n)).filter(held).map(refOf);
+      const places = has.map((n) => ({ ref: refOf(n), after: after(n) }));
+      return { id: P, held: !!may, why: "not yet", places };
+    },
+    async kept(context, ref) { return nodes.get(self).kept[`${context}.${ref}`] ?? null; },
+    async found(questions) { nodes.get(self).asked = questions; },
   });
-  const become = async (n, ref) => {
-    keys.set(ref, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
-    selves.set(n, { id: P, ...named(ref) });
+  const become = async (n, ...has) => {
+    for (const k of has) keys.set(k, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
+    nodes.set(n, { has, held: false, kept: {}, asked: [] });
+    return nodes.get(n);
   };
-  return { P, names, become };
+  /** `n` meets `peers`, and its author answers what it asks: each tree's first version, or the
+   *  one `pick` takes, but for the posts `drop` says, by number. */
+  const back = async (n, peers, { pick = (v) => v[0], drop = [] } = {}) => {
+    const me = nodes.get(n);
+    await n.store.review(peers.map((p) => p.key));
+    for (const { context, place, tree, versions } of me.asked) {
+      const answer = me.kept[`${context}.${place}`] ??= { ids: [], trees: [] };
+      const ids = pick(versions).posts.map((p) => p.id);
+      answer.trees.push(tree);
+      answer.ids.push(...ids.filter((id, i) => !drop.includes(i)));
+    }
+    me.held = false;
+    await n.store.review();
+  };
+  const shown = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
+  return { P, names, become, back, shown, gone };
 }
+/** The author's nodes on one line of keys, 1 to 3, and a maker of them. */
+function moving(lines = [[1, 2, 3]]) {
+  const net = network(), who = author(lines);
+  const make = (name, seed = name, more = {}) =>
+    node(net, { name, seed: sha(enc(seed)), names: who.names, restores: true,
+      describe: textOf, ...more });
+  return { net, make, ...who };
+}
+const refsIn = async (n) => (await n.store.logs(CTX)).map((l) => parseInt(l.ref, 16)).sort();
+const copiesOn = (n) => n.fs.list("forum.old.").length;
+/** Sync `n` from `from`, whatever it refuses. */
+const take = (n, from, what = "all") => n.store.sync([from.key], CTX, what);
 
 test("a new key's tree has the old key's posts, signed again, and the old tree counts no more", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, next, reader] = ["old device", "new device", "reader"].map((name) => node(net, { name, names }));
-  await become(old, FIRST);
+  const { P, make, become, back, shown } = moving();
+  const [old, next, reader, late] = ["old", "next", "reader", "late"].map((n) => make(n));
+  await become(old, 1);
   const T = await thread(old, "T");
-  await sync(reader, old, [T]);
-  await become(next, LATER);
-  await sync(next, old, [T]);
-  await say(next, T, "T 2");
-  await sync(reader, next, [T]);
-  assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2"]);
-  assert.deepEqual((await reader.store.lanes(CTX)).map((l) => [l.ref, l.count]), [[LATER, 2]]);
-});
-
-test("the old key adds nothing once the new one has started over, for a new reader too", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, next, reader] = ["old device", "new device", "reader"].map((name) => node(net, { name, names }));
-  await become(old, FIRST);
-  const T = await thread(old, "T");
-  await sync(reader, old, [T]);
-  await become(next, LATER);
-  await sync(next, old, [T]);
-  await say(next, T, "T 2");
-  await sync(reader, next, [T]);
-  // The old key goes on writing, as a thief with it would.
-  await say(old, T, "from the old key");
-  await sync(reader, old, [T]);
-  assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2"]);
-  // A reader new to both knows the later key is current, so it refuses the old key's tree,
-  // and has its posts from the later key's.
-  const late = node(net, { name: "late", names });
-  const early = await late.store.sync([old.key], CTX, [T]);
-  assert.match(early.faults[0]?.why ?? "", /retired key/);
-  assert.deepEqual(await texts(late, P, T), []);
-  await sync(late, next, [T]);
-  assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
-  await say(old, T, "and more");
-  await sync(late, old, [T]);
-  assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
-});
-
-test("a new key starts over as it syncs its posts back, so a reader new to both takes them", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, next, late] = ["old device", "new device", "late"].map((name) => node(net, { name, names }));
-  await become(old, FIRST);
-  const T = await thread(old, "T", 2);
-  // The new device writes nothing, but its sync signs the old posts again.
-  await become(next, LATER);
-  await sync(next, old, [T]);
+  await sync(reader, old, "all");
+  await become(next, 2);
+  await back(next, [old]);
+  assert.equal(copiesOn(next), 0, "and the copies are gone");
+  // It has written nothing yet, and a reader new to both has it all from the new key.
   await sync(late, next, "all");
-  assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
+  assert.deepEqual(await shown(late), ["T 1"]);
+  await say(next, T, "T 2");
+  await sync(reader, next, "all");
+  assert.deepEqual([await shown(reader), await refsIn(reader)], [["T 1", "T 2"], [2]]);
+  // The old key goes on writing, as a thief with it would: nobody takes it, the author's own
+  // new device least of all.
+  await say(old, T, "from the old key");
+  for (const n of [reader, late, next]) {
+    await take(n, old);
+    assert.deepEqual(await texts(n, P, T), n === late ? ["T 1"] : ["T 1", "T 2"], n.name);
+  }
+  const fresh = make("fresh");
+  assert.match((await take(fresh, old)).faults[0].why, /retired key/);
 });
 
-for (const [which, ref] of [["the same key", FIRST], ["its next key", LATER]]) {
-  test(`an author restored on ${which}, held, loses nothing to a stale peer met first`, async () => {
-    const { P, names, become } = keyed();
-    const net = network();
-    const [old, stale, whole, late] = ["old device", "stale", "whole", "late"]
-      .map((name) => node(net, { name, names }));
-    await become(old, FIRST);
+for (const [which, number] of [["the same key", 1], ["its next key", 2]]) {
+  test(`an author restored on ${which} loses nothing to a stale peer met first`, async () => {
+    const { net, make, become, back, shown } = moving();
+    const [old, stale, whole, late] = ["old", "stale", "whole", "late"].map((n) => make(n));
+    await become(old, 1);
     const T = await thread(old, "T");
     await sync(stale, old, "all");
     await say(old, T, "T 2");
     await sync(whole, old, "all");
     unlink(net, old);
-    const seed = sha(enc(ref === FIRST ? "old device" : "new device"));
-    const next = node(net, { name: "restored", seed, names });
-    await become(next, ref);
-    const me = await next.store.names.self(), found = [];
-    me.held = "not yet";
-    next.store.names.compared = async (f) => { found.push([f.peer, f.theirs, f.mine]); };
-    await sync(next, stale, "all");
-    await assert.rejects(say(next, T, "too soon"), /not yet/);
-    await sync(next, whole, "all");
-    await sync(next, stale, "all");
-    assert.deepEqual(found,
-      [[hex(stale.key), 1, 1], [hex(whole.key), 2, 2], [hex(stale.key), 1, 2]]);
-    me.held = null;
+    const next = make("restored", number === 1 ? "old" : "next"), me = await become(next, number);
+    me.held = true;
+    await assert.rejects(publish(next, [{ thread: null, body: enc("too soon") }]), /not yet/);
+    await next.store.review([stale.key]);
+    assert.deepEqual(me.asked[0].versions.map((v) => v.posts.length), [1]);
+    await next.store.review([whole.key]);
+    const [{ versions: [v, ...others] }] = me.asked;
+    assert.deepEqual([v.posts.map((p) => p.text), v.whole, others], [["T 1", "T 2"], true, []]);
+    assert.deepEqual(v.peers, [{ peer: hex(whole.key), same: true }, { peer: hex(stale.key), same: false }]);
+    await take(next, whole);
+    await back(next, []);
+    assert.equal(copiesOn(next), 0, "and the copies are gone");
     await say(next, T, "T 3");
     await sync(late, next, "all");
-    assert.deepEqual(await texts(late, P, T), ["T 1", "T 2", "T 3"]);
+    assert.deepEqual(await shown(late), ["T 1", "T 2", "T 3"]);
   });
 }
 
 /** A thief with the first key of an author writes among their posts in T and starts X, and
  *  `reader` takes it all. The author comes back on the next key and leaves out, of the posts
- *  listed in the order they were signed, those numbered in `out`; they may crash at write
+ *  listed in the order they were signed, those numbered in `drop`; they may crash at write
  *  `dies` of that. */
-async function robbed(out, dies = Infinity) {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, next, reader, tail, late] = ["old device", "new device", "reader", "tail", "late"]
-    .map((name) => node(net, { name, names }));
-  await become(old, FIRST);
+async function robbed(drop, dies = Infinity) {
+  const w = moving(), { net, make, become, back } = w;
+  const [old, next, reader, tail, late] = ["old", "next", "reader", "tail", "late"].map((n) => make(n));
+  await become(old, 1);
   const T = await thread(old, "T", 2);
   await say(old, T, "thief 1");
   const X = await thread(old, "thief X");
@@ -377,28 +382,22 @@ async function robbed(out, dies = Infinity) {
   await say(old, X, "thief 2");
   await sync(reader, old, "all");
   await sync(tail, old, "all", { tail: 2 });
-  await become(next, LATER);
-  const me = await next.store.names.self();
-  let found = null;
-  me.held = "not yet";
-  next.store.names.compared = async (f) => { found = f; };
-  await sync(next, reader, "all");
-  assert.deepEqual([found.posts.length, found.whole], [6, true]);
-  me.leftOut = out.map((i) => found.posts[i].id);
-  me.held = null;
+  (await become(next, 2)).held = true;
+  // They answer once what the peer has is here, and go on after a crash from what is kept.
   const restart = crashAt(next, dies);
-  await next.store.sync([reader.key], CTX, "all").catch(() => {});
+  await next.store.review([reader.key]).catch(() => {});
+  if (next.died) restart();
+  await back(next, [reader], { drop }).catch(() => {});
   restart();
-  await sync(next, reader, "all");
-  const shown = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
-  return { net, P, old, next, reader, tail, late, T, X, shown };
+  await next.store.review();
+  return { ...w, net, old, next, reader, tail, late, T, X };
 }
 const THIEFS = [2, 3, 5], MINE = ["T 1", "T 2", "T 3"];
 
 test("what a thief signed with the old key is left out, for those who had it too", async () => {
   const w = await robbed(THIEFS), { net, old, next, reader, tail, late, T, X } = w;
   assert.deepEqual(await w.shown(next), MINE);
-  const { changed } = await reader.store.sync([next.key], CTX, "all");
+  const { changed } = await take(reader, next);
   assert.ok(changed.some((c) => hex(c.thread) === hex(X)), "a thread gone is one that changed");
   await sync(tail, next, "all");
   for (const n of [reader, tail]) assert.deepEqual(await w.shown(n), MINE, n.name);
@@ -411,7 +410,7 @@ test("what a thief signed with the old key is left out, for those who had it too
   // The thief writes on, to no one who knows of the new key, and the author does.
   link(net, old, next);
   await say(old, T, "thief 3");
-  for (const n of [reader, late]) await n.store.sync([old.key], CTX, "all");
+  for (const n of [reader, late]) await take(n, old);
   await say(next, T, "T 4");
   for (const n of [reader, late]) {
     await sync(n, next, "all");
@@ -420,39 +419,37 @@ test("what a thief signed with the old key is left out, for those who had it too
 });
 
 test("leaving posts out survives a crash between any two writes, the author's or a reader's", async () => {
-  for (const who of ["next", "reader"]) {
-    for (let dies = 1; ; dies++) {
-      const w = await robbed(THIEFS, who === "next" ? dies : Infinity), { next, reader, late } = w;
-      const restart = crashAt(reader, who === "reader" ? dies : Infinity);
-      await reader.store.sync([next.key], CTX, "all").catch(() => {});
-      restart();
-      await sync(reader, next, "all");
-      await sync(late, reader, "all");
-      for (const n of [next, reader, late]) {
-        assert.deepEqual(await w.shown(n), MINE, `${n.name}, ${who} crashed at write ${dies}`);
-      }
-      if (w[who].died) continue;
-      assert.ok(dies > 1, "the crash was never reached");
-      break;
+  /** Whether a crash at write `dies` of `who`'s came to pass, and nothing was lost by it. */
+  const crash = async (who, dies) => {
+    const w = await robbed(THIEFS, who === "next" ? dies : Infinity), { next, reader, late } = w;
+    const restart = crashAt(reader, who === "reader" ? dies : Infinity);
+    const died = who === "next" && next.died;
+    await take(reader, next).catch(() => {});
+    restart();
+    await sync(reader, next, "all");
+    await sync(late, reader, "all");
+    for (const n of [next, reader, late]) {
+      assert.deepEqual(await w.shown(n), MINE, `${n.name}, ${who} crashed at write ${dies}`);
     }
+    return died || (who === "reader" && reader.died);
+  };
+  for (const who of ["next", "reader"]) {
+    let dies = 1;
+    while (await crash(who, dies)) dies++;
+    assert.ok(dies > 1, "the crash was never reached");
   }
 });
 
 /** Two devices of one key that both had "T 1" and then wrote apart, `as` and `bs`, a "U" as a
- *  thread, each read by a peer, and the author back on the next key, not yet confirmed:
- *  `told(peer)` syncs it from that peer, and answers whether the peer has another history, as
- *  `others` has of each peer by its key in hex. `has(n)` is what `n` has of the author's. */
+ *  thread, each read by a peer, and the author back on the next key. */
 async function apart(as, bs) {
-  const { P, names, become } = keyed();
-  const net = network(), make = (name, seed = name) =>
-    node(net, { name, seed: sha(enc(seed)), names });
-  const a = make("a", "device");
+  const w = moving(), { net, make, become } = w, a = make("a", "device");
   const [ra, rb, next, late] = ["ra", "rb", "next", "late"].map((n) => make(n));
-  await become(a, FIRST);
+  await become(a, 1);
   const T = await thread(a, "T");
   for (const r of [ra, rb]) await sync(r, a, "all");
   const b = make("b", "device");
-  await become(b, FIRST);
+  await become(b, 1);
   await sync(b, ra, "all");
   const write = (n, t) => (t === "U" ? thread(n, t) : say(n, T, t));
   for (const t of as) await write(a, t);
@@ -461,118 +458,39 @@ async function apart(as, bs) {
   await sync(ra, a, "all");
   link(net, b);
   await sync(rb, b, "all");
-  await become(next, LATER);
-  const me = await next.store.names.self(), others = new Map();
-  me.held = "not yet";
-  const told = async (peer) => {
-    next.store.names.compared = async (f) => { others.set(f.peer, f.other); };
-    await next.store.sync([peer.key], CTX, "all");
-    return others.get(hex(peer.key));
-  };
-  const has = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
-  return { me, ra, rb, next, late, told, others, has };
+  const me = await become(next, 2);
+  return { ...w, me, ra, rb, next, late };
 }
 
 test("a peer with another history of the author's is told from one behind or ahead", async () => {
-  for (const [as, bs, other] of [
+  for (const [as, bs, two] of [
     [["A"], ["B"], true], [["A"], ["B", "C"], true], [["A", "B"], ["C"], true],
     [["A", "B"], [], false], [[], ["B", "C"], false], [[], [], false],
   ]) {
-    const { ra, rb, told } = await apart(as, bs), what = `${as} | ${bs}`;
-    assert.equal(await told(ra), false, `${what}: the one met first`);
-    assert.equal(await told(rb), other, what);
-    assert.equal(await told(ra), false, `${what}: and it has the same still, or is behind`);
+    const { me, ra, rb, next } = await apart(as, bs), what = `${as} | ${bs}`;
+    await next.store.review([ra.key, rb.key]);
+    const [{ versions }] = me.asked;
+    assert.equal(versions.length, two ? 2 : 1, what);
+    assert.equal(versions.flatMap((v) => v.peers).length, 2, `${what}: who has which`);
   }
 });
 
 test("the author takes one version or the other, and the one confirmed is everybody's", async () => {
   for (const [as, bs] of [[["A"], ["B"]], [["A", "A 2"], ["U"]], [["U"], ["B", "B 2"]]]) {
-    const { me, ra, rb, next, late, told, others, has } = await apart(as, bs);
-    const A = await has(ra), B = await has(rb);
-    await told(ra);
-    // The one chosen is met after the other, or first.
-    const takes = [[rb, ra, B, true], [ra, rb, A, false], [rb, ra, B, false], [ra, rb, A, true],
-      [rb, ra, B, true]];
-    for (const [peer, other, version, after] of takes) {
-      const before = await has(next), what = `${as} | ${bs}: ${peer.name}'s`;
-      me.use = hex(peer.key);
-      next.store = next.open();
-      if (after) {
-        await told(other);
-        assert.deepEqual(await has(next), before, `${what} has not come`);
+    for (const which of ["ra", "rb"]) {
+      const w = await apart(as, bs), { ra, rb, next, late } = w, chosen = w[which];
+      const version = await w.shown(chosen);
+      const pick = (vs) => vs.find((v) => v.peers.some((p) => p.peer === hex(chosen.key)));
+      await w.back(next, [ra, rb], { pick });
+      for (const n of [ra, rb, late]) {
+        await sync(n, next, "all");
+        assert.deepEqual(await w.shown(n), version, `${as} | ${bs}: ${which}'s, ${n.name}`);
       }
-      assert.equal(await told(peer), false, what);
-      if (!after) await told(other);
-      assert.equal(others.get(hex(other.key)), true, `${what}, and the other can be had again`);
-      next.store = next.open();
-      assert.deepEqual(await has(next), version, `${what}, after a restart too`);
-    }
-    me.held = null;
-    await sync(next, rb, "all");
-    for (const n of [ra, rb, late]) {
-      await sync(n, next, "all");
-      assert.deepEqual(await has(n), B, n.name);
     }
   }
 });
 
-test("a version that did not start over, taken for one that did, has the keys before too", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, partial, ra, rb, next] = ["old", "partial", "ra", "rb", "next"]
-    .map((name) => node(net, { name, names }));
-  const [b1, b2] = ["b1", "b2"].map((name) => node(net, { name, seed: sha(enc("B")), names }));
-  await become(old, FIRST);
-  const T = await thread(old, "T", 2);
-  await partial.store.sync([old.key], CTX, [T], { tail: 1 });
-  await sync(rb, old, "all");
-  // Of two devices on the second key, one has all the first signed, and starts over.
-  await become(b1, LATER);
-  link(net, b1);
-  await sync(b1, old, "all");
-  await say(b1, T, "one");
-  await sync(ra, b1, "all");
-  await become(b2, LATER);
-  link(net, b2);
-  await b2.store.sync([partial.key], CTX, [T], { tail: 1 });
-  await publish(b2, [{ thread: null, body: enc("two") }]);
-  await sync(rb, b2, "all");
-  await become(next, LAST);
-  const me = await next.store.names.self();
-  me.held = "not yet";
-  next.store.names.compared = async () => {};
-  const has = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
-  await sync(next, ra, "all");
-  for (const [peer, version] of [[rb, ["T 1", "T 2", "two"]], [ra, ["T 1", "T 2", "one"]],
-    [rb, ["T 1", "T 2", "two"]]]) {
-    me.use = hex(peer.key);
-    await next.store.sync([peer.key], CTX, "all");
-    assert.deepEqual(await has(next), version, peer.name);
-  }
-  me.held = null;
-  await sync(next, rb, "all");
-  await sync(ra, next, "all");
-  assert.deepEqual(await has(ra), ["T 1", "T 2", "two"], "and the one confirmed is everybody's");
-});
-
-test("taking another version survives a crash between any two writes", async () => {
-  for (let dies = 1; ; dies++) {
-    const { me, ra, rb, next, told, has } = await apart(["A", "A 2"], ["U"]);
-    await told(ra);
-    me.use = hex(rb.key);
-    const restart = crashAt(next, dies);
-    await told(rb);
-    restart();
-    await told(ra);
-    assert.equal(await told(rb), false, `crashed at write ${dies}`);
-    assert.deepEqual(await has(next), await has(rb), `crashed at write ${dies}`);
-    if (next.died) continue;
-    assert.ok(dies > 1, "the crash was never reached");
-    break;
-  }
-});
-
-test("a context where the old key signed nothing of the author's starts empty", async () => {
+test("a context where the author keeps nothing starts empty", async () => {
   const { next, reader, late, T, shown } = await robbed([0, 1, 2, 3, 4, 5]);
   await sync(reader, next, "all");
   await sync(late, reader, "all");
@@ -582,191 +500,116 @@ test("a context where the old key signed nothing of the author's starts empty", 
   assert.deepEqual(await shown(reader), ["mine"]);
 });
 
-test("an author is told when their posts are not all here, and those here are kept", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, partial, next] = ["old", "partial", "next"].map((name) => node(net, { name, names }));
-  await become(old, FIRST);
+test("an author is told when their posts are not all here, and what they keep is what counts", async () => {
+  const { make, become, back, shown } = moving();
+  const [old, partial, next] = ["old", "partial", "next"].map((n) => make(n));
+  await become(old, 1);
   const T = await thread(old, "T", 2);
   await thread(old, "U", 3);
   // The peer read T alone, so it holds the log from past T's updates, then one thief's post.
   await sync(partial, old, [T]);
   await say(old, T, "thief");
   await sync(partial, old, [T]);
-  await become(next, LATER);
-  const me = await next.store.names.self();
-  let found = null;
-  me.held = "not yet";
-  next.store.names.compared = async (f) => { found = f; };
-  await sync(next, partial, "all");
-  assert.deepEqual([found.posts.length, found.whole], [3, false]);
-  // With nothing left out it does not start over, and those who have the rest keep it.
-  me.held = null;
-  await sync(next, partial, "all");
-  assert.deepEqual((await next.store.logs(CTX)).map((l) => l.ref), [FIRST]);
-  me.leftOut = [found.posts[2].id];
-  await sync(next, partial, "all");
-  assert.deepEqual(await texts(next, P, T), ["T 1", "T 2"]);
-  assert.deepEqual((await next.store.logs(CTX)).map((l) => l.ref), [LATER]);
+  const me = await become(next, 2);
+  await next.store.review([partial.key]);
+  const [{ versions: [v] }] = me.asked;
+  assert.deepEqual([v.posts.length, v.whole], [3, false]);
+  await back(next, [], { drop: [2] });
+  await sync(partial, next, "all");
+  assert.deepEqual([await shown(partial), await refsIn(partial)], [["T 1", "T 2"], [2]]);
 });
 
-test("a log read before its lanes starts nothing over until they are here", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, next, reader] = ["old", "next", "reader"].map((name) => node(net, { name, names }));
-  await become(old, FIRST);
+test("a post comes back from a peer that has it, and not the update that names it", async () => {
+  const { make, become, back, shown } = moving();
+  const [old, pushed, next] = ["old", "pushed", "next"].map((n) => make(n));
+  await become(old, 1);
+  // It took each thread as it was told of it, so its log starts past the first.
+  for (const name of ["T", "U"]) await sync(pushed, old, [await thread(old, name)]);
+  assert.equal((await pushed.store.logs(CTX))[0].start, 1);
+  await become(next, 2);
+  await back(next, [pushed]);
+  assert.deepEqual(await shown(next), ["T 1", "U 1"]);
+});
+
+test("a new key signs nothing its author has not said they keep, whatever the old one adds", async () => {
+  const { P, make, become, back, shown } = moving();
+  const [old, next, reader] = ["old", "next", "reader"].map((n) => make(n));
+  await become(old, 1);
   const T = await thread(old, "T", 2);
   await sync(reader, old, "all");
-  await become(next, LATER);
-  await sync(next, old, "logs");
-  await sync(reader, next, "all");
-  assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2"]);
-  await sync(next, old, [T]);
-  await sync(reader, next, "all");
-  assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2"]);
-  assert.deepEqual((await reader.store.logs(CTX)).map((l) => l.ref), [LATER]);
+  const me = await become(next, 2);
+  await next.store.review([reader.key]);
+  assert.deepEqual([await shown(next), (await next.store.waiting(CTX)).map(textOf)], [[], ["T 1", "T 2"]]);
+  await assert.rejects(say(next, T, "too soon"), /not yet/);
+  // A thief with the old key writes on once the author has been asked, and holds a post back.
+  await say(old, T, "thief 1");
+  await thread(old, "thief X");
+  const [{ context, place, tree, versions: [v] }] = me.asked;
+  // Nor is an answer about other trees one about this.
+  me.kept[`${context}.${place}`] = { ids: [], trees: [refOf(9)] };
+  assert.deepEqual([await next.store.review([]), me.asked.length], [[], 1]);
+  const kept = { ids: v.posts.map((p) => p.id), trees: [tree] };
+  me.kept[`${context}.${place}`] = kept;
+  assert.deepEqual(await next.store.review([old.key]), [CTX]);
+  for (const n of [next, reader]) {
+    await take(n, old);
+    await take(n, next);
+    assert.deepEqual(await everything(n, P), ["T 1", "T 2"].map((t) => `${hex(T)} ${t}`), n.name);
+  }
+  await back(next, [old]);
+  assert.deepEqual([me.asked, await shown(next)], [[], ["T 1", "T 2"]], "nor is it asked again");
 });
 
 test("an author who moves twice, writing nothing between, hands on the first key's history", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [a, b, c, late] = ["a", "b", "c", "late"].map((name) => node(net, { name, names }));
-  await become(a, FIRST);
-  const T = await thread(a, "T", 2);
-  await become(b, LATER);
-  await sync(b, a, "all");
-  await become(c, LAST);
-  await sync(c, b, "all");
-  await late.store.sync([c.key], CTX, "all");
-  assert.deepEqual(await texts(late, P, T), ["T 1", "T 2"]);
+  const { make, become, back, shown } = moving();
+  const [a, b, c, late] = ["a", "b", "c", "late"].map((n) => make(n));
+  await become(a, 1);
+  await thread(a, "T", 2);
+  await become(b, 2);
+  await back(b, [a]);
+  await become(c, 3);
+  // One peer has the first key's tree still, and the other the second's, which took its place.
+  await back(c, [a, b]);
+  await sync(late, c, "all");
+  assert.deepEqual([await shown(late), await refsIn(late)], [["T 1", "T 2"], [3]]);
 });
 
-test("leaving posts out takes in every key before, whatever those said of each other", async () => {
-  const { P, names, become } = keyed();
-  const net = network(), make = (name, seed = name) =>
-    node(net, { name, seed: sha(enc(seed)), names });
-  const a = make("a"), thief = make("thief", "b");
-  await become(a, FIRST);
-  const T = await thread(a, "T");
-  // A thief with the second key closes the first key's tree at 1, and tells one reader.
-  await sync(thief, a, "all");
-  await become(thief, LATER);
-  await say(thief, T, "thief 1");
-  const misled = make("misled");
-  await sync(misled, thief, "all");
-  // The author has it at 2, and goes on, on the device the thief then has too.
-  await say(a, T, "T 2");
-  const b = make("b"), reader = make("reader"), c = make("c"), late = make("late");
-  await become(b, LATER);
-  await sync(b, a, "all");
-  await say(b, T, "T 3");
-  await say(b, T, "thief 2");
-  await sync(reader, b, "all");
-  await become(c, LAST);
-  const me = await c.store.names.self();
-  let found = null;
-  me.held = "not yet";
-  c.store.names.compared = async (f) => { found = f; };
-  await sync(c, reader, "all");
-  assert.deepEqual([found.posts.length, found.whole], [4, true], "both keys' posts are listed");
-  me.leftOut = [found.posts[3].id];
-  me.held = null;
-  await sync(c, reader, "all");
-  for (const n of [reader, misled]) {
-    await sync(n, c, "all");
-    n.store = n.open();
-  }
-  await sync(late, misled, "all");
-  for (const n of [c, reader, misled, late]) {
-    assert.deepEqual(await texts(n, P, T), ["T 1", "T 2", "T 3"], n.name);
-  }
-  assert.deepEqual((await late.store.logs(CTX)).map((l) => l.ref), [LAST], "in one tree");
+test("an author who goes on from what is here needs no peer, and loses nothing", async () => {
+  const { net, make, become, back, shown } = moving(), old = make("old");
+  await become(old, 1);
+  const T = await thread(old, "T", 2);
+  // The next key, in the same browser: another node, on what the first one kept.
+  const next = make("next"), late = make("late");
+  for (const k of old.fs.list("")) next.fs.put(k, old.fs.get(k));
+  next.store = next.open();
+  await become(next, 2);
+  assert.deepEqual(await shown(next), ["T 1", "T 2"], "they show until it starts over");
+  await assert.rejects(say(next, T, "too soon"), /not yet/);
+  unlink(net, old);
+  await back(next, []);
+  await say(next, T, "T 3");
+  await sync(late, next, "all");
+  assert.deepEqual([await shown(late), await refsIn(late)], [["T 1", "T 2", "T 3"], [2]]);
 });
 
-test("a thief who has the old tree as a reader does adds nothing to it, and the rest comes", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  const [old, next, reader] = ["old device", "new device", "reader"]
-    .map((name) => node(net, { name, names }));
-  await become(old, FIRST);
-  const T = await thread(old, "T");
-  await sync(reader, old, [T]);
-  // A thief with the old key holds its tree where the reader does. It is the old device on the
-  // network too, so it takes that place only while it is asked.
-  const thief = node(net, { name: "thief", seed: sha(enc("old device")), names });
-  await become(thief, FIRST);
-  await sync(thief, reader, [T]);
-  link(net, old);
-  await say(old, T, "T 2");
-  await say(old, T, "T 3");
-  await become(next, LATER);
-  await sync(next, old, [T]);
-  // The reader meets the new key in another thread, holding the old tree at 1.
-  await sync(reader, next, [await thread(next, "U")]);
-  await say(thief, T, "stolen");
-  link(net, thief);
-  await sync(reader, thief, [T]);
-  await sync(reader, next, [T]);
-  assert.deepEqual(await texts(reader, P, T), ["T 1", "T 2", "T 3"]);
-});
-
-test("which of two keys is later is what the application says, and a retired key adds nothing", async () => {
-  const { P, names, become } = keyed();
-  const net = network();
-  // The later key writes first. Then the first key writes, holding the later's tree: it does
-  // not start over, as only `after` says which is later. One made to anyway is refused too.
-  const later = node(net, { name: "later", names }), reader = node(net, { name: "reader", names });
-  const honest = node(net, { name: "first", names });
-  const patch = ["!(await names.after(me.id, me.ref, h.ref))", "false"];
-  const forger = node(net, { name: "forger", names, patch });
-  await become(later, LATER);
+test("which of two keys is later is what the application says", async () => {
+  const { P, make, become } = moving([[7, 3]]);
+  const later = make("later"), reader = make("reader"), first = make("first");
+  await become(later, 3);
   const T = await thread(later, "T");
   await sync(reader, later, [T]);
-  const write = async (first) => {
-    await become(first, FIRST);
-    await sync(first, later, [T]);
-    await say(first, T, `from ${first.name}`);
-    return (await reader.store.sync([first.key], CTX, [T])).faults.map((f) => f.why);
-  };
-  for (const first of [forger, honest]) {
-    assert.deepEqual(await write(first), ["threadstore: a root from a retired key"]);
-    assert.deepEqual(await texts(reader, P, T), ["T 1"], first.name);
-  }
+  await become(first, 7);
+  await sync(first, later, [T]);
+  await say(first, T, "from the first");
+  await take(reader, first);
+  assert.deepEqual([await texts(reader, P, T), await refsIn(reader)], [["T 1"], [3]]);
 });
 
 // ---- several devices --------------------------------------------------------------------------
 
-/** One author, `P`, with several devices, `lines` their keys in order, each key a node's by its
- *  `ref`. A key `gone` is the author's no more. */
-function withDevices(lines) {
-  const P = sha(enc("an author")), keys = new Map(), refs = new Map(), gone = new Set();
-  const held = (ref) => keys.has(ref) && !gone.has(ref);
-  const lineOf = (ref) => lines.find((l) => l.includes(ref)).filter(held);
-  const names = (node) => ({
-    async self() {
-      const ref = refs.get(node);
-      return ref && { id: P, ref, key: keys.get(ref) };
-    },
-    async keyOf(id, ref) { return held(ref) ? { key: keys.get(ref) } : null; },
-    async admit(id, ref) { return held(ref) && lineOf(ref).at(-1) === ref; },
-    async after(id, a, b) {
-      const line = lineOf(a);
-      return line.includes(b) && line.indexOf(a) > line.indexOf(b);
-    },
-    async listed(trees) { return trees.filter((t) => held(t.ref)); },
-  });
-  const become = async (n, ref) => {
-    keys.set(ref, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
-    refs.set(n, ref);
-  };
-  return { P, names, become, gone };
-}
-const refsIn = async (n) => (await n.store.logs(CTX)).map((l) => l.ref).sort();
-
 test("two devices write at once, and each starts over with its own posts alone", async () => {
-  const { P, names, become } = withDevices([[1, 2], [11, 12]]);
-  const net = network(), make = (name) => node(net, { name, names });
-  const [laptop, phone, stale, reader] = ["laptop", "phone", "stale", "reader"].map(make);
+  const { P, make, become, back, shown } = moving([[1, 2], [11, 12]]);
+  const [laptop, phone, stale, reader] = ["laptop", "phone", "stale", "reader"].map((n) => make(n));
   await become(laptop, 1);
   await become(phone, 11);
   const T = await thread(laptop, "laptop");
@@ -776,64 +619,70 @@ test("two devices write at once, and each starts over with its own posts alone",
   assert.equal((await texts(stale, P, T)).length, 3, "no fork");
 
   // The phone's next key signs the phone's again; the laptop writes on before it hears of it.
-  const phone2 = make("phone 2");
+  const phone2 = make("phone 2"), laptop2 = make("laptop 2");
   await become(phone2, 12);
-  await sync(phone2, stale, "all");
+  await back(phone2, [stale]);
   await say(laptop, T, "laptop 3");
-  const laptop2 = make("laptop 2");
   await sync(stale, laptop, "all");
   await become(laptop2, 2);
-  await laptop2.store.sync([stale.key], CTX, "all");      // but for the phone's old tree
-  await reader.store.sync([phone2.key, laptop2.key], CTX, "all");         // nor the laptop's
+  await back(laptop2, [stale]);
+  await reader.store.sync([phone2.key, laptop2.key], CTX, "all");
   const all = ["laptop 1", "laptop 2", "laptop 3", "phone 1"];
-  assert.deepEqual([await refsIn(reader), (await texts(reader, P, T)).sort()], [[12, 2], all]);
+  assert.deepEqual([await refsIn(reader), await shown(reader)], [[12, 2], all]);
   // A peer that is behind brings neither device's old tree back, to the author's own least.
   for (const n of [laptop2, phone2, reader]) {
     await n.store.sync([laptop2.key, phone2.key, stale.key], CTX, "all");
-    assert.deepEqual([await refsIn(n), (await texts(n, P, T)).sort()], [[12, 2], all], n.name);
+    assert.deepEqual([await refsIn(n), await shown(n)], [[12, 2], all], n.name);
   }
 });
 
-test("a new device gets its author's history of retired keys, which add nothing to it", async () => {
-  const { P, names, become } = withDevices([[1], [11, 12], [21]]);
-  const net = network(), make = (name) => node(net, { name, names });
-  const [laptop, phone, phone2, tablet] = ["laptop", "phone", "phone 2", "tablet"].map(make);
-  const reader = make("reader");
+test("a key that takes a retired device's place beside its own signs what is kept in a tree of its own", async () => {
+  // The laptop signs with 1, and takes the phone's place, 11's, as 13.
+  const { P, make, become, back, shown } = moving([[1], [11, 13], [21]]);
+  const [laptop, phone, bob, late, tablet] = ["laptop", "phone", "bob", "late", "tablet"].map((n) => make(n));
   await become(laptop, 1);
   await become(phone, 11);
-  const T = await thread(phone, "phone");
-  await sync(laptop, phone, "all");
-  await become(phone2, 12);
-  // The phone's new key has not started over, and a new device gets the old one's posts.
+  const T = await thread(laptop, "laptop");
+  await sync(phone, laptop, "all");
+  await say(phone, T, "phone 1");
+  await say(phone, T, "thief");
+  for (const n of [laptop, bob]) await sync(n, phone, "all");
+  const me = await become(laptop, 1, 13);
+  await laptop.store.review();
+  assert.deepEqual(me.asked.map((q) => [q.place, q.tree]), [[refOf(13), refOf(11)]]);
+  // It is asked, and may write as itself meanwhile, while what the phone wrote stays.
+  await say(laptop, T, "laptop 2");
+  await sync(bob, laptop, "all");
+  assert.equal((await texts(bob, P, T)).length, 4);
+  await back(laptop, [], { drop: [1] });
+  const all = ["laptop 1", "laptop 2", "phone 1"];
   await become(tablet, 21);
-  await sync(tablet, laptop, "all");
-  assert.deepEqual(await texts(tablet, P, T), ["phone 1"]);
-  // Whoever has the old key adds nothing to them, on either, and gives a reader nothing.
-  await say(phone, T, "stolen");
-  for (const n of [laptop, tablet, reader]) {
-    const { faults } = await n.store.sync([phone.key], CTX, "all");
-    assert.match(faults[0].why, /retired key/, n.name);
-    assert.deepEqual(await texts(n, P, T), n === reader ? [] : ["phone 1"], n.name);
+  for (const n of [bob, late, tablet]) {
+    await sync(n, laptop, "all");
+    assert.deepEqual([await shown(n), (await refsIn(n)).length], [all, 2], n.name);
+  }
+  await say(phone, T, "more");
+  for (const n of [bob, laptop]) {
+    await take(n, phone);
+    assert.deepEqual(await shown(n), all, n.name);
   }
 });
 
 test("a key its author never had counts no more, and the one it took the place of does", async () => {
-  const { P, names, become, gone } = withDevices([[1], [11, 12]]);
-  const net = network(), make = (name) => node(net, { name, names });
-  const [phone, thief, reader] = ["phone", "thief", "reader"].map(make);
+  const { P, make, become, back, gone } = moving([[1], [11, 12]]);
+  const [phone, thief, reader, late] = ["phone", "thief", "reader", "late"].map((n) => make(n));
   await become(phone, 11);
   const T = await thread(phone, "phone", 2);
   await sync(reader, phone, "all");
   // The thief's key takes the phone's place, and starts over.
   await become(thief, 12);
-  await sync(thief, phone, "all");
+  await back(thief, [phone]);
   await say(thief, T, "thief");
   await sync(reader, thief, "all");
   assert.deepEqual([await refsIn(reader), (await texts(reader, P, T)).length], [[12], 3]);
   gone.add(12);
   const was = ["phone 1", "phone 2"];
   assert.deepEqual([await refsIn(reader), await texts(reader, P, T)], [[11], was]);
-  const late = make("late");
   await sync(late, reader, "all");
   assert.deepEqual(await texts(late, P, T), was, "nor is it served");
   await say(phone, T, "phone 3");

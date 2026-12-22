@@ -63,13 +63,13 @@ export class Peers {
    * `shell` is the node, `identity` its keypair. `tell(key, bytes)` sends a shell/v1 notice
    * and resolves to whether the peer's shell got it. `names()` resolves to the names app's
    * answer (app-api.js `readNames`), null if no app serves names, or rejects to keep the
-   * nicks as they are. Callbacks: `changed()` whenever peer state may have changed;
+   * nicks as they are. `lost` is as in the context (app-api.js `contextJson`). Callbacks: `changed()` whenever peer state may have changed;
    * `onRooms(renamed)` when room membership or a nick changed (`renamed` if the set of rooms
    * did too);
    * `onRefused(name)` when the relay refused a room, which is then left.
    */
-  constructor({ shell, identity, tell, names = async () => null, changed = () => {}, onRooms = () => {}, onRefused = () => {} }) {
-    Object.assign(this, { shell, identity, tell, names, changed, onRooms, onRefused });
+  constructor({ shell, identity, tell, names = async () => null, lost = 0, changed = () => {}, onRooms = () => {}, onRefused = () => {} }) {
+    Object.assign(this, { shell, identity, tell, names, lost, changed, onRooms, onRefused });
     this.me = toHex(identity.publicKey);
     /** This node's nick, or "": the names app's word (`names`), not the shell's. */
     this.nick = "";
@@ -123,6 +123,7 @@ export class Peers {
       linked: this.linked.keys(),
       contacts: this.contacts.keys(),
       nicks: this.nicks,
+      lost: this.lost,
     });
   }
 

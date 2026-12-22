@@ -152,9 +152,10 @@ function referee(rows) {
   while (k * 2 < rows.length) k *= 2;
   return sha(Buffer.concat([Buffer.from([1]), referee(rows.slice(0, k)), referee(rows.slice(k))]));
 }
-/** Where `n` keeps the logs of `author`'s tree under key `ref`, in the empty context: under
- *  the tree's tag, H(author ‖ ref u32 ‖ context)'s first 16 bytes. */
-const treeData = (author, ref = 0) => `forum.d.${hex(sha(Buffer.concat([author, Buffer.from([ref >>> 24, (ref >>> 16) & 255, (ref >>> 8) & 255, ref & 255, 0])]))).slice(0, 32)}`;
+/** Where `n` keeps the logs of `author`'s tree under its only key, in the empty context: under
+ *  the tree's tag, H(author ‖ ref 8, zeros ‖ context)'s first 16 bytes. */
+const treeData = (author) =>
+  `forum.d.${hex(sha(Buffer.concat([author, Buffer.alloc(8), Buffer.from([0])]))).slice(0, 32)}`;
 /** The key of the first chunk `n` keeps of `author`'s lane of `thread`. */
 const laneFile = (n, author, thread) => `${treeData(author)}.${hex(thread)}.00000000`;
 /** The items of the first chunk `n` keeps of the log at `key`, each `size` bytes and followed
@@ -249,7 +250,7 @@ test("a store drops a tree kept in another format, files and all", async () => {
   const { author, A } = await longLane(10);
   for (const key of author.fs.list("forum.t.")) {
     const state = Uint8Array.from(author.fs.get(key));
-    state[0] = 3;
+    state[0] = 2;
     author.fs.put(key, state);
   }
   author.store = author.open();
@@ -701,9 +702,9 @@ async function regardless(net, read) {
     const out = Uint8Array.from(frame);
     const o = 2 + frame[1] + 5;                           // type, context, tail, logs
     out[o - 1] = 1;                                       // the logs wanted
-    for (let n = (frame[o] << 8) | frame[o + 1], i = 0, at = o + 2; i < n; i++, at += 44) {
-      const end = Buffer.from(frame).readUInt32BE(at + 40);
-      if (end > 0 && end < 0xffffffff) Buffer.from(out.buffer).writeUInt32BE(end - 1, at + 40);
+    for (let n = (frame[o] << 8) | frame[o + 1], i = 0, at = o + 2; i < n; i++, at += 48) {
+      const end = Buffer.from(frame).readUInt32BE(at + 44);
+      if (end > 0 && end < 0xffffffff) Buffer.from(out.buffer).writeUInt32BE(end - 1, at + 44);
     }
     return out;
   };
@@ -835,10 +836,10 @@ test("nothing a peer makes up is kept", async () => {
     return { r, reader };
   };
   // The reply: more u8, trees u16, then whether the root is sent, u8, and the root: author 32,
-  // ref 4, count 4, top 32, over 1, unused 39, then the signature; at its end the lane's last post,
-  // then the count of hashes after it.
-  for (const [what, at] of [["the author", 4], ["the count", 4 + 38], ["the top", 4 + 50], ["whether it starts over", 4 + 72],
-    ["the signature", 4 + 200], ["a post", -2], ["the hashes after", -1]]) {
+  // ref 8, count 4, top 32, then the signature; at its end the lane's last post, then the count
+  // of hashes after it.
+  for (const [what, at] of [["the author", 4], ["the ref", 4 + 34], ["the count", 4 + 42],
+    ["the top", 4 + 50], ["the signature", 4 + 200], ["a post", -2], ["the hashes after", -1]]) {
     const { r, reader } = await given(at);
     assert.ok(r.faults.length, what + " is refused");
     assert.equal((await reader.store.posts(A, CTX)).length, 0, what);
@@ -878,7 +879,7 @@ test("an answer that only names the tree is held to the root the reader has", as
     net.rewrite = null;
     return { r, reader };
   };
-  // The reply: more u8, trees u16, the root not sent, u8, then the tree: author 32, ref 4.
+  // The reply: more u8, trees u16, the root not sent, u8, then the tree: author 32, ref 8.
   const changed = [["the author", 4], ["the ref", 4 + 34], ["a post", -2],
     ["the hashes after", -1]];
   for (const [what, at] of changed) {
