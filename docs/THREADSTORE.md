@@ -51,8 +51,9 @@ with `ref`, 8 bytes that mean nothing here, and threadstore asks the application
 - `self()`: this node's author, and the `ref` and public key it signs with;
 - `keyOf(author, ref, peer)`: that public key, or none, with the peer that sent the root, in
   case it has to be asked;
-- `admit(author, ref, peer)`: whether the author signs with the key `ref` now, with the peer
-  that sent the root if the author's keys have to be asked of it;
+- `admit(author, ref, peer, context, top)`: whether to take a new root of the key `ref`, whose log
+  has that top in that context, with the peer that sent it if the author's keys have to be asked
+  of it;
 - `standing(groups)`: for each `[author, refs]`, those of the refs that are still the author's
   and whose place no other of them took. An author with several devices has a key for each at
   once, and a new key takes the place of its own device's alone.
@@ -62,12 +63,13 @@ There is no state between: the two never count side by side. A reader that takes
 reads, takes and serves the earlier ones no more; what it kept of them stays on disk, and counts
 again if the new key turns out never to have been the author's.
 
-**A retired key makes no new state.** Once a reader knows that another key took a key's place, it
-refuses a new root of the old one, also in a context the new key has no tree in, whoever's node
-it is.
+**A retired key makes no new state.** Once a reader knows that a key signs no more, `admit`
+refuses a new root of it, whoever's node it is and whoever sent it. The application may say how far
+such a key goes, and then admits the root with that top, for a reader that has less.
 
 **Of posts that take each other's place, the last of the chain counts.** An application whose
-posts replace one another, as a list or a profile does, names the one replaced as the parent.
+posts replace one another, as a circle's list or a profile does, names the one replaced as the
+parent.
 `Threadstore.newest` then gives the one no other names. A post's time is its writer's word, and
 decides only between two written at once.
 
@@ -84,15 +86,18 @@ posts out of it until they have said what they keep (PERSONA.md, The cutover).
    history, further on or behind; another is a second version.
 3. **The author answers** which version is theirs and which posts they keep. A tree they were not
    shown is asked of, and a post they were not shown is left out.
-4. **`startOver(context, ref, posts)`** begins the tree of their key with those posts, as they
-   are: a post's id has the author in it and not the key, so replies, edits and bodies still go by
-   it. It costs a reader the author's posts there once more, 141 bytes each, without their
-   bodies. A key that took the place of another device's starts a tree for it beside its own.
+4. **`startOver(context, { id, ref }, posts)`** begins the tree of their key with those posts, as
+   they are: a post's id has the author in it and not the key, so replies, edits and bodies still go
+   by it. It costs a reader the author's posts there once more, 141 bytes each, without their
+   bodies.
 5. **The copies are deleted** once nothing waits.
 
 Until then `publish` is refused where an answer is due. The names tell it what to ask for:
-`mine()`, the refs this node signs with and whose place each took; `kept(context, ref)`, the
-answer; and `found(questions)`, which hears what waits.
+`mine()`, the ref this node signs with, whose place it took, and the author's retired keys;
+`kept(context)`, the answer; and `found(questions)`, which hears what waits.
+
+It also says how far retired keys go, to the names' `ends(list)`, by the trees held here that
+`admit` would refuse.
 
 **A new key vouches only for what it has seen.** Posts the old key made that no peer the new
 node synced from had are gone once it starts over. That is the price of refusing a stolen key:
@@ -303,7 +308,7 @@ const store = Threadstore.open({ send, names, mayRead, accepts, keeps, onPush, m
 store.sync(peers, context, what, { tail, threads }) // what: threads, "logs", "all" or "own", with the threads its lanes are in → { changed: [{ context, author, ref, thread }], faults }
 store.older(peer, author, context, thread, n) // up to n items before those held; thread null: the logs → how many came
 store.list(peer, context)                   // what a peer says it holds; null: every context → [{ context, author, ref, thread, start, end, count }]
-store.publish(context, [{ thread, kind, parent, body }]) // → { links, posts: [{ thread, id, bodyHash }] }
+store.publish(context, [{ thread, kind, parent, body }], again) // after `again`, posts there are → { links, posts: [{ thread, id, bodyHash }] }
 store.create(first, more); store.push(peers, context, threads)
 store.posts(author, context, threads)       // threads: any list of ids, null: all → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
 store.lanes(context)                        // → [{ author, ref, thread, start, end, count, latest }]
@@ -313,7 +318,8 @@ store.authors(context); store.names
 store.onFrame(peer, frame)                  // a request: the reply; a push: what onPush answers; else false
 store.heads(context, author)                // the trees that count, each with its ref and where its log goes
 store.signedPosts(head); store.topAt(head, n) // a tree's posts in the order signed; its log's top at n updates
-store.startOver(context, ref, posts)        // begin this author's tree under `ref` with those
+store.startOver(context, { id, ref }, posts, sig) // begin that tree with those, `sig` another key's signature
+store.draft(context, { id, ref }, posts, items) // what that key signs for it → { posts, message }
 Threadstore.newest(posts)                   // of posts that name the one they replace as parent, the one that counts
 ```
 

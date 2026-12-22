@@ -7,21 +7,21 @@
 // key's tree begins with those, and the copies go.
 //
 //   const store = Restore.open({ ...Threadstore.open's, names, blobs, describe });
-//     names      threadstore's, and { mine(), kept(context, ref), found(questions) }: mine() is
-//                what this node answers for, or null: { id, held, why, places }. `places` are
-//                the keys it signs with, its own first, each { ref, after }, `after` the refs
-//                of the keys whose place it took. `held` is whether it may sign nothing yet, as
-//                it may have lost posts, and `why` says so. kept() is what the author answered
-//                there for the key `ref`, or null: { ids, trees }, the posts kept and the trees
-//                they were shown. found() hears what waits for an answer
+//     names      threadstore's, and { mine(), kept(context), found(questions), ends(list) }:
+//                mine() is what this node answers for, or null: { id, ref, after, held, why,
+//                retired }. It signs with the key `ref`, and `after` are the refs of the keys
+//                whose place that took. `held` is whether it may sign nothing yet, as it may
+//                have lost posts, and `why` says so. `retired` are the author's other keys that
+//                sign no more. kept() is what the author answered there, or null: { ids, trees },
+//                the posts kept and the trees they were shown. found() hears what waits for an
+//                answer, and ends() how far retired keys go, { ref, context, top } each
 //     blobs      where the bodies are
-//     describe   (post, body) → what a post says, in a few words; body null if not here
+//     describe   (post, body) → what a post says, in a few words; null for one whose body is
+//                not here, and undefined for one the author is not to be asked of
 //   store.review(peers, linked)  copy what `peers` have, or while held all those `linked`, as
 //                            one may not have let this node read at first; start over wherever
 //                            the author has answered, and ask of the rest: the contexts started
 //                            over in
-//   store.waiting(context)   the posts there that wait for this node's own key, as `posts` has
-//                            them, the longest version's: for its author alone to see
 // and the rest is threadstore's, but nothing is written where an answer is due.
 
 const Restore = (() => {
@@ -55,7 +55,22 @@ const Restore = (() => {
     /** What this node answers for, or null where nothing can wait for an answer. */
     async function asked() {
       const mine = await names.mine();
-      return mine && (mine.held || mine.places.some((p) => p.after.length)) ? mine : null;
+      return mine && (mine.held || mine.after.length) ? mine : null;
+    }
+
+    /** Say how far the author's retired keys go, by what is held here, wherever nobody has: a
+     *  node with nothing of theirs takes it then, and nothing they sign later. */
+    async function sayEnds() {
+      const mine = await names.mine(), ends = [];
+      if (!mine?.retired.length || mine.held) return;
+      for (const h of await store.heads(null, mine.id)) {
+        if (!mine.retired.includes(h.ref) || h.end !== h.count) continue;
+        const { ref, context } = h, top = await store.topAt(h, h.end);
+        if (top && !(await names.admit(mine.id, ref, null, context, fromHex(top)))) {
+          ends.push({ ref, context: toHex(context), top });
+        }
+      }
+      if (ends.length) await names.ends(ends);
     }
 
     /** Copy what `peer` has of the trees that wait for an answer, and their bodies. */
@@ -65,9 +80,8 @@ const Restore = (() => {
       for (const own of grouped(rows, (r) => r.context)) {
         const { context } = own[0], refs = own.map((r) => r.ref);
         const here = (await store.heads(context, mine.id)).map((h) => h.ref);
-        const waits = ({ ref, after }) => (mine.held && refs.includes(ref)) ||
-          (!here.includes(ref) && after.some((r) => refs.includes(r)));
-        if (!mine.places.some(waits)) continue;
+        const took = !here.includes(mine.ref) && mine.after.some((r) => refs.includes(r));
+        if (!took && !(mine.held && refs.includes(mine.ref))) continue;
         const from = copyOf(toHex(peer));
         const threads = own.filter((r) => r.thread).map((r) => r.thread);
         await from.sync([peer], context, "own", { threads });
@@ -95,9 +109,9 @@ const Restore = (() => {
       return out;
     }
 
-    /** What waits for an answer, in `within` or with null in any context: { context, place,
-     *  trees: [{ tree, versions }] }, the trees whose place the key `place` took and has yet to
-     *  start over from; and while held, this key's own, which the author says is all there. */
+    /** What waits for an answer, in `within` or with null in any context: { context, trees:
+     *  [{ tree, versions }] }, the trees whose place this node's key took and has yet to start
+     *  over from; and while held, this key's own, which the author says is all there. */
     async function questions(mine, within = null) {
       await load();
       const all = [], out = [];
@@ -105,16 +119,14 @@ const Restore = (() => {
         for (const h of await from.heads(within, mine.id)) all.push({ peer, from, h });
       }
       for (const here of grouped(all, (t) => t.h.context)) {
-        for (const { ref: place, after } of mine.places) {
-          const started = here.some((t) => t.from === store && t.h.ref === place);
-          if (started && !mine.held) continue;
-          const refs = [place, ...after].filter((ref) => here.some((t) => t.h.ref === ref));
-          const [stand] = await names.standing([[mine.id, refs]]), trees = [];
-          for (const tree of stand.filter((ref) => mine.held || ref !== place)) {
-            trees.push({ tree, versions: await versions(here.filter((t) => t.h.ref === tree)) });
-          }
-          if (trees.length) out.push({ context: here[0].h.context, place, trees });
+        const started = here.some((t) => t.from === store && t.h.ref === mine.ref);
+        if (started && !mine.held) continue;
+        const refs = [mine.ref, ...mine.after].filter((r) => here.some((t) => t.h.ref === r));
+        const [stand] = await names.standing([[mine.id, refs]]), trees = [];
+        for (const tree of stand.filter((ref) => mine.held || ref !== mine.ref)) {
+          trees.push({ tree, versions: await versions(here.filter((t) => t.h.ref === tree)) });
         }
+        if (trees.length) out.push({ context: here[0].h.context, trees });
       }
       return out;
     }
@@ -124,8 +136,8 @@ const Restore = (() => {
     async function settle(mine, all) {
       const started = [], waiting = [];
       for (const q of all) {
-        const { context, place, trees } = q;
-        const kept = mine.held ? null : await names.kept(toHex(context), place);
+        const { context, trees } = q;
+        const kept = mine.held ? null : await names.kept(toHex(context));
         if (!kept || !trees.every((t) => kept.trees.includes(t.tree))) {
           waiting.push(q);
           continue;
@@ -135,7 +147,7 @@ const Restore = (() => {
           for (const p of (await from.signedPosts(h)).posts) if (ids.delete(p.id)) posts.push(p);
         }
         for (const p of posts) await blobs.pin(context, p.bodyHash);
-        await store.startOver(context, place, posts);
+        await store.startOver(context, mine, posts);
         started.push(context);
       }
       return { started, waiting };
@@ -146,7 +158,8 @@ const Restore = (() => {
       const { posts, whole } = await from.signedPosts(h), out = [];
       for (const p of posts) {
         const body = p.blen ? await blobs.get(context, p.bodyHash) : EMPTY;
-        out.push({ id: p.id, time: p.time, text: describe(p, body) });
+        const text = describe(p, body);
+        if (text !== undefined) out.push({ id: p.id, time: p.time, text });
       }
       return { here, peers, whole, posts: out };
     }
@@ -161,6 +174,7 @@ const Restore = (() => {
     let told = false;                            // whether anything waited, when last said
     async function review(peers = [], linked = peers) {
       const mine = await asked();
+      await sayEnds().catch(() => {});            // said again with the next peer
       if (!mine) {
         await done();
         return [];
@@ -168,27 +182,16 @@ const Restore = (() => {
       await load();
       for (const peer of mine.held ? linked : peers) await copy(peer, mine).catch(() => {});
       const { started, waiting } = await settle(mine, await questions(mine)), found = [];
-      for (const { context, place, trees } of waiting) {
+      for (const { context, trees } of waiting) {
         for (const { tree, versions: all } of trees) {
           const versions = await Promise.all(all.map((v) => shown(context, v)));
-          found.push({ context: toHex(context), place, tree, versions });
+          found.push({ context: toHex(context), tree, versions });
         }
       }
       if (told || found.length) await names.found(found);
       told = found.length > 0;
       if (!mine.held && !told) await done();
       return started;
-    }
-
-    async function waiting(context) {
-      const mine = await asked(), out = [];
-      for (const { place, trees } of mine ? await questions(mine, context) : []) {
-        for (const { tree, versions: [{ from }] } of place === mine.places[0].ref ? trees : []) {
-          if (from === store) continue;
-          out.push(...(await from.posts(mine.id, context)).filter((p) => p.ref === tree));
-        }
-      }
-      return out;
     }
 
     /** Fail where an answer is due before this node's key may sign in `context`, or with null
@@ -198,13 +201,13 @@ const Restore = (() => {
       if (!mine) return;
       if (mine.held) throw new Error(mine.why);
       const { waiting } = await settle(mine, context ? await questions(mine, context) : []);
-      if (waiting.some((q) => q.place === mine.places[0].ref)) throw new Error(mine.why);
+      if (waiting.length) throw new Error(mine.why);
     }
 
-    return { ...store, review, waiting,
-      async publish(context, items) {
+    return { ...store, review,
+      async publish(context, ...posts) {
         await ready(context);
-        return await store.publish(context, items);
+        return await store.publish(context, ...posts);
       },
       async create(first, more) {
         await ready(null);

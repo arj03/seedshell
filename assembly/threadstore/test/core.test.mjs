@@ -250,19 +250,23 @@ test("a sync ends with all it asked for, where another took the log meanwhile", 
 const refOf = (n) => n.toString(16).padStart(16, "0");
 
 /** One author, `P`, whose `lines` are the keys of each of their devices by number, in order: a
- *  key takes the place of those before it on its line. A node signs with the first key `become`
- *  gives it, and answers for the others. A key `gone` is the author's no more. */
+ *  key takes the place of those before it on its line. A node signs with the key `become` gives
+ *  it. A key `gone` is the author's no more, and one `retired` signs no more. */
 function author(lines) {
   const P = sha(enc("an author")), keys = new Map(), nodes = new Map(), gone = new Set();
+  const retired = new Set(), ends = new Set();
   const num = (ref) => parseInt(ref, 16), held = (n) => keys.has(n) && !gone.has(n);
   const lineOf = (n) => lines.find((l) => l.includes(n)) ?? [];
   const names = (self) => ({
     async self() {
-      const [n] = nodes.get(self)?.has ?? [];
+      const n = nodes.get(self)?.has;
       return n === undefined ? n : { id: P, ref: refOf(n), key: keys.get(n) };
     },
     async keyOf(id, ref) { return held(num(ref)) ? { key: keys.get(num(ref)) } : null; },
-    async admit(id, ref) { return lineOf(num(ref)).findLast(held) === num(ref); },
+    async admit(id, ref, peer, context, top) {
+      const last = lineOf(num(ref)).findLast(held) === num(ref);
+      return (last && !retired.has(num(ref))) || ends.has([ref, hex(context), hex(top)].join());
+    },
     async standing(groups) {
       const took = (a, b) => lineOf(a).indexOf(a) > lineOf(a).indexOf(b) && lineOf(a).includes(b);
       return groups.map(([, refs]) => refs.filter((r) =>
@@ -271,15 +275,18 @@ function author(lines) {
     async mine() {
       const { has, held: may } = nodes.get(self) ?? {};
       if (!has) return null;
-      const after = (n) => lineOf(n).slice(0, lineOf(n).indexOf(n)).filter(held).map(refOf);
-      const places = has.map((n) => ({ ref: refOf(n), after: after(n) }));
-      return { id: P, held: !!may, why: "not yet", places };
+      const after = lineOf(has).slice(0, lineOf(has).indexOf(has)).filter(held).map(refOf);
+      return { id: P, ref: refOf(has), after, held: !!may, why: "not yet",
+        retired: [...retired].map(refOf) };
     },
-    async kept(context, ref) { return nodes.get(self).kept[`${context}.${ref}`] ?? null; },
+    async kept(context) { return nodes.get(self).kept[context] ?? null; },
     async found(questions) { nodes.get(self).asked = questions; },
+    async ends(list) {
+      for (const { ref, context, top } of list) ends.add([ref, context, top].join());
+    },
   });
-  const become = async (n, ...has) => {
-    for (const k of has) keys.set(k, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
+  const become = async (n, has) => {
+    keys.set(has, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
     nodes.set(n, { has, held: false, kept: {}, asked: [] });
     return nodes.get(n);
   };
@@ -288,8 +295,8 @@ function author(lines) {
   const back = async (n, peers, { pick = (v) => v[0], drop = [] } = {}) => {
     const me = nodes.get(n);
     await n.store.review(peers.map((p) => p.key));
-    for (const { context, place, tree, versions } of me.asked) {
-      const answer = me.kept[`${context}.${place}`] ??= { ids: [], trees: [] };
+    for (const { context, tree, versions } of me.asked) {
+      const answer = me.kept[context] ??= { ids: [], trees: [] };
       const ids = pick(versions).posts.map((p) => p.id);
       answer.trees.push(tree);
       answer.ids.push(...ids.filter((id, i) => !drop.includes(i)));
@@ -298,7 +305,7 @@ function author(lines) {
     await n.store.review();
   };
   const shown = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
-  return { P, names, become, back, shown, gone };
+  return { P, names, become, back, shown, gone, retired };
 }
 /** The author's nodes on one line of keys, 1 to 3, and a maker of them. */
 function moving(lines = [[1, 2, 3]]) {
@@ -539,17 +546,17 @@ test("a new key signs nothing its author has not said they keep, whatever the ol
   await sync(reader, old, "all");
   const me = await become(next, 2);
   await next.store.review([reader.key]);
-  assert.deepEqual([await shown(next), (await next.store.waiting(CTX)).map(textOf)], [[], ["T 1", "T 2"]]);
+  assert.deepEqual([await shown(next), me.asked[0].versions[0].posts.length], [[], 2]);
   await assert.rejects(say(next, T, "too soon"), /not yet/);
   // A thief with the old key writes on once the author has been asked, and holds a post back.
   await say(old, T, "thief 1");
   await thread(old, "thief X");
-  const [{ context, place, tree, versions: [v] }] = me.asked;
+  const [{ context, tree, versions: [v] }] = me.asked;
   // Nor is an answer about other trees one about this.
-  me.kept[`${context}.${place}`] = { ids: [], trees: [refOf(9)] };
+  me.kept[context] = { ids: [], trees: [refOf(9)] };
   assert.deepEqual([await next.store.review([]), me.asked.length], [[], 1]);
   const kept = { ids: v.posts.map((p) => p.id), trees: [tree] };
-  me.kept[`${context}.${place}`] = kept;
+  me.kept[context] = kept;
   assert.deepEqual(await next.store.review([old.key]), [CTX]);
   for (const n of [next, reader]) {
     await take(n, old);
@@ -636,36 +643,39 @@ test("two devices write at once, and each starts over with its own posts alone",
   }
 });
 
-test("a key that takes a retired device's place beside its own signs what is kept in a tree of its own", async () => {
-  // The laptop signs with 1, and takes the phone's place, 11's, as 13.
-  const { P, make, become, back, shown } = moving([[1], [11, 13], [21]]);
-  const [laptop, phone, bob, late, tablet] = ["laptop", "phone", "bob", "late", "tablet"].map((n) => make(n));
+test("a retired key's posts reach who has none, and nothing it signs after does", async () => {
+  const { P, make, become, retired, shown } = moving([[1], [11]]);
+  const [laptop, phone, behind, ahead, bob, late] =
+    ["laptop", "phone", "behind", "ahead", "bob", "late"].map((n) => make(n));
   await become(laptop, 1);
   await become(phone, 11);
-  const T = await thread(laptop, "laptop");
-  await sync(phone, laptop, "all");
-  await say(phone, T, "phone 1");
-  await say(phone, T, "thief");
-  for (const n of [laptop, bob]) await sync(n, phone, "all");
-  const me = await become(laptop, 1, 13);
+  const T = await thread(phone, "phone");
+  await sync(behind, phone, "all");
+  await say(phone, T, "phone 2");
+  await sync(laptop, phone, "all");
+  await say(phone, T, "not on the laptop");
+  await sync(ahead, phone, "all");
+  retired.add(11);
   await laptop.store.review();
-  assert.deepEqual(me.asked.map((q) => [q.place, q.tree]), [[refOf(13), refOf(11)]]);
-  // It is asked, and may write as itself meanwhile, while what the phone wrote stays.
-  await say(laptop, T, "laptop 2");
+  await say(phone, T, "thief");
+
+  // Bob is new: he meets the thief first, and then the laptop, and hands on what he has.
+  const was = ["phone 1", "phone 2"];
+  assert.match((await take(bob, phone)).faults[0].why, /retired key/);
+  assert.deepEqual(await shown(bob), []);
   await sync(bob, laptop, "all");
-  assert.equal((await texts(bob, P, T)).length, 4);
-  await back(laptop, [], { drop: [1] });
-  const all = ["laptop 1", "laptop 2", "phone 1"];
-  await become(tablet, 21);
-  for (const n of [bob, late, tablet]) {
-    await sync(n, laptop, "all");
-    assert.deepEqual([await shown(n), (await refsIn(n)).length], [all, 2], n.name);
-  }
-  await say(phone, T, "more");
-  for (const n of [bob, laptop]) {
+  await sync(late, bob, "all");
+  await sync(behind, bob, "all");
+  for (const n of [bob, late, behind]) {
     await take(n, phone);
-    assert.deepEqual(await shown(n), all, n.name);
+    await take(n, ahead);
+    assert.deepEqual(await texts(n, P, T), was, n.name);
   }
+  assert.deepEqual(await texts(ahead, P, T), [...was, "not on the laptop"], "nothing is taken away");
+  // Where it goes in one context says nothing of another.
+  const OTHER = enc("other");
+  await publish(phone, [{ thread: null, body: enc("elsewhere") }], OTHER);
+  assert.match((await bob.store.sync([phone.key], OTHER, "all")).faults[0].why, /retired key/);
 });
 
 test("a key its author never had counts no more, and the one it took the place of does", async () => {

@@ -106,7 +106,7 @@ export function readNames(bytes, me) {
  *  signature over at most MAX_SIGN_BYTES by the key a seed gives, under its app's own scope
  *  (`sign`), as that app's guest would sign: so a key the view derives, and keeps nowhere,
  *  signs what the guest checks. */
-export const MAX_BOOT_NOTE = 16 * 1024;
+export const MAX_BOOT_NOTE = 512 * 1024;
 export const MAX_KEY_SEEDS = 16;
 export const MAX_SIGN_BYTES = 16 * 1024;
 

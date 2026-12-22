@@ -20,8 +20,9 @@
 //     names: { self(), keyOf(author, ref, peer), admit(author, ref, peer), standing(groups) },
 //                                        who signs. A root names its key by `ref`, 8 bytes in
 //                                        hex that mean nothing here: self() answers { id, ref,
-//                                        key }, keyOf { key } or null, admit whether ref is a
-//                                        key the author signs with now, and standing, for each
+//                                        key }, keyOf { key } or null, admit whether to take a
+//                                        new root of that key's, told its context and its log's
+//                                        top after `peer`, and standing, for each
 //                                        [author, refs], those of the refs that are still the
 //                                        author's and whose place no other of them took
 //     at,                                what its keys in fs begin with (default: nothing)
@@ -63,6 +64,17 @@ const Threadstore = (() => {
   }
   const readRoot = (b) => ({ bytes: b, author: b.subarray(0, 32), ref: toHex(b.subarray(32, 40)),
     count: readU32(b, 40), top: b.subarray(44, ROOT) });
+  /** `made` posts by thread, in hex, the newest threads last, as a tree's log has them. */
+  function byThread(made) {
+    const out = new Map();
+    for (const { thread, post } of made) {
+      const th = toHex(thread), posts = out.get(th) ?? [];
+      posts.push(post);
+      out.delete(th);
+      out.set(th, posts);
+    }
+    return out;
+  }
   /** Of `posts`, the oldest first, each naming as its parent the one it takes the place of:
    *  the one that counts, the last that no other names, whatever times they give. */
   const newest = (posts) =>
@@ -628,7 +640,9 @@ const Threadstore = (() => {
             const sig = root.bytes.subarray(ROOT);
             if (!k || (await host.call("identity/verify-hybrid", [k.key.subarray(0, ED), k.key.subarray(ED), sig.subarray(0, 64), sig.subarray(64),
               DOMAIN_ROOT, named(context), root.bytes.subarray(0, ROOT)]))[0] !== 1) fail("a bad root signature");
-            if ((await names.admit(author, ref, peer)) !== true) fail("a root from a retired key");
+            if ((await names.admit(author, ref, peer, context, root.top)) !== true) {
+              fail("a root from a retired key");
+            }
           }
           // The log moves on only from where it ends, and a node that keeps starts it at 0.
           const moves = E < root.count;
@@ -846,14 +860,26 @@ const Threadstore = (() => {
 
     // ---- writing ----
 
-    /** Begin this author's tree under the key `ref` in `context`, where it has none, with
-     *  `posts`, `signedPosts`' as they are: a post's id has the author in it, and not the key. */
-    async function startOver(context, ref, posts) {
-      const me = { ...(await names.self()), ref };
-      await locked(prefix(me.id, ref, context), async () => {
-        const t = await load(me.id, ref, context);
-        if (!t.root) await sign(t, me, context, posts);
+    /** Begin the tree of author `id` under the key `ref` in `context`, where it has none, with
+     *  `posts`, `signedPosts`' as they are: a post's id has the author in it, and not the key.
+     *  `sig` is the root's signature where the key is not this node's (`draft`). */
+    async function startOver(context, { id, ref }, posts, sig = null) {
+      await locked(prefix(id, ref, context), async () => {
+        const t = await load(id, ref, context);
+        if (!t.root) await sign(t, { id, ref, sig }, context, posts);
       });
+    }
+
+    /** What a key that is not this node's signs for `startOver` to begin a tree with `posts`
+     *  and then new ones, `publish`'s `items`: { posts, message }, all the posts and the bytes
+     *  to sign. Nothing is written. */
+    async function draft(context, { id, ref }, posts, items = []) {
+      const all = [...posts, ...(await makePosts({ id }, null, items))], updates = [];
+      for (const [thread, of] of byThread(all)) {
+        updates.push(concat([fromHex(thread), u32(of.length), await topOf(await add([], 0, of))]));
+      }
+      const root = [treeId(id, ref), u32(updates.length), await topOf(await add([], 0, updates))];
+      return { posts: all, message: concat([DOMAIN_ROOT, named(context), ...root]) };
     }
 
     /** New posts after those of tree `t`, each { thread, kind, parent, body }: `thread` null
@@ -890,13 +916,7 @@ const Threadstore = (() => {
         fail("sync first: this node does not have the end of its own log");
       }
       t.log ??= newLog(dataKey(t.tag, "log"), UPDATE);
-      const writes = new Map(), n = t.log.end, updates = [], written = [];
-      for (const { thread, post } of made) {
-        const th = toHex(thread), posts = writes.get(th) ?? [];
-        posts.push(post);
-        writes.delete(th);                             // the log has its newest threads last
-        writes.set(th, posts);
-      }
+      const writes = byThread(made), n = t.log.end, updates = [], written = [];
       // A lane is behind where the log has a later update of its thread than the lane's own,
       // by another device of the author's: only those after it are read, none for a new thread,
       // and they must be held.
@@ -924,7 +944,8 @@ const Threadstore = (() => {
       if (t.checked === n) t.checked = t.log.end;     // each update is of a lane just written
       const top = await topOf(t.log.peaks);
       const body = concat([treeId(me.id, me.ref), u32(t.log.end), top]);
-      t.root = readRoot(concat([body, await host.call("identity/sign-hybrid", [DOMAIN_ROOT, named(context), body])]));
+      const signs = [DOMAIN_ROOT, named(context), body];
+      t.root = readRoot(concat([body, me.sig ?? (await host.call("identity/sign-hybrid", signs))]));
       await save(t, written);
       return { links: made.map(({ post }) => concat([me.id, idIn(post)])),
         posts: made.map(({ thread, post }) =>
@@ -932,12 +953,13 @@ const Threadstore = (() => {
     }
 
     /** Write posts in this node's own lanes under `context` (`makePosts`' items), under one
-     *  signature. Answers { links, posts }, each post with its body's hash. */
-    async function publish(context, items) {
+     *  signature, after `again`, posts of this author's as they are ({ thread, post }). Answers
+     *  { links, posts }, each post with its body's hash. */
+    async function publish(context, items, again = []) {
       const me = await names.self();
       return await locked(prefix(me.id, me.ref, context), async () => {
         const t = await load(me.id, me.ref, context);
-        return await sign(t, me, context, await makePosts(me, t, items));
+        return await sign(t, me, context, [...again, ...(await makePosts(me, t, items))]);
       });
     }
 
@@ -967,8 +989,8 @@ const Threadstore = (() => {
         }
       }
       return held.sort((a, b) => timeOf(a.p) - timeOf(b.p)).map(({ p, th, ref, index }) => ({
-        author: author.slice(), ref, thread: fromHex(th), index, time: timeOf(p),
-        id: idIn(p).slice(), kind: p[40],
+        author: author.slice(), ref, thread: fromHex(th), index, post: p,
+        time: timeOf(p), id: idIn(p).slice(), kind: p[40],
         parent: { author: p.slice(41, 73), id: p.slice(73, 105) },
         bodyHash: p.slice(105, 137), blen: readU32(p, 137), link: concat([author, idIn(p)]) }));
     }
@@ -1016,8 +1038,8 @@ const Threadstore = (() => {
 
     const authors = async (context = EMPTY) => [...new Map((await trees(context)).map((h) => [toHex(h.author), h.author])).values()];
 
-    return { onFrame, sync, heads: trees, signedPosts, topAt, startOver, older, list, push, publish, create, posts, lanes, threads,
-      logs, authors, names };
+    return { onFrame, sync, heads: trees, signedPosts, topAt, startOver, draft, older, list, push,
+      publish, create, posts, lanes, threads, logs, authors, names };
   }
 
   return { open, newest };

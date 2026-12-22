@@ -1,7 +1,7 @@
 // The keeper: a storage box for circles. An always-on node with no page that joins circles
 // like any member and keeps every member's data whole: every writer's lanes of the circle,
 // their forum posts in the circle's space and the images those show, each from its start, and
-// every member's persona log and profile. It writes nothing but its own persona's record and
+// every member's persona, its keys and profile. It writes nothing but its own persona's keys and
 // profile. A member whose browser lost what it held gets it back from the keeper alone.
 //
 //   npm run keeper -- --relay <ws://<relay key>.<secret>@host:port> --room <name>
@@ -40,7 +40,7 @@ export const KEEPER_APPS = ["persona", "circles", "forum"];
 export const KEEP_EVERY_MS = 60_000;
 
 /** One round of keeping, on `node` (hostNode's): circles followed whole from every linked
- *  peer, the persona log of every member of every circle asked for, and every circle space's
+ *  peer, the persona of every member of every circle asked for, and every circle space's
  *  forum space taken whole. Answers what is held. */
 export async function keepOnce(node) {
   const call = async (label, request) => {

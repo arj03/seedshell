@@ -1236,8 +1236,8 @@ try {
   }
 
   // 31. D makes a persona in the Persona view: 12 words shown once, derived there, the public
-  //     keys asked of the shell; then the shell, asked to, restarts the browser as the node the
-  //     persona's first epoch gives, and hands the persona app its note
+  //     keys asked of the shell; then the shell, asked to, restarts the browser with a new key,
+  //     and hands the persona app its note, with what the phrase signed
   await waitFor("D: the Persona view says the browser is a persona of its own key", async () =>
     (await persona(D, text("kind"))) === "This browser's own persona");
   const shown = (id) => `!document.getElementById('${id}').hidden`;
@@ -1258,12 +1258,13 @@ try {
   await persona(D, click("use"), true);                 // a person's click: the shell asks then
   await waitFor("D: the browser comes back as the node the persona's seed gives", async () =>
     (await page(D, text("key-origin"))).includes("from a seed persona gave it, kept on this device") && /^id [0-9a-f]{8}$/.test(await page(D, text("identity-pill"))), 30000);
-  const personaId = await page(D, "JSON.parse(localStorage.getItem('shell.seed')).note.slice(0, 64)");
   const kept = await page(D, "JSON.stringify([{ ...sessionStorage }, { ...localStorage }])") + (await everythingKept(D));
   check(!kept.includes(phrase) && !kept.includes(phrase.split(" ")[0] + " " + phrase.split(" ")[1]),
     "D: the phrase is kept nowhere in the browser, only the seed and its note");
-  await waitFor("D: the persona app signs the persona's first record", async () =>
-    (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
+  const isDevice = async (tab) =>
+    (await persona(tab, text("standing"))).startsWith("This browser is one of its devices");
+  await waitFor("D: the browser is the persona's first device", () => isDevice(D), 30000);
+  const personaId = await persona(D, "status.id");
   check((await persona(D, text("who"))).includes(personaId.slice(0, 16)), "D: the Persona view names the persona");
   // The persona takes a nick and a picture, which name the tab to the shell and every app
   // (the picture as the view makes one from a file, which a test cannot pick)
@@ -1357,8 +1358,7 @@ try {
   //     what its forum keeps, and what D wrote comes back from E
   await send("Page.reload", {}, D.sid);
   await waitFor("D: the same persona after a reload", async () =>
-    (await page(D, "JSON.parse(localStorage.getItem('shell.seed') ?? '{}').note.slice(0, 64)")) === personaId
-    && (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
+    (await isDevice(D)) && (await persona(D, "status.id")) === personaId, 30000);
   await waitFor("D: the persona's nick is kept", async () => (await persona(D, "document.getElementById('nick').value")) === "annie", 30000);
   await waitFor("D: and the shell names the keeper by its nick again, though nothing changed", async () => (await page(D, text("room-list"))).includes("keeper"), 30000);
   await waitFor("D: the forum is back, offering the room", async () => (await spaceNames(D)).includes("#forum"), 30000);
@@ -1381,7 +1381,7 @@ try {
   // 37. both clear what circles and forum keep, so neither holds anything the other could give
   //     back: the circle, and its thread, come back from the keeper alone
   for (const tab of [D, E]) for (const app of ["Forum", "Circles"]) await clearKept(tab, app);
-  await waitFor("D: the same persona", async () => (await persona(D, text("standing"))).startsWith("It comes from your recovery phrase"), 30000);
+  await waitFor("D: the same persona", () => isDevice(D), 30000);
   // Each tab is held to what only the guests having it again can give: the circle's space,
   // picked, and its thread. The overview is got to again until it is there.
   for (const tab of [D, E]) {
@@ -1397,19 +1397,19 @@ try {
     await waitFor(`${tab.name}: with its text`, async () => (await postsShown(tab)) === "Just us.");
   }
 
-  // 38. E restores D's persona from its phrase and moves it there. E's Persona app shows when
+  // 38. E takes D's place in its persona, with the phrase. E's Persona app shows when
   //     the newest posts found were and who has the same, and no app writes until E says they
   //     are the latest
   await openApp(E, "Persona");
   await persona(E, `${click("restore")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
-  await waitFor("E: finds D's persona by its phrase", async () => persona(E, `${shown("found")} && ${shown("move")}`), 60000);
-  await persona(E, click("move"), true);
+  await waitFor("E: finds D's persona by its phrase, and offers to take its device's place", async () =>
+    persona(E, `${shown("found")} && ${shown("close")} && !!document.getElementById('found-place').value`), 60000);
+  await persona(E, click("found-start"), true);
   await waitFor("E: comes back as D's persona, and asks whether its posts are its latest", async () =>
-    (await page(E, "JSON.parse(localStorage.getItem('shell.seed') ?? '{}').note?.slice(0, 64)")) === personaId
-    && persona(E, shown("latest")), 60000);
+    (await persona(E, "status?.id")) === personaId && persona(E, shown("latest")), 60000);
   await waitFor("E: the circle's thread is found, with no app opened, and the keeper has the same", async () => {
     await persona(E, click("latest-again"));
-    return /Forum · [^·]+ · \S+ has the same/.test(await persona(E, text("latest-list")));
+    return /Forum from device · [^·]+ · \S+ has the same/.test(await persona(E, text("latest-list")));
   }, 30000);
   check(/Circle only/.test(await persona(E, text("latest-list"))), "E: by what the thread says");
   await openApp(E, "Forum");
@@ -1437,19 +1437,19 @@ try {
   await pickSpace(E, "◯ friends");
   await waitFor("E: without the thread left out", async () => (await threadTitles(E)) === "Moved", 30000);
   //     D, whose key counts no more, goes on as another device of the persona's: it restarts
-  //     with a key of its own and shows a code, which E, the main one now, lists it by. It is
-  //     in the circle with no request of its own, and writes there as the same persona
+  //     with a new key and shows a code, which E adds it by. It is in the circle with no
+  //     request of its own, and writes there as the same persona
   await openApp(D, "Persona");
-  await waitFor("D: its key counts no more, and it may be a device instead", async () =>
-    persona(D, `${shown("new-key")} && ${text("new-key")} === 'Use it here as a device'`), 30000);
+  await waitFor("D: its key counts no more, and it may have a new one", async () =>
+    persona(D, `${shown("new-key")} && status.state === 'retired'`), 30000);
   await persona(D, click("new-key"), true);
-  await waitFor("D: comes back with a code for the main device", async () =>
+  await waitFor("D: comes back with a code for a device that counts", async () =>
     /^([0-9a-f]{4} ){3}[0-9a-f]{4}$/.test(await persona(D, text("code"))), 60000);
   const asks = await persona(D, text("code"));
-  await waitFor("E: lists it by the code, once the two are linked", async () => {
+  await waitFor("E: adds it by the code, once the two are linked", async () => {
     await persona(E, `document.getElementById('device-code').value = '${asks}';
       document.getElementById('device-name').value = 'laptop'; ${click("device-add")}`);
-    return /^laptop · [0-9a-f]{8}/.test(await persona(E, text("devices-list")));
+    return /laptop · [0-9a-f]{8}/.test(await persona(E, text("devices-list")));
   }, 60000);
   await waitFor("D: is one of the persona's devices, with nothing to confirm", async () =>
     persona(D, `${text("standing")}.startsWith('This browser is one of its devices')
@@ -1469,10 +1469,9 @@ try {
   const version = (nick, id) => ({ here: false, whole: true,
     peers: [{ peer: id.repeat(64), nick, same: true }],
     posts: [{ id: id.repeat(64), time: 1, text: `written by ${nick}` }] });
-  const question = { app: "forum", key: "forum.00.0000000000000002", tree: "0000000000000001",
-    device: null, versions: [version("bob", "a"), version("cat", "b")] };
-  const told = { type: "status", state: "current", id: personaId, epoch: 1, held: true,
-    latest: [question] };
+  const question = { app: "forum", key: "forum.00", tree: "8000000000000001", own: false,
+    device: "laptop", versions: [version("bob", "a"), version("cat", "b")] };
+  const told = { type: "status", state: "current", id: personaId, held: true, latest: [question] };
   const list = text("latest-list");
   await waitFor("E: is shown one of two versions, and picks the other", async () => {
     await page(E, `document.querySelector('.app-frame[title="Persona UI"]').contentWindow
@@ -1483,14 +1482,15 @@ try {
     await persona(E, "document.querySelectorAll('#latest-list input[type=radio]')[1].click()");
     return persona(E, `${list}.includes('written by cat') && !${list}.includes('written by bob')`);
   });
-  //     The persona's next key is a click away, and its words, and what the apps kept comes along
+  //     With its words the browser takes a new key, and what the apps kept comes along
   const booted = async () => JSON.parse(await page(E, "localStorage.getItem('shell.seed')"));
   const before = await booted();
   await persona(E, `${click("move-on")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
-  await waitFor("E: is offered the persona's next key, and not the one it has", async () =>
-    persona(E, `${shown("found")} && ${shown("move")} && !${shown("again")}`), 60000);
-  await persona(E, click("move"), true);
-  await waitFor("E: moves to it, and is asked of the posts it had", async () => {
+  await waitFor("E: is asked of D's device, and may change just that", async () =>
+    persona(E, `${shown("found")} && ${shown("only-say")}
+      && ${text("found-devices")}.includes('laptop')`), 60000);
+  await persona(E, click("found-start"), true);
+  await waitFor("E: takes a new key, and is asked of the posts it had", async () => {
     const { seed, dir } = await booted();
     return seed !== before.seed && /^[0-9a-f]{64}$/.test(dir)
       && persona(E, `${shown("latest")} && ${list}.includes('Moved')`);

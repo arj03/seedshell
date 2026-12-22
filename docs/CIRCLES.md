@@ -16,7 +16,7 @@ the same signed posts.
   can make a new one, which voids the old.
 - **Members are ids,** read through names: `keyOf(id, ref?)`, `idOf(peer key)` and
   `version()`. The ids are personas, which outlive lost and stolen keys, so a circle survives
-  any member rotating without anyone editing it. A member may have several devices, and is in
+  any member changing keys without anyone editing it. A member may have several devices, and is in
   with all of them. Everything circles hands on, and everything it is asked about, is a peer
   key: one of a member's current ones, or its **retired** keys.
 - A **knock** is a joiner's signed request to join one circle, good for seven days. An
@@ -68,8 +68,8 @@ kick the knocks it voids, an unban the ban it lifts.
   what it already holds.
 - **What members say.** A circle's conversation belongs to the app members use; circles tells
   it who is in.
-- **Decentralized authority.** The owner is the root, and it is a persona, so a rotation or a
-  recovery keeps it the owner. A circle whose owner's persona is lost for good, phrase and
+- **Decentralized authority.** The owner is the root, and it is a persona, so it stays the
+  owner when its keys change. A circle whose owner's persona is lost for good, phrase and
   all, is frozen. Nobody hands a circle on: its id commits to its owner.
 - **Hiding who is in two circles.** An id is the same in every circle it is in.
 
@@ -133,7 +133,7 @@ counts      a kick or ban, when its author ranks above its target;
             an unban, when it is by the ban's author, or by a higher rank.
 
 in(x)  =    x is the owner                                                     → in
-            x has a knock it signed for this circle at its epoch, accepted by a writer
+            x has a knock a key of its own signed for this circle, accepted by a writer
               who is in, or whose removal kept that accept, and no kick or ban that
               counts voids that knock                                          → in, unless
             a ban of x counts and no unban that counts lifts it                → out
@@ -155,25 +155,26 @@ In is computed from the owner outward until nothing changes. The admins are memb
 | A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
 | A member leaves | It kicks itself, and is out until a member accepts a new knock. As with a kick, a knock it made earlier that a member still holds, unaccepted, lets it back in if accepted. |
 | An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank; to keep them, the owner unmakes it first. |
-| The owner's key is stolen | The thief can post until the owner rotates and nodes learn of it. Once a node knows the owner's later epoch, it refuses anything new the old key signs, and what the owner leaves out of what it signed before no longer counts. A node that has not yet learned still takes it. |
+| The owner's key is stolen | The thief can post until the owner retires the key and nodes learn of it. They then refuse anything new it signs. What it signed before stays until a new key takes its place, and leaves out what the thief did. A node that has not yet learned still takes it. |
 | A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |
 | A writer signs two lanes of one length | A fork. A node keeps the one it saw first and refuses the other. |
 
-## When a writer rotates
+## When a writer's key changes
 
-**A rotated writer signs nothing until its user confirms what was found** (PERSONA.md, The
-cutover). Then its new node starts a tree in the circle under the new key, with the posts they
-kept signed again, even with no new one, and tells the members. What they leave out, a thief's,
-no longer counts: someone let in by it is out. Once a node knows a writer is at a later epoch,
-it refuses a new tree, post or knock signed at an earlier one, the writer's own new node too. An
-owner's new node knows its circle again once its user has confirmed.
+**A new key signs nothing until its user confirms what was found** (PERSONA.md, The cutover).
+Then its new node starts a tree in the circle under the new key, with the posts they kept signed
+again, even with no new one, and tells the members. What they leave out, a thief's, no longer
+counts: someone let in by it is out. Once a node knows that a key is retired, it refuses a new
+tree, post or knock it signs, the writer's own new node too. An owner's new node knows its circle
+again once its user has confirmed.
 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
 syncs a circle before it writes in it.
 
-**Members do nothing when a member rotates,** or adds a device. A knock names an id and, by its
-`ref`, the key that signed it, and is checked against the key `keyOf` gives for that, so one
-already accepted stays good across rotations. A new knock signed by a retired key is refused.
+**Members do nothing when a member's key changes,** or it adds a device. A knock names an id and,
+by its `ref`, the key that signed it, and is checked against the key `keyOf` gives for that, so
+one already accepted stays good once the key is retired. A new knock signed by a retired key is
+refused.
 `isMember` answers for the new key as soon as the names know of it. The old key becomes a
 retired key of that member.
 
@@ -181,7 +182,7 @@ retired key of that member.
 
 **Circle lanes travel by threadstore's requests,** and their bodies as blobs. Each verifies on
 its own: posts against their lane's top, the top against a signed root, the root against the
-key `keyOf` gives for its epoch, and a body against the hash its post names. So any member
+key `keyOf` gives for its `ref`, and a body against the hash its post names. So any member
 holding them can serve them. Every node keeps its circles whole, every lane from its start,
 since who is in depends on every post.
 
@@ -283,7 +284,7 @@ it also runs the persona bundle.
   user; here, what tells one has to stand outside the lanes. A way to do it:
   1. **Self-verifying removals.** A kick or ban post carries its author's own signature over
      the circle id and the post's body, as a knock does (3.4 KB, and removals are rare). The
-     target checks it against its own stale copy: the signature is the remover's at its epoch,
+     target checks it against its own stale copy: the signature is of a key of the remover's,
      the remover outranks it there, and it voids the target's own knock. Only someone that
      copy says outranks it can sign one that passes.
   2. **The target asks.** When a peer its copy says is a member lets it read nothing of a

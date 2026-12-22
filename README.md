@@ -44,11 +44,10 @@ When peers know you only by your key, losing it means starting over, a thief who
 and using it on two devices at once can split your history in two. With
 [Persona](docs/PERSONA.md) you can replace the key and keep your name.
 
-Only your 12-word recovery phrase can move your name to a new key: it gives a recovery key,
-which signs each move and is kept on no device. So a thief who has a device's key, current or
-old, cannot move your name or stop it moving. When you move, the new key signs your posts
-again, and nothing an earlier key signed counts any more.
-That one step handles three problems:
+Your 12-word recovery phrase adds your first device, and only the phrase can put a new key in its
+place. It is kept on no device, so a thief who has a device's key, current or old, cannot take
+your name or stop you. A new key signs your posts again, and nothing the key before it signed
+counts any more. That one step handles three problems:
 
 - **You lost your key.** Your posts come back from the peers that have them, and the new key
   signs them.
@@ -64,10 +63,11 @@ and start a new one.
 This works because you may rewrite your own history here, once with each new key. That is a
 trade-off: a post you signed is not there for good, since you can leave it out when you move.
 
-You can be the same persona on several devices. Each has a key of its own, on a list that your
-main device keeps, so they can write at the same time, and peers see one person. If your phone
-is stolen, you retire it on the main device: the thief can no longer write as you, and you leave
-out what they wrote. You need the phrase only if the main device is stolen.
+You can be the same persona on several devices. Each has a key of its own, which another of your
+devices added, so they can write at the same time, and peers see one person. If your phone is
+stolen, you retire it on the device that added it: the thief can no longer write as you, and what
+you posted stays. To remove what the thief wrote, you put a new key in the phone's place. You need
+the phrase only for the first device.
 
 Other systems choose differently. In Scuttlebutt a feed can only be added to, so nobody can
 change what was said. But then a lost or stolen key means
@@ -77,8 +77,7 @@ change what was said. But then a lost or stolen key means
 can replace one, through [a central directory](https://web.plc.directory/spec/v0.1/did-plc)
 that keeps the order of the changes. Here the peers check the new key themselves, and the
 relay only connects them. A recovery key apart from the key in daily use is an old idea: an
-offline PGP key works so, and so do Bluesky's rotation keys. Taking two signed versions of one
-move as proof of a leak is from [KERI](https://arxiv.org/abs/1907.02143).
+offline PGP key works so, and so do Bluesky's rotation keys.
 [PERSONA](docs/PERSONA.md#prior-work) says where each part comes from.
 
 ## Quick start
@@ -140,8 +139,8 @@ are called, and the shell hands that to every app in the context. Without one, e
 is the start of its key.
 
 **A key from a seed.** An app may ask to restart the browser as the node a seed of its own
-gives, as a persona app does to make it one epoch of a persona, a name that outlives keys,
-restored from a recovery phrase on a new device with a peer or keeper that holds its history.
+gives, as a persona app does to make it a device of a persona, a name that outlives keys,
+restored with a recovery phrase on a new device from a peer or keeper that holds its history.
 The shell asks you first, keeps the seed on the device, and *My key* on the **Network** tab
 says where the key came from, with a way back to the browser's own, which forgets the seed
 and what was kept for it.
