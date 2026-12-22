@@ -1414,7 +1414,8 @@ try {
   check(/Circle only/.test(await persona(E, text("latest-list"))), "E: by what the thread says");
   await openApp(E, "Forum");
   await waitFor("E: the forum offers the room", async () => (await spaceNames(E)).includes("#forum"), 30000);
-  check(!(await spaceNames(E)).includes("◯ friends"), "E: and D's own circle not yet");
+  await waitFor("E: and the circle it was in, which it kept", async () =>
+    (await spaceNames(E)).includes("◯ friends"), 30000);
   await pickSpace(E, "#forum");
   await startThread(E, "Too soon", "Not yet.");
   await waitFor("E: the forum writes nothing, and says why", async () =>

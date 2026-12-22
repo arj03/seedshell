@@ -24,7 +24,7 @@ const probe = probeOf("persona");
 /** A node with Persona, booted as `boot` says, or with a key of its own. */
 async function nodeOf(name, boot = null, bundle = persona) {
   const n = await standUp(name, boot ? { identity: boot.identity } : {});
-  n.booted = fromJson(await n.install(bundle, { note: boot?.note }));
+  n.booted = fromJson(await n.install(bundle, { note: boot?.note, from: boot?.from }));
   await n.install(probe);
   n.boot = boot;
   return n;

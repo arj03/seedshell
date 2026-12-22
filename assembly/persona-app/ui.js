@@ -2,8 +2,8 @@
 // where this node says which persona it is. The phrase lives here alone, for as long as it is
 // shown or typed: the view derives the top key from it (phrase.js, `app.keysOf`), asks the guest
 // what that key is to sign (`draft`), and has the shell sign it (`app.sign`). A browser becomes
-// a device by restarting with a new random key (`app.boot`), with a note for the guest: which
-// persona, and what the phrase signed. The shell hands the note to the guest after every boot.
+// a device by restarting with a new random key (`app.boot`) on what it keeps, with a note for the
+// guest: the persona's id. The shell hands it the note after every boot.
 //
 // A browser becomes a device with no phrase too: it restarts the same way and shows a code, which
 // the user types on a device the persona has.
@@ -309,8 +309,8 @@ async function signed(more) {
 async function start(name, over = null) {
   const seed = crypto.getRandomValues(new Uint8Array(32)), id = fromHex(chosen.id);
   const request = await PersonaPhrase.request(id, seed, app.keysOf, app.sign);
-  const note = toJson({ id, ...(await signed({ request, name, over })) });
-  app.boot(seed, note, chosen.id === status?.id);
+  await ask({ op: "say", ...(await signed({ request, name, over })) });
+  app.boot(seed, id, true);
   notice("The shell asks you to confirm, then the browser restarts as this persona.");
 }
 
@@ -336,8 +336,7 @@ for (const id of ["cancel", "cancel-restore", "cancel-join"]) {
 /** Ask the shell to restart the browser with a new key, as a device of persona `id`. */
 function startDevice(id) {
   if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("A persona id is 64 hex digits.");
-  const note = toJson({ id: fromHex(id) });
-  app.boot(crypto.getRandomValues(new Uint8Array(32)), note, id === status?.id);
+  app.boot(crypto.getRandomValues(new Uint8Array(32)), fromHex(id), true);
   notice("The shell asks you to confirm, then the browser restarts and shows a code.");
 }
 $("join").addEventListener("click", () => { chosen = { joining: true }; notice(""); draw(); });

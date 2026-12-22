@@ -132,11 +132,14 @@ export async function standUp(name, { identity, requestMs = REQUEST_MS } = {}) {
   });
   const node = {
     name, shell, channels, key: kp.publicKey, me: hex(kp.publicKey), apps: new Map(), renders: new Map(),
-    /** Install a signed bundle, its renders kept for the test to read, and send it `boot`
-     *  with `note`, as the shell does. Answers the guest's answer to that. */
-    async install(blob, { replaces, note = new Uint8Array(0) } = {}) {
+    /** Install a signed bundle, its renders kept for the test to read, on a copy of what node
+     *  `from` keeps for it, if any, and send it `boot` with `note`, as the shell does. Answers
+     *  the guest's answer to that. */
+    async install(blob, { replaces, from, note = new Uint8Array(0) } = {}) {
       const renders = [];
       const app = await shell.install(blob, { replaces, onInbound: (claim, from, answer, oneWay) => { if (oneWay && answer.length) renders.push({ from: hex(from), bytes: new Uint8Array(answer) }); } });
+      const kept = from?.apps.get(app.manifest.app).fs;
+      for (const k of kept ? await kept.list("") : []) await app.fs.put(k, await kept.get(k));
       node.apps.set(app.manifest.app, app);
       node.renders.set(app.manifest.app, renders);
       return await node.op(app.manifest.app, APP_OP_BOOT, note).catch(() => new Uint8Array(0));

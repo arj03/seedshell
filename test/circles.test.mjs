@@ -25,7 +25,7 @@ const probe = probeOf("circles");
 async function circleNode(name, { root = null, on = null, boot = null } = {}) {
   boot ??= root ? await bootFrom(root, on ? { on, inPlace: "laptop" } : {}) : null;
   const n = await standUp(name, boot ? { identity: boot.identity } : {});
-  await n.install(personaBlob, { note: boot?.note });
+  await n.install(personaBlob, { note: boot?.note, from: boot?.from });
   await n.install(circlesBlob);
   await n.install(probe);
   n.boot = boot;

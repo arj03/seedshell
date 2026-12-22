@@ -14,7 +14,8 @@ the Persona app: **Create persona** shows a 12-word recovery phrase; write it do
 wrote them down: use this persona**. Each browser has a key of its own, which it can only
 take by restarting: the view makes a new one, has the phrase sign that it is the persona's first
 device, and asks the shell to restart with it. The shell asks you, keeps the key's seed (never the
-phrase) on the device, and reloads. Apps reading names through Persona know you by the persona id.
+phrase) on the device, and reloads, with what the apps kept. Apps reading names through Persona
+know you by the persona id.
 
 **The phrase is not a backup on its own.** It gives the persona's id and the right to add and
 retire its devices. It does not hold your posts, or say which devices the persona has now.
@@ -40,8 +41,9 @@ place of, and press **Use it here**. It restarts with a new key, and the old one
 The forum gets your own posts back from the members who hold them, thread by thread. The Persona
 app then asks **Is this your latest?**: it shows your posts in each app, what they say and when,
 and which peers have the same. You can read meanwhile, but write nothing until you say yes, and
-your own old posts and circles appear in the apps only then. If a newer post is missing, link to a
-peer that has it first: what you wrote after the ones shown may otherwise be lost.
+your own old posts and circles appear in the apps only then, but for those this browser had. If a
+newer post is missing, link to a peer that has it first: what you wrote after the ones shown may
+otherwise be lost.
 
 **To use a persona on several devices,** do not type the phrase on each. On the new one press
 **Add to a persona I have** and paste the persona id, which **Copy persona id** gives on a device
@@ -187,7 +189,7 @@ THREADSTORE.md, and Persona's in PERSONA.md.
 | What | Encoding |
 | --- | --- |
 | Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `standing`, `mine`, `kept`, `found`, `ends`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
-| Persona boot note | JSON with bytes: `{ id }`, the persona this node is to be a device of, and where the phrase added it, what it signed: `{ top, ref, posts, bodies, sig }`, the top key, the tree's ref, its posts and their bodies, and the root's signature. Kept by the shell with the seed and handed back at the `boot` op. |
+| Persona boot note | `[persona id 32]`, the persona this node is to be a device of; kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
 | Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
 | Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
@@ -202,10 +204,11 @@ the id which of them count (`judge`), again whenever something of that persona's
 which personas have which peer key. Its service (`onApp`) is as PERSONA.md has it.
 The shell hands it the note its view kept with the boot seed at `onHost` (`boot`), once after
 install and before the context, and it answers where the node stands: current, asking to be a
-device, retired or replaced, or closed. The note carries what the phrase signed, so a device the
-phrase added knows that it counts before it meets anyone. The note is empty when the node's key is
-its own, and the guest then signs the first tree of a persona of that key. Every entrypoint defers,
-so two nodes asking each other at once do not each hold their realm and wait out the deadline.
+device, retired or replaced, or closed. What the phrase signed is in the store already, so a
+device the phrase added knows that it counts before it meets anyone. The note is empty when the
+node's key is its own, and the guest then signs the first tree of a persona of that key. Every
+entrypoint defers, so two nodes asking each other at once do not each hold their realm and wait
+out the deadline.
 
 A persona's **profile**, its nick and picture, is a post beside those, its body a blob; the last
 counts (PERSONA.md, The profile). A node takes the trees of its own persona, of one a linked peer
@@ -279,9 +282,9 @@ the browser as the node a view's seed gives, which the user confirms. The shell 
 with a note from the app and hands the note back at the `boot` op after every boot. Everything
 persona is the app's: the Persona view derives the top key's seed and the persona id from the
 phrase (`phrase.js`, by WebCrypto, with the public key asked of the shell). The guest works out
-what that key is to sign, and the view has the shell sign it. Then the view asks for the boot from
-a new random seed, with all this in the note. The phrase and the top key's seed live in the view
-alone, while the phrase is shown or typed.
+what that key is to sign, the view has the shell sign it, and the guest stores it. Then the view
+asks for the boot from a new random seed, on the same store, with the persona's id in the note.
+The phrase and the top key's seed live in the view alone, while the phrase is shown or typed.
 
 ## Keeper mode
 

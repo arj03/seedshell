@@ -7,12 +7,11 @@
 //
 // The top key comes from a recovery phrase, or is the node's own where it was booted with none.
 // The phrase never reaches the guest: it drafts what the top key is to sign (`draft`), the view
-// has that signed, and the guest takes it (`say`), at once or from the boot note.
+// has that signed, and the guest takes it (`say`).
 //
-// The shell calls it at onHost: `boot` with the note its view kept with the seed ({ id }, the
-// persona this node is to be a device of, with what `say` takes where the phrase added it; or
-// empty: a persona of the node's own key), `ctx`, `names` (key → nick, for the context) and
-// `ui` (the view's calls, and a keeper's `keep`).
+// The shell calls it at onHost: `boot` with the note its view kept with the seed (the id of the
+// persona this node is to be a device of; or empty: a persona of the node's own key), `ctx`,
+// `names` (key → nick, for the context) and `ui` (the view's calls, and a keeper's `keep`).
 
 const PERSONA = APP.protocols[0];
 const KEY = 1984, ED = 32, SIG = 3373;
@@ -555,9 +554,7 @@ async function draft({ top, salt, says = {}, request = null, name, over = null, 
   const number = close ? CLOSING : (p?.tree ? numberOf(p.tree) : 0) + 1;
   const ref = toHex(concat([u32(number), salt]));
   const { posts, message } = await store.draft(ABOUT, { id, ref }, again, made);
-  const bodies = items.map((i) => i.body);
-  for (const { post } of again) bodies.push((await blobs.get(ABOUT, post.slice(105, 137))) ?? EMPTY);
-  return { top, ref, posts, bodies, message };
+  return { top, ref, posts, bodies: items.map((i) => i.body), message };
 }
 
 /** Take what a top key signed, `draft`'s with its signature `sig`, and tell the peers linked. */
@@ -800,11 +797,9 @@ guest.names = async () => {
 
 guest.boot = async (note) => {
   await load();
-  const about = note.length ? peerJson(note) : null;
-  if (about?.id?.length === 32) {
-    self = about.id.slice();
+  if (note.length === 32) {
+    self = note.slice();
     wanted.add(toHex(self));
-    if (about.sig) await say(about);
   } else await ownPersona();
   return { type: "status", ...(await status()) };
 };

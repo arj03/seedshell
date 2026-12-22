@@ -57,8 +57,9 @@ export async function signed(root, ask = {}, on = null) {
 }
 
 /** What booting a new device of the phrase of `root` takes, as the view does it: the node's
- *  identity, from a random seed, and the note kept with that. The phrase is typed on node `on`,
- *  by default where nobody knows the persona yet. The new device is called `name`, or takes the
+ *  identity, from a random seed, the note kept with that, and the node `from` whose Persona it
+ *  goes on with: `on`, where the phrase is typed, by default where nobody knows the persona yet.
+ *  The new device is called `name`, or takes the
  *  place of the one named `inPlace`. `says` is what the user does of each other device: they go
  *  on as they are, unless given; and `also` of earlier keys, by ref. */
 const asIs = (d) => (d.retired ? "retired" : "use");
@@ -70,15 +71,16 @@ export async function bootFrom(root, options = {}) {
   const all = Object.fromEntries(found.map((d) => [d.ref, says(d)]));
   const request = await PersonaPhrase.request(id, seed, keysOf, sign);
   const ask = { name, over, request, says: { ...all, ...also } };
-  const note = toJson({ id, ...(await signed(root, ask, on)) });
-  return { id, seed, identity: deriveNodeKey(sodium, seed), note };
+  const from = on ?? (await firstDesk());
+  await act(from, { op: "say", ...(await signed(root, ask, from)) });
+  return { id, seed, identity: deriveNodeKey(sodium, seed), note: id, from };
 }
 const hex = (b) => Buffer.from(b).toString("hex");
 
 /** What booting as a device that asks to be one of persona `id`'s takes. */
 export function deviceOf(id) {
   const seed = new Uint8Array(randomBytes(32));
-  return { id, seed, identity: deriveNodeKey(sodium, seed), note: toJson({ id }) };
+  return { id, seed, identity: deriveNodeKey(sodium, seed), note: id };
 }
 
 /** What the view's `confirm` says of `latest`, the persona app's, where the user picks a version

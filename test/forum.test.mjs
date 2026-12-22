@@ -22,7 +22,7 @@ const full = async (name, root = null, on = null, options = {}) => await fullOf(
   root ? await bootFrom(root, on ? { on, inPlace: "laptop" } : {}) : null, options);
 async function fullOf(name, boot, options = {}) {
   const n = await standUp(name, { ...options, ...(boot ? { identity: boot.identity } : {}) });
-  const answer = await n.install(bundles.persona, { note: boot?.note });
+  const answer = await n.install(bundles.persona, { note: boot?.note, from: boot?.from });
   n.booted = dec(answer);
   for (const label of ["circles", "forum"]) await n.install(bundles[label]);
   n.boot = boot;

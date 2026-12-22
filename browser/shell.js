@@ -173,8 +173,8 @@ const untoldPeers = new Map();
 // The browser keeps one store in IndexedDB (seedkernel-wasm/fs-idb): the page's own state
 // (`kept`), so its apps, rooms, contacts and relay are there again whenever it starts, and
 // each node's apps' data in a directory of that node's key (`nodeDir`), so a key from a seed
-// starts with nothing of another's, unless the app that gives it says it goes on from its last
-// (`dir`, that one's directory). One tab runs the node at a time (`holdNode`).
+// starts with nothing of another's, unless the app that gives it says it goes on from the one
+// before (`dir`, that one's directory). One tab runs the node at a time (`holdNode`).
 const SEED_STORE = "shell.seed";
 const OWN_KEY = "shell.identity";
 /** The seed this node boots from, if any: `{ seed, app, note, dir? }` in hex. */
@@ -1284,8 +1284,8 @@ async function tellBooted(rec) {
 
 /** An app asks to restart the browser's node as the one `msg.seed` gives, or, for null, as
  *  the browser's own again. The user decides: the key is who this node is to every peer and
- *  app. With `msg.keep`, the node goes on from the last seed the same app gave, with what the
- *  apps kept under it. */
+ *  app. With `msg.keep`, the node goes on with what the apps kept here, unless another app
+ *  gave this key's seed. */
 function bootFromSeed(rec, msg) {
   const { seed } = msg;
   const note = msg.note instanceof Uint8Array ? msg.note : EMPTY;
@@ -1311,7 +1311,7 @@ function bootFromSeed(rec, msg) {
   forgetSeed();
   if (seed) {
     const keep = { seed: toHex(seed), app: rec.key, note: toHex(note) };
-    if (msg.keep === true && booted?.app === rec.key) keep.dir = homeHex;
+    if (msg.keep === true && (!booted || booted.app === rec.key)) keep.dir = homeHex;
     localStorage.setItem(SEED_STORE, JSON.stringify(keep));
   }
   void restart();

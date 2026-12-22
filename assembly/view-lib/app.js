@@ -25,8 +25,8 @@
 //   app.boot(seed, note, keep)     ask the shell to restart the browser as the node `seed`
 //                                  gives, keeping `note`, not empty, for this app; `seed`
 //                                  null goes back to the browser's own key. With `keep`, what
-//                                  the apps keep under this app's last seed comes along. Only
-//                                  from a click, and the user is asked first
+//                                  the apps keep comes along, unless another app gave this
+//                                  key's seed. Only from a click, and the user is asked first
 //
 // The view side of guest-lib/room-pipe.js:
 //
