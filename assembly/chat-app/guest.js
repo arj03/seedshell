@@ -19,7 +19,6 @@ const CHAT = "chat";
 
 /** This node's key in hex, which the host writes (seedkernel §12.3). */
 const ME = HOST.identity;
-const isConv = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
 /** A message's content: its text, or its image. */
 const contentOf = ({ text, image }) =>
   (image instanceof Uint8Array ? { image } : typeof text === "string" ? { text } : null);
@@ -33,8 +32,8 @@ function said(from, m) {
   const content = m && contentOf(m);
   if (!content) return null;
   let conv;
-  if (isConv(m.room) && (from === ME || inRoom(m.room, from))) conv = m.room;
-  else if (isConv(m.to) && from === ME) conv = m.to;
+  if (isId(m.room) && (from === ME || inRoom(m.room, from))) conv = m.room;
+  else if (isId(m.to) && from === ME) conv = m.to;
   else if (m.to === ME) conv = from;
   else return null;
   return { type: "said", from, conv, ...content };
@@ -50,7 +49,7 @@ guest.peer = (caller, frame) => said(toHex(caller), peerJson(frame));
  *  message drawn as this node's own: the local echo. */
 guest.view = async ({ conv, ...rest }) => {
   const content = contentOf(rest);
-  if (!isConv(conv) || !content) return null;
+  if (!isId(conv) || !content) return null;
   const room = rooms.has(conv);
   const m = { [room ? "room" : "to"]: conv, ...content }, frame = toJson(m);
   const send = (p) => netSend(fromHex(p), CHAT, frame).catch(() => {});

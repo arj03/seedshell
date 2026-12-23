@@ -38,8 +38,9 @@ async function bodiesHeld(ctx, posts) {
   return posts;
 }
 
-/** `posts` by thread (hex), added to `out`. */
-function grouped(posts, out = new Map()) {
+/** `posts` by thread (hex). */
+function grouped(posts) {
+  const out = new Map();
   for (const p of posts) {
     const k = toHex(p.thread);
     if (!out.has(k)) out.set(k, []);
@@ -70,11 +71,8 @@ function gapsIn(posts) {
 /** Every post held in the space, or in `threads` (hex) alone, from every member's lanes, by
  *  thread (hex), with its body as held. */
 async function byThread(ctx, threads = null) {
-  const out = new Map(), asked = threads && [...threads].map(fromHex);
-  for (const author of await store.authors(ctx)) {
-    grouped(await bodiesHeld(ctx, await store.posts(author, ctx, asked)), out);
-  }
-  return out;
+  const asked = threads && [...threads].map(fromHex);
+  return grouped(await bodiesHeld(ctx, await store.posts(null, ctx, asked)));
 }
 
 /** A thread's posts from every member's lane, oldest first, as shown (`shown`). */

@@ -14,7 +14,7 @@
 // `names` (key → nick, for the context) and `ui` (the view's calls, and a keeper's `keep`).
 
 const PERSONA = APP.protocols[0];
-const KEY = 1984, ED = 32, SIG = 3373;
+const KEY = 1984, SIG = 3373;
 const DOMAIN_DEVICE = utf8Encode("persona-device-v2\0");
 const DOMAIN_END = utf8Encode("persona-end-v1\0");
 /** The threadstore context of a persona's posts about itself, and their kinds. */
@@ -58,13 +58,6 @@ const personaOf = (id) => personas.get(toHex(id));
 const zero = (bytes) => bytes.every((b) => b === 0);
 const refOf = (id) => toHex(concat([[id[0] | 0x80], id.subarray(1, 8)]));
 
-/** Whether `sig` is of the node key `key`, both halves, over `body`. */
-async function signedBy(key, sig, body) {
-  const ok = await host.call("identity/verify-hybrid", [key.subarray(0, ED), key.subarray(ED),
-    sig.subarray(0, 64), sig.subarray(64), body]);
-  return ok[0] === 1;
-}
-
 /** Load what is stored, once. */
 function load() {
   ready ??= (async () => {
@@ -91,7 +84,7 @@ const requestBody = (id) => concat([DOMAIN_DEVICE, id, myKey]);
 async function requested(id, raw) {
   if (raw.length !== REQUEST + SIG || !equal(raw.subarray(0, 32), id)) return null;
   const body = raw.slice(0, REQUEST), key = body.subarray(32);
-  const ok = await signedBy(key, raw.subarray(REQUEST), concat([DOMAIN_DEVICE, body]));
+  const ok = await signedBy(key, raw.subarray(REQUEST), [DOMAIN_DEVICE, body]);
   return ok ? key : null;
 }
 const nameText = (name) =>
@@ -325,7 +318,7 @@ async function askProfiles(ids) {
   const fresh = ids.filter((h) => !wanted.has(h));
   for (const h of fresh) wanted.add(h);
   for (const h of fresh) {
-    if (!(await profileOf(fromHex(h)))) return await syncAll(context.linked.map(fromHex));
+    if (!(await profileOf(fromHex(h)))) return await syncAll(linked());
   }
 }
 
@@ -387,18 +380,15 @@ async function profileOf(id) {
  *  persona's as they are, in the thread of its posts or a new one, and tell the peers linked. */
 async function publish(items, again = []) {
   const { id } = await store.names.self();
-  const thread = (await store.posts(id, ABOUT))[0]?.thread ?? null, made = [];
-  for (const [i, item] of items.entries()) {
-    await blobs.keep(ABOUT, await sha256([item.body]), item.body, true);
-    made.push({ thread: thread ?? (i ? "previous" : null), ...item });
-  }
+  const thread = (await store.posts(id, ABOUT))[0]?.thread ?? null;
+  const made = items.map((item, i) => ({ thread: thread ?? (i ? "previous" : null), ...item }));
   await store.publish(ABOUT, made, again);
   await walk(id);
   await tell();
 }
 /** Tell the peers linked, but those in `but`, that there is something new. */
 async function tell(but = []) {
-  const peers = context.linked.map(fromHex).filter((p) => !but.some((b) => equal(b, p)));
+  const peers = linked().filter((p) => !but.some((b) => equal(b, p)));
   await store.push(peers, ABOUT, []);
 }
 
@@ -406,7 +396,7 @@ async function tell(but = []) {
 async function signProfile(nick, picture) {
   const n = utf8Encode(String(nick ?? "").trim()), body = concat([u8(n.length), n, picture]);
   if (n.length > 255 || !readProfile(body)) throw new Error(`a nick is at most ${MAX_NICK} characters, and a picture a JPEG of at most ${MAX_PICTURE >> 10} KB`);
-  await syncAll(context.linked.map(fromHex));
+  await syncAll(linked());
   const { id } = await store.names.self();
   await publish([{ kind: PROFILE, body, parent: (await newestProfile(id))?.link }]);
 }
@@ -492,7 +482,7 @@ function sayAgain(places, says) {
 /** Add the linked peer that asks with `code`: as a new device called `name`, or in the place of
  *  the one whose last key is `over`, retired or not. */
 async function addDevice(code, name, over) {
-  await syncAll(context.linked.map(fromHex));
+  await syncAll(linked());
   const { id, ref } = await store.names.self(), p = personaOf(id);
   const asks = await Promise.all(context.linked.map(async (peer) => {
     const got = await sendJoin(fromHex(peer), id, true).catch(() => null);
@@ -523,7 +513,7 @@ function above(p, ref) {
  *  it, and what it wrote stays. Of the devices it added, those go on that the user `says` are
  *  theirs (`sayAgain`). */
 async function retireDevice(ref, says = {}) {
-  await syncAll(context.linked.map(fromHex));
+  await syncAll(linked());
   const p = personaOf(self), place = above(p, ref);
   const { again, items } = sayAgain(p.places.filter((x) => x.above.includes(ref)), says);
   await publish([retiring(place.keys.at(-1)), ...items], again);
@@ -558,7 +548,7 @@ async function draft({ top, salt, says = {}, request = null, name, over = null, 
 /** Take what a top key signed, `draft`'s with its signature `sig`, and tell the peers linked. */
 async function say({ top, ref, posts, bodies, sig }) {
   const id = await sha256([top]), { message } = await store.draft(ABOUT, { id, ref }, posts);
-  if (isDevice(ref) || !(await signedBy(top, sig, message))) {
+  if (isDevice(ref) || !(await signedBy(top, sig, [message]))) {
     throw new Error("not signed by its top key");
   }
   wanted.add(toHex(id));
@@ -715,7 +705,7 @@ async function confirmLatest(kept = {}) {
   said = { by, lost: context.lost, kept: { ...said?.kept, ...kept } };
   await fs.put("kept", toJson(said));
   latest.clear();
-  await syncAll(context.linked.map(fromHex));
+  await syncAll(linked());
   await tell();                                   // a profile left out is gone there too
 }
 
@@ -740,7 +730,7 @@ async function status() {
 async function find({ id }) {
   if (!isId(id)) throw new Error("a persona id is 64 hex digits");
   wanted.add(id);
-  await syncAll(context.linked.map(fromHex));
+  await syncAll(linked());
   const p = personas.get(id);
   return { id, known: !!p?.tree, closed: closed(p), devices: devicesJson(p) };
 }
@@ -748,14 +738,13 @@ async function find({ id }) {
 /** Fetch and keep the personas `ids`, in hex, to serve to whoever restores one on a new device. */
 async function keep(ids) {
   for (const h of ids) wanted.add(h);
-  await syncAll(context.linked.map(fromHex));
+  await syncAll(linked());
   let held = 0, profiles = 0;
   for (const h of ids) if (personas.get(h)?.tree) held++;
   for (const { id } of personas.values()) if (await newestProfile(id)) profiles++;
   return { personas: personas.size, held, asked: ids.length, profiles };
 }
 
-const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
 const idsIn = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isId))];
 
 /** The view's calls: `status`; `confirm`, that the posts shown are the latest, and those `kept`;

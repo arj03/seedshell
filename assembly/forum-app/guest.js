@@ -129,7 +129,6 @@ const views = {
     // A new thread extends this node's history in the space, which is caught up on first, as
     // every sync does whatever threads it names: a node that lost it must not begin again.
     await read(ctx, await linkedKeys(ctx), []);
-    await keepBody(ctx, body);
     const { posts } = await store.publish(ctx, [{ thread: null, kind: START, body }]);
     await tell(ctx, posts[0].thread);
     return { space, thread: toHex(posts[0].thread) };
@@ -142,7 +141,6 @@ const views = {
     const link = parent ? fromHex(parent) : null;
     if (link && link.length !== 64) throw new Error("forum: a reply answers one post");
     const body = bodyOf(text, picture);
-    await keepBody(ctx, body);
     await store.publish(ctx, [{ thread: fromHex(thread), kind: REPLY, parent: link ?? new Uint8Array(64), body }]);
     await tell(ctx, fromHex(thread));
     return { space, thread };
@@ -155,7 +153,6 @@ const views = {
     let body = String(text ?? "");
     if (equal(post.id, post.thread)) body = `${String(title ?? titleOf(post)).replace(/\n/g, " ").trim()}\n${body}`;
     const edited = bodyOf(body, picture);
-    await keepBody(ctx, edited);
     await store.publish(ctx, [{ thread: post.thread, kind: EDIT, parent: post.link, body: edited }]);
     await tell(ctx, post.thread);
     return { space, thread };
@@ -171,7 +168,7 @@ const views = {
    *  member's backup on this node. Every thread with a post of theirs is taken at once. */
   async keepWhole({ space, author, on }) {
     const ctx = await spaceArg(space);
-    if (typeof author !== "string" || !/^[0-9a-f]{64}$/.test(author)) throw new Error("forum: keep whose tree?");
+    if (!isId(author)) throw new Error("forum: keep whose tree?");
     const key = `kw.${space}.${author}`;
     if (!on) {
       await fs.delete(key);
@@ -263,11 +260,6 @@ guest.view = (request) => answerView(request, async (ask) => {
   await getBack();
   return await views[ask.op](ask);
 });
-
-/** Keep a post's body, about to be written in the space, for good. */
-async function keepBody(ctx, body) {
-  if (body.length) await blobs.keep(ctx, await sha256([body]), body, true);
-}
 
 /** A peer's frame: blobstore's request or threadstore's. A request is answered with its reply;
  *  a push that changed a space is a render for the view, `{ type: "changed", space }`. */

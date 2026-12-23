@@ -8,6 +8,8 @@
 //   app.ready()                    the view is listening; the context arrives first, then
 //                                  anything that came in while it loaded
 //   app.call(msg)                  ask the guest: a promise of its answer, or null for none
+//   app.ask(msg)                   the same of a guest that answers with guest-lib's
+//                                  `answerView`: an error it answers is thrown
 //   app.on(type, fn)               fn(msg): a render `{ type, ... }` from the guest
 //   app.onContext(fn)              fn(ctx): the node's context
 //   app.onBoot(fn)                 fn(note): the note this app kept with the seed the node
@@ -50,48 +52,40 @@ const app = (() => {
   /** The boot note, once heard. It says how the node is now, not what just happened, so a
    *  listener that comes later still gets it. */
   let bootNote = null;
-  /** Pending calls by id. */
-  const calls = new Map();
-  let nextCall = 1;
-  /** Pending asks of the shell's crypto (`keys`, `sign`) by id. */
-  const cryptoAsks = new Map();
-  function askCrypto(type, fields) {
+  /** What the shell was asked and has not answered, by id: the guest's calls, and its crypto's. */
+  const waiting = new Map();
+  let nextId = 1;
+  /** Ask the shell. It answers everything, so the promise always settles: with its message, or
+   *  the error in it. */
+  function askShell(msg, transfer = []) {
     return new Promise((resolve, reject) => {
-      const id = nextCall++;
-      cryptoAsks.set(id, { resolve, reject });
-      post({ type, id, ...fields });
+      const id = nextId++;
+      waiting.set(id, { resolve, reject });
+      window.parent.postMessage({ id, ...msg }, "*", transfer);
     });
   }
 
-  /** Send a message to the guest's `ui` op. The shell answers every call, so the promise
-   *  always settles: with the guest's answer, or its error. */
-  function call(msg) {
+  /** Send a message to the guest's `ui` op: its answer. */
+  async function call(msg) {
     const bytes = toJson(msg);
-    return new Promise((resolve, reject) => {
-      const id = nextCall++;
-      calls.set(id, { resolve, reject });
-      window.parent.postMessage({ type: "call", id, bytes }, "*", [bytes.buffer]);
-    });
+    const { payload } = await askShell({ type: "call", bytes }, [bytes.buffer]);
+    return read(bytesOf(payload));
+  }
+  async function ask(msg) {
+    const answer = await call(msg);
+    if (!answer.ok) throw new Error(answer.error);
+    return answer;
   }
 
   window.addEventListener("message", (ev) => {
     if (ev.source !== window.parent) return;
     const msg = ev.data;
     if (!msg) return;
-    if (msg.type === "answer") {
-      const waiting = calls.get(msg.id);
-      if (!waiting) return;
-      calls.delete(msg.id);
-      if (msg.payload === undefined) waiting.reject(new Error(String(msg.error ?? "the app's guest did not answer")));
-      else waiting.resolve(read(bytesOf(msg.payload)));
-      return;
-    }
-    if (msg.type === "keys" || msg.type === "sign") {
-      const waiting = cryptoAsks.get(msg.id);
-      if (!waiting) return;
-      cryptoAsks.delete(msg.id);
-      if (msg.error !== undefined) waiting.reject(new Error(String(msg.error)));
-      else waiting.resolve(msg.keys?.map(bytesOf) ?? bytesOf(msg.sig));
+    if (["answer", "keys", "sign"].includes(msg.type)) {
+      const asked = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      if (msg.error !== undefined) asked?.reject(new Error(String(msg.error)));
+      else asked?.resolve(msg);
       return;
     }
     if (msg.type === "shown") heard.shown?.();
@@ -109,6 +103,7 @@ const app = (() => {
   return {
     ready: () => post({ type: "ready" }),
     call,
+    ask,
     on: (type, fn) => { heard.types.set(type, fn); },
     onContext: (fn) => { heard.context = fn; },
     onBoot: (fn) => { heard.boot = fn; if (bootNote) fn(bootNote); },
@@ -116,8 +111,10 @@ const app = (() => {
     conv: (open = {}) => post({ type: "conv", room: open.room, to: open.to }),
     contact: (peer) => post({ type: "contact", peer }),
     nameOf: (key) => (key === ctx?.me ? ctx.nick : ctx?.nicks[key]) || key.slice(0, 8),
-    keysOf: (seeds) => askCrypto("keys", { seeds: seeds.map(bytesOf) }),
-    sign: (seed, msg) => askCrypto("sign", { seed: bytesOf(seed), msg: bytesOf(msg) }),
+    keysOf: async (seeds) =>
+      (await askShell({ type: "keys", seeds: seeds.map(bytesOf) })).keys.map(bytesOf),
+    sign: async (seed, msg) =>
+      bytesOf((await askShell({ type: "sign", seed: bytesOf(seed), msg: bytesOf(msg) })).sig),
     boot: (seed, note = new Uint8Array(0), keep = false) =>
       post({ type: "boot", seed: seed && bytesOf(seed), note: bytesOf(note), keep }),
     // Fire-and-forget; guest errors show in the shell's Diagnostics.

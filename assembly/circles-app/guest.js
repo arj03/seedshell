@@ -59,12 +59,12 @@
 const CIRCLES = APP.protocols[0];
 const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, UNBAN = 4;
 const OWNER_LIST = 3;
-const KNOCK_BODY = 125, KNOCK_SIG = 3373, ED = 32;
+const KNOCK_BODY = 125, KNOCK_SIG = 3373;
 const KNOCK_TTL = 7 * 24 * 3600;  // seconds
 const MAX_KNOCKS = 32, SECRET = 16;
 const DOMAIN_KNOCK = utf8Encode("circles-knock-v3\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
 const OWNER = 2, ADMIN = 1;
-const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
+const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead });
 /** What each kind of post says, for its writer to know it by. */
 const SAYS = ["the circle's name, code or admins", "let someone in", "removed someone",
   "banned someone", "lifted a ban"];
@@ -74,7 +74,7 @@ const store = Restore.open({
     (id === toHex(thread) ? "started the circle" : SAYS[kind] ?? null),
   send: sendAs(CIRCLES, "threadstore"),
   names: personaNames(),
-  mayRead: (peer, author, ctx) => mayRead(peer, ctx),
+  mayRead,
   onPush: (peer, ctx) => taken(peer, ctx),
 });
 
@@ -153,8 +153,7 @@ function parseKick(body) {
 
 /** Every post of `circle`'s thread held here, with its body as held: null for one not held. */
 async function postsOf(circle) {
-  const out = [];
-  for (const writer of await store.authors(circle)) out.push(...(await store.posts(writer, circle, [circle])));
+  const out = await store.posts(null, circle, [circle]);
   for (const p of out) p.body = p.blen ? await blobs.get(circle, p.bodyHash) : EMPTY;
   return out;
 }
@@ -165,11 +164,6 @@ async function fetchBodies(circle, peers) {
   const missing = new Map();
   for (const p of await postsOf(circle)) if (!p.body) missing.set(toHex(p.bodyHash), p.bodyHash);
   return missing.size > 0 && (await blobs.fetch(peers, circle, [...missing.values()], { pinned: true })).size > 0;
-}
-
-/** Keep the bodies of posts about to be written in `circle`, for good. */
-async function keepBodies(circle, items) {
-  for (const i of items) if (i.body && i.body.length) await blobs.keep(circle, await sha256([i.body]), i.body, true);
 }
 
 // ---- knocks ---------------------------------------------------------------------------------
@@ -233,8 +227,7 @@ async function knockValid(k, from = null, live = false) {
   }
   if (!key) return false;
   if (live && !(await knockCurrent(k, from))) return false;
-  const ok = await host.call("identity/verify-hybrid", [key.key.subarray(0, ED), key.key.subarray(ED), k.sig.subarray(0, 64), k.sig.subarray(64), DOMAIN_KNOCK, k.body]);
-  if (ok[0] !== 1) return false;
+  if (!(await signedBy(key.key, k.sig, [DOMAIN_KNOCK, k.body]))) return false;
   verified.add(h);
   return true;
 }
@@ -375,9 +368,6 @@ async function keysOf(circle) {
 
 // ---- sync ----------------------------------------------------------------------------------
 
-/** The linked peers. One that does not run circles answers its requests with nothing, at once. */
-const linked = () => context.linked.map(fromHex);
-
 /** Each log and lane of `circle` held here, with its start and end, by `author.ref.thread`,
  *  "log" for the log. */
 async function heldIn(circle) {
@@ -444,13 +434,9 @@ async function getBack(peers = [], all = peers) {
 async function adopt(circle) {
   const h = toHex(circle);
   if (circles.has(h)) return false;
-  let owner = null;
-  for (const w of await store.authors(circle)) {
-    const started = (await store.posts(w, circle, [circle])).some((p) => equal(p.id, circle));
-    if (started) { owner = w; break; }
-  }
-  if (!owner) return false;
-  circles.set(h, owner.slice());
+  const first = (await store.posts(null, circle, [circle])).find((p) => equal(p.id, circle));
+  if (!first) return false;
+  circles.set(h, first.author);
   changed();
   const me = await store.names.self();
   if (!(await circleState(circle)).members.has(toHex(me.id))) {
@@ -458,7 +444,7 @@ async function adopt(circle) {
     changed();
     return false;
   }
-  await fs.put("c." + h, owner);
+  await fs.put("c." + h, first.author);
   await fs.delete("j." + h);
   changed();
   return true;
@@ -577,7 +563,6 @@ async function createCircle(name) {
   const me = await store.names.self();
   const body = ownerListBody(name, [], await newSecret());
   const { context: circle } = await store.create({ kind: LIST, body });
-  await keepBodies(circle, [{ body }]);
   circles.set(toHex(circle), me.id.slice());
   await fs.put("c." + toHex(circle), me.id);
   changed();
@@ -596,7 +581,6 @@ async function knock(circle, secret, ttl) {
 
 /** Publish posts in this node's own lane of `circle`, and tell the members. */
 async function write(circle, items, also = []) {
-  await keepBodies(circle, items);
   await store.publish(circle, items.map((i) => ({ thread: circle, ...i })));
   changed();
   await tell(circle, also);
@@ -727,8 +711,6 @@ async function snapshot() {
 /** A render of the state, `{ type: "state", ... }`. */
 const render = async () => ({ type: "state", ...(await snapshot()) });
 
-const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
-
 /** A change the view asks for, or a catch-up; `state` is neither. */
 async function act(ask) {
   await loadIndex();
@@ -833,10 +815,12 @@ async function onApp(app, body) {
     return toJson(out);
   }
   const circle = isId(ask.circle) && circles.has(ask.circle) ? fromHex(ask.circle) : null;
-  const ms = circle ? await keysOf(circle) : [];
+  if (ask.op === "isMember") {
+    return toJson(!!circle && (await mayRead(fromHex(ask.peer), circle)));
+  }
   if (ask.op === "members") {
+    const ms = circle ? await keysOf(circle) : [];
     return toJson(ms.map(({ id, keys, retired }) => ({ id: toHex(id), keys, retired })));
   }
-  if (ask.op === "isMember") return toJson(ms.some((m) => m.keys.includes(ask.peer)));
   throw new Error("circles: no such call");
 }

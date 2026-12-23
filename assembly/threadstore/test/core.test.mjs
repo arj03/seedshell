@@ -160,7 +160,7 @@ test("the end of an author's log is its newest threads, and reading back from it
 test("what a peer holds in every context is listed only as far as a reader may read it, and each is then synced", async () => {
   const net = network();
   const open = new Set();
-  const author = node(net, { name: "author", mayRead: (self, peer, who, context) => open.has(dec(context)) });
+  const author = node(net, { name: "author", mayRead: (self, peer, context) => open.has(dec(context)) });
   for (const name of ["one", "two", "hidden"]) await publish(author, [{ thread: null, body: enc(name) }], enc(name));
   open.add("one").add("two");
   const reader = node(net, { name: "reader" });
@@ -170,6 +170,24 @@ test("what a peer holds in every context is listed only as far as a reader may r
   for (const c of contexts) assert.deepEqual((await reader.store.sync([author.key], enc(c), "all")).faults, []);
   assert.equal((await reader.store.posts(await idOf(author), enc("two"))).length, 1);
   assert.deepEqual(await reader.store.authors(enc("hidden")), []);
+});
+
+test("whether a peer may read is asked once a request, however many trees it is of", async () => {
+  const net = network();
+  let asked = 0;
+  const hub = node(net, { name: "hub", mayRead: () => ++asked > 0 });
+  for (const name of ["a", "b", "c"]) {
+    const writer = node(net, { name });
+    await thread(writer, name);
+    await sync(hub, writer, "all");
+  }
+  const reader = node(net, { name: "reader" }), before = net.stats.frames;
+  await sync(reader, hub, "all");
+  assert.deepEqual([(await reader.store.posts(null, CTX)).map(textOf), asked],
+    [["a 1", "b 1", "c 1"], net.stats.frames - before], "everyone's posts, oldest first");
+  asked = 0;
+  await reader.store.list(hub.key, null);
+  assert.equal(asked, 1);
 });
 
 // ---- keepers ----------------------------------------------------------------------------------
@@ -347,6 +365,7 @@ for (const [which, number] of [["the same key", 1], ["its next key", 2]]) {
     const next = make("restored", number === 1 ? "old" : "next"), me = await become(next, number);
     me.held = true;
     await assert.rejects(publish(next, [{ thread: null, body: enc("too soon") }]), /not yet/);
+    assert.equal(await next.blobs.pinned(CTX, sha(enc("too soon"))), false, "nor its body kept");
     await next.store.review([stale.key]);
     assert.deepEqual(me.asked[0].versions.map((v) => v.posts.length), [1]);
     await next.store.review([whole.key]);

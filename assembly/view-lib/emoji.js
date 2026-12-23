@@ -57,6 +57,4 @@ function emojiButton(button, field) {
 }
 
 /** Views draw such a text large. */
-const onlyEmoji = (text) => text.length <= 12
-  && /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(text)
-  && /\p{Extended_Pictographic}/u.test(text);
+const onlyEmoji = (text) => text.length <= 12 && /^\s*(?:\p{RGI_Emoji}\s*)+$/v.test(text);

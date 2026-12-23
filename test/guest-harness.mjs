@@ -83,8 +83,8 @@ const ownKeys = (net) => (self) => {
 };
 
 /** One node in `net`, running an app labelled `app`. `seed` makes its key the same every run,
- *  so two nodes of one seed are one author's two devices. `mayRead(self, peer, author,
- *  context)` decides what peers may read of either store, `names` replaces the trivial names,
+ *  so two nodes of one seed are one author's two devices. `mayRead(self, peer, context)`
+ *  decides what peers may read of either store, `names` replaces the trivial names,
  *  `patch` ([from, to]) changes threadstore's source, `blobs` are Blobs.open's own options,
  *  `restores` opens its store with restore.js, and the rest are Threadstore.open's. */
 export function node(net, { name, patch, app = "forum", seed = sha(new TextEncoder().encode(name)), mayRead, names, blobs = {}, restores = false, ...options } = {}) {
@@ -133,11 +133,12 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
   const send = (peer, frame, reply) => netSend(peer, app, frame, reply);
   // An app names whose a frame is; here blobstore's are told by a first byte of 0xff.
   const sendBlobs = (peer, frame, reply) => send(peer, Uint8Array.from([0xff, ...frame]), reply);
-  self.blobs = Blobs.open({ send: sendBlobs, mayRead: mayRead ? (peer, context) => mayRead(self, peer, null, context) : undefined, ...blobs });
+  const may = mayRead && ((peer, context) => mayRead(self, peer, context));
+  self.blobs = Blobs.open({ send: sendBlobs, mayRead: may, ...blobs });
   self.open = (more = {}) => (restores ? Restore : Threadstore).open({
     blobs: self.blobs, describe: (post, body) => (body ? new TextDecoder().decode(body) : null),
     send,
-    mayRead: mayRead ? (peer, author, context) => mayRead(self, peer, author, context) : undefined,
+    mayRead: may,
     names: (names ?? ownKeys(net))(self),
     ...options,
     ...more,

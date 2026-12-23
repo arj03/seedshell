@@ -9,8 +9,8 @@
 //             view (`ui`). Answers go to the view, as renders or as the reply to a call.
 //             Other apps on the node may call it too, under the local services it claims.
 //   view      the app's UI, an HTML page in a sandboxed iframe. It talks to the shell only by
-//             postMessage: `ready`, `call`, `conv`, `contact`, `keys` and `boot`. The shell sends
-//             it `render`, `answer` and `keys`.
+//             postMessage: `ready`, `call`, `conv`, `contact`, `keys`, `sign` and `boot`. The shell
+//             sends it `render`, `answer`, `keys`, `sign` and `shown`.
 //   modules   optional pure-compute wasm the guest drives. The shell never sees them.
 //
 // Frame, render and call formats are all the app's own, so a new app version never needs a
@@ -55,8 +55,9 @@ export const APP_GRANTS = {
 /** The shell's ops into an app's guest, sent by name with seedkernel's op-frame:
  *
  *    ctx   the node's context as UTF-8 JSON (`contextJson`). Sent after install and whenever
- *          it changes. The answer is render bytes, or empty, the last kept for a view that is
- *          not ready yet.
+ *          it changes, and to the app's view at once, as a render. The answer is render bytes,
+ *          or empty: a guest may wait on peers first, so it tells the view what came. The last
+ *          of either is kept for a view that is not ready yet.
  *    ui    opaque bytes from the app's view (its `call`). The answer goes back to that call.
  *    boot  how this node booted: the note this app left with the seed it was booted from
  *          (`boot`, below), or empty when its key is the node's own or another app's seed
@@ -209,9 +210,10 @@ export function admitGate(pins, consents, hash) {
 
 /** The context as the `ctx` op carries it, with all keys and ids in lowercase hex:
  *
- *    { api, me, nick, rooms: [{ id, name, members: [key] }], linked: [key],
+ *    { type: "context", api, me, nick, rooms: [{ id, name, members: [key] }], linked: [key],
  *      contacts: [key], nicks: { [key]: nick }, lost }
  *
+ *  Its `type` is what a view tells a render by (view-lib/app.js).
  *  Nicks are what the names app says (`NAMES_SERVICE`), empty without one; the key is what
  *  the channel authenticated. `lost` is when an app that signs with this node's key last lost
  *  what it kept here, in ms, or 0.
@@ -220,7 +222,7 @@ export function admitGate(pins, consents, hash) {
 export function contextJson({ me, nick, rooms, linked, contacts, nicks, lost = 0 }) {
     const sorted = (keys) => [...keys].sort();
     return JSON.stringify({
-        api: APP_API, me, nick,
+        type: "context", api: APP_API, me, nick,
         rooms: rooms.map((r) => ({ id: r.id, name: r.name, members: sorted(r.members) })),
         linked: sorted(linked),
         contacts: sorted(contacts),

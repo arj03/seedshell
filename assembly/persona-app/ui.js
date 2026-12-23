@@ -50,12 +50,7 @@ const PICTURE_SIDE = 96, PICTURE_BYTES = 16 * 1024;
 /** The profile as edited and not saved yet: `{ nick?, picture? }`, picture bytes or null. */
 let draft = {};
 
-/** Call the guest; an error answered is thrown. */
-async function ask(request) {
-  const answer = await app.call(request);
-  if (!answer.ok) throw new Error(answer.error);
-  return answer;
-}
+const { ask } = app;
 
 function draw() {
   const show = (id, on) => { $(id).hidden = !on; };

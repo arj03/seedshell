@@ -127,19 +127,23 @@ export class Peers {
     });
   }
 
-  /** A function that tells an app's guest the context, if it changed since the last one it
-   *  took, and hands its answer to `deliver`, or why it took none to `failed`. `invoke(op,
-   *  bytes)` calls the guest. One telling at a time: a guest may wait on peers while it takes
-   *  one in, and an older context answered last would undo a newer one. */
+  /** A function that tells an app the context, if it changed since the last one its guest took:
+   *  the guest by `invoke(op, bytes)`, and its view by `deliver` at once, as a guest may wait on
+   *  peers while it takes one in. What the guest then answers is delivered too, or why it took
+   *  none given to `failed`. One telling at a time: an older context answered last would undo a
+   *  newer one. */
   teller({ invoke, deliver, failed }) {
     let told = null;
     return oneAtATime(async () => {
       const json = this.context();
       if (json === told) return;
+      const bytes = new TextEncoder().encode(json);
       try {
-        const answer = await invoke(APP_OP_CONTEXT, new TextEncoder().encode(json));
+        const taken = invoke(APP_OP_CONTEXT, bytes);
+        deliver(bytes);                    // after, so the guest has it when the view asks
+        const answer = await taken;
         told = json;
-        deliver(answer);
+        if (answer.length > 0) deliver(answer);
       } catch (err) { failed(err); }
     });
   }

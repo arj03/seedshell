@@ -24,13 +24,13 @@ async function keeping() {
 const keepsAll = async (ctx) => ctx[0] === CIRCLE && (await keeping());
 
 /** Bodies and images: blobs of a space, served to whoever may read it. */
-const blobs = Blobs.open({ send: sendAs(FORUM, "blobs"), mayRead: (peer, ctx) => mayRead(peer, ctx) });
+const blobs = Blobs.open({ send: sendAs(FORUM, "blobs"), mayRead });
 const store = Restore.open({
   blobs,
   describe: (post, body) => saysOf(post, body),
   send: sendAs(FORUM, "threadstore"),
   names: personaNames(),
-  mayRead: (peer, author, ctx) => mayRead(peer, ctx),
+  mayRead,
   accepts: (author, ctx) => accepts(author, ctx),
   onPush: (peer, ctx, threads) => taken(peer, ctx, threads),
 });
@@ -257,7 +257,7 @@ async function getBack(peers = [], all = peers) {
 /** Peers newly linked: catch up on the spaces shared with them, the circles they just gave
  *  back among them, and get back this node's own posts. */
 guest.context = async (_, peers) => {
-  await getBack(peers, context.linked.map(fromHex));
+  await getBack(peers, linked());
   if (peers.length === 0) return;
   const keeps = await keeping();
   for (const sp of await spaces(true)) {

@@ -643,19 +643,17 @@ function unmountView(rec) {
   rec.queue.length = 0;
 }
 
-/** Forward a guest's render bytes to its view (unread by the shell).
+/** Forward a context, or a guest's render bytes (unread by the shell), to its view.
  *
  *  Once loaded (`viewReady`), a view's first render is a context, so it knows its rooms
  *  before drawing messages, then what was queued meanwhile. Context renders aren't queued:
  *  the last is kept for `viewReady`, and a stale one queued would undo it.
  *  `fromPeer` lights the App tab's unread dot. */
 function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {}) {
-  if (!rec.ui || (payload.length === 0 && !isContext)) return;
+  if (!rec.ui || payload.length === 0) return;
   if (isContext) rec.context = payload;
   if (rec.loaded && rec.context) {
-    for (const p of [payload, ...rec.queue.splice(0)]) {
-      if (p.length > 0) postRender(rec.frame, p);
-    }
+    for (const p of [payload, ...rec.queue.splice(0)]) postRender(rec.frame, p);
   } else if (!isContext) {
     rec.queue.push(payload);
     if (rec.queue.length > MAX_QUEUED_RENDERS) rec.queue.shift();
@@ -665,7 +663,7 @@ function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {
   }
 }
 
-/** A view loaded: it gets its guest's last context render first, once there is one. */
+/** A view loaded: it gets the last context first, once there is one. */
 function viewReady(rec) {
   rec.loaded = true;
   if (rec.context) deliverRender(rec, rec.context, { isContext: true });
@@ -750,8 +748,8 @@ async function installApp(bundleBytes, peeked, fresh) {
     conv: undefined,
   };
 
-  /** Tell its guest the context if it changed (peers.js `teller`), and its view the answer;
-   *  one with no shell entry is told nothing. */
+  /** Tell its guest and its view the context if it changed (peers.js `teller`), and the view the
+   *  guest's answer; one with no shell entry is told nothing. */
   record.tell = !record.speaksShell ? async () => {} : peers.teller({
     invoke: (op, bytes) => invokeApp(record, op, bytes),
     deliver: (answer) => deliverRender(record, answer, { isContext: true }),

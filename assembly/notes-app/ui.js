@@ -7,9 +7,8 @@ let room = null;   // the room shown: the first this node is in
 
 /** Ask the guest, and show the notes it answers with. */
 async function ask(request) {
-  const got = await app.call(request);
-  if (!got.ok) throw new Error(got.error);
-  list.replaceChildren(...got.notes.map((n) => {
+  const { notes } = await app.ask(request);
+  list.replaceChildren(...notes.map((n) => {
     const li = document.createElement("li");
     li.textContent = `${app.nameOf(n.by)}: ${n.text}`;
     return li;

@@ -649,19 +649,21 @@ try {
   answer = null;
   await named.rename();
   assert(named.nick === "" && named.nicks.size === 0 && news === 2, "and with no names app, nobody has one");
-  // Telling an app the context (`Peers.teller`): a failure is delivered as nothing, and it
-  // is told again; one it took is not.
+  // Telling an app the context (`Peers.teller`): its view has it at once, whatever its guest
+  // waits on, and what the guest answers after. One it failed to take it is told again.
   const heard = [];
   let down = true;
   const tellApp = named.teller({
     invoke: async () => { if (down) throw new Error("down"); return utf8("taken"); },
-    deliver: (a) => heard.push(text(a)), failed: () => heard.push("failed"),
+    deliver: (a) => heard.push(text(a) === "taken" ? "taken" : JSON.parse(text(a)).type),
+    failed: () => heard.push("failed"),
   });
   await tellApp();
   down = false;
   await tellApp();
   await tellApp();
-  assert(heard.join() === "failed,taken", "an app that failed to take the context is told it again, and one that took it is not");
+  assert(heard.join() === "context,failed,context,taken",
+    "a view has the context before its guest took it, which is told again only if it failed to");
   // One that waits on what the names app knows is told again once that heard something, though
   // no nick changed (`Peers.heard`).
   let ready = false, took = 0;
@@ -669,7 +671,7 @@ try {
     names: async () => null, changed: () => tellWaiting() });
   const tellWaiting = waited.teller({
     invoke: async () => { if (!ready) throw new Error("not yet"); return utf8(""); },
-    deliver: () => took++, failed: () => {},
+    deliver: () => { if (ready) took++; }, failed: () => {},
   });
   await tellWaiting();
   ready = true;

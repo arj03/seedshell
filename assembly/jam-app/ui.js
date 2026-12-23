@@ -883,7 +883,7 @@ function drawHeader() {
   const here = active ? [me, ...jamming(active)] : [];
   hereLabel.textContent = active ? `${here.length} here` : "";
   hereLabel.title = here.map(nameOf).join(", ");
-  meLabel.textContent = me ? (myNick ? `${myNick} (${short(me)})` : short(me)) : "";
+  meLabel.textContent = me ? called(me, myNick) : "";
   msgInput.disabled = !active;
   emptyNote.hidden = !!active && active.log.childElementCount > 0;
   emptyNote.textContent = active ? "Say something, or add some music."

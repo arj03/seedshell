@@ -18,11 +18,7 @@ let state = null;
 const profiles = {};
 
 /** What an id is called: its persona's nick, or the start of the id. */
-function nameOf(id) {
-  if (state && id === state.me) return "you";
-  const nick = profiles[id]?.nick;
-  return nick ? `${nick} (${short(id)})` : short(id);
-}
+const nameOf = (id) => (id === state?.me ? "you" : called(id, profiles[id]?.nick));
 /** An id as a row shows it: its picture, and what it is called. */
 const named = (id, cls) => el("span", { className: cls }, avatar(profiles[id]), nameOf(id));
 

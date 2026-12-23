@@ -15,7 +15,7 @@
 //                sign no more. kept() is what the author answered there, or null: { ids, trees },
 //                the posts kept and the trees they were shown. found() hears what waits for an
 //                answer, and ends() how far retired keys go, { ref, context, top } each
-//     blobs      where the bodies are
+//     blobs      where the bodies are, and where those of what it writes are kept, for good
 //     describe   (post, body) → what a post says, in a few words; null for one whose body is
 //                not here, and undefined for one the author is not to be asked of
 //   store.review(peers, linked)  copy what `peers` have, or while held all those `linked`, as
@@ -214,14 +214,23 @@ const Restore = (() => {
       if (waiting.length) throw new Error(mine.why);
     }
 
+    async function keepBodies(context, items) {
+      for (const { body } of items) {
+        if (body?.length) await blobs.keep(context, await sha256([body]), body, true);
+      }
+    }
+
     return { ...store, review,
-      async publish(context, ...posts) {
+      async publish(context, items, again) {
         await ready(context);
-        return await store.publish(context, ...posts);
+        await keepBodies(context, items);
+        return await store.publish(context, items, again);
       },
-      async create(first, more) {
+      async create(first, more = []) {
         await ready(null);
-        return await store.create(first, more);
+        const made = await store.create(first, more);
+        await keepBodies(made.context, [first, ...more]);
+        return made;
       } };
   }
 

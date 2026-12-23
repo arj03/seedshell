@@ -26,7 +26,7 @@
 //                                        [author, refs], those of the refs that are still the
 //                                        author's and whose place no other of them took
 //     at,                                what its keys in fs begin with (default: nothing)
-//     mayRead(peer, author, context),    whether `peer` may read there (default: anyone)
+//     mayRead(peer, context),            whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
 //     onPush(peer, context, threads),    a peer has something new (default: sync them with it)
 //   });
@@ -40,7 +40,7 @@ const Threadstore = (() => {
 
   const UPDATE = 68, FIELDS = 109, POST = 32 + FIELDS, CHUNK = 1024;
   const SIZES = { log: UPDATE, posts: 72 + POST, nodes: 36 };       // of an item of each file
-  const ROOT = 76, SIGNED = ROOT + 3373, ED = 32, MAX_ANSWER = 1 << 20, FORMAT = 3;
+  const ROOT = 76, SIGNED = ROOT + 3373, MAX_ANSWER = 1 << 20, FORMAT = 3;
   const DOMAIN_ROOT = utf8Encode("threadstore-root-v7\0");
   const READ = 1, LIST = 2, OLDER = 3, PUSH = 4;
   // What a READ wants beside threads named: the logs, the lanes behind, or only the asker's own.
@@ -393,8 +393,8 @@ const Threadstore = (() => {
 
     // ---- serving ----
 
-    async function readable(peer, author, context) {
-      try { return !!(await mayRead(peer, author, context)); } catch { return false; }
+    async function readable(peer, context) {
+      try { return !!(await mayRead(peer, context)); } catch { return false; }
     }
 
     async function serveRead(peer, r) {
@@ -417,11 +417,11 @@ const Threadstore = (() => {
         room -= extra + fits * size;
         return fits;
       };
-      for (const t of await trees(context, flags & OWN ? own : null)) {
+      const may = await readable(peer, context);
+      for (const t of may ? await trees(context, flags & OWN ? own : null) : []) {
         const has = asked.get(toHex(treeId(t)));
         // An asker ahead gets nothing, nor one whose log ends before this one starts.
         if (has && (has.end > t.end || has.end < t.start)) continue;
-        if (!(await readable(peer, t.author, context))) continue;
         // With the tree to itself, so that its root, updates and lanes are of one moment.
         await locked(t, () => answer(t, has));
         if (more) break;
@@ -468,9 +468,11 @@ const Threadstore = (() => {
     }
 
     async function serveList(peer, r) {
-      const every = r.u8() === 1, context = r.bytes(r.u8()), rows = [];
+      const every = r.u8() === 1, context = r.bytes(r.u8()), may = new Map(), rows = [];
       for (const t of await trees(every ? null : context)) {
-        if (!(await readable(peer, t.author, t.context))) continue;
+        const c = toHex(t.context);
+        if (!may.has(c)) may.set(c, await readable(peer, t.context));
+        if (!may.get(c)) continue;
         const lanes = [...(await lanesOf(t))].filter(([, l]) => l.end);
         rows.push(concat([named(t.context), treeId(t), u32(t.start), u32(t.end),
           u32(lanes.length),
@@ -483,7 +485,7 @@ const Threadstore = (() => {
       const context = r.bytes(r.u8()), author = r.bytes(32), ref = readRef(r);
       const thread = r.bytes(32), start = r.u32(), n = r.u32(), isLog = equal(thread, ZERO32);
       const t = (await trees(context, author)).find((x) => x.ref === ref);
-      if (!t || !(await readable(peer, author, context))) return EMPTY;
+      if (!t || !(await readable(peer, context))) return EMPTY;
       await lanesOf(t);
       const has = isLog ? t : laneOf(t, toHex(thread));
       if (has.start >= start || has.end < start) return EMPTY;
@@ -527,10 +529,8 @@ const Threadstore = (() => {
       const refs = [...others.map((t) => t.ref), ref];
       const [stand] = await names.standing([[author, refs]]);
       if (k && !stand.includes(ref)) return null;
-      const sig = bytes.subarray(ROOT);
-      const signs = k && [k.key.subarray(0, ED), k.key.subarray(ED), sig.subarray(0, 64),
-        sig.subarray(64), DOMAIN_ROOT, named(context), bytes.subarray(0, ROOT)];
-      if (!k || (await host.call("identity/verify-hybrid", signs))[0] !== 1) {
+      const signs = [DOMAIN_ROOT, named(context), bytes.subarray(0, ROOT)];
+      if (!k || !(await signedBy(k.key, bytes.subarray(ROOT), signs))) {
         fail("a bad root signature");
       }
       if ((await names.admit(author, ref, peer, context, top)) !== true) {
@@ -882,8 +882,8 @@ const Threadstore = (() => {
       });
     }
 
-    /** `author`'s posts held under `context`, in `threads`, any list of thread ids, or with
-     *  null in all, in each of its trees, oldest first. */
+    /** `author`'s posts held under `context`, or with null everyone's, in `threads`, any list
+     *  of thread ids, or with null in all, in each of the trees, oldest first. */
     async function posts(author, context = EMPTY, threads = null) {
       const keys = threads && [...new Set(Array.from(threads, toHex))], out = [];
       for (const t of await trees(context, author)) out.push(...(await postsIn(t, keys)));

@@ -58,11 +58,7 @@ function person(id) {
 // The rooms this node is in, as the context says: room id hex → { id, name, members },
 // `members` the key hex of everyone the relay lists there.
 const rooms = new Map();
-function personName(p) { return p.nick ? `${p.nick} (${short(p.id)})` : short(p.id); }
-function nameOfId(id) {
-  const p = people.get(id);
-  return p ? personName(p) : short(id);
-}
+const nameOfId = (id) => called(id, people.get(id)?.nick);
 
 // ── conversations ───────────────────────────────────────────────────────
 // id → { id, room, log, unread }: a room, by its id, or a direct chat, by the peer's key.
@@ -239,7 +235,7 @@ function onContext(ctx) {
     myNick = ctx.nick;
     if (!first) sayNick(ctx.me, myNick, true);
   }
-  meLabel.textContent = myNick ? `${myNick} (${short(me)})` : short(me);
+  meLabel.textContent = called(me, myNick);
   // A room this node left takes its conversation with it.
   for (const c of [...convs.values()]) if (c.room && !rooms.has(c.id)) closeConv(c);
   if (!active && rooms.size > 0) openConv([...rooms.keys()][0]);
@@ -252,8 +248,7 @@ function draw(m) {
   const pk = m.from, c = getConv(m.conv);
   const isMe = pk === me;
   // The sender's nick is the context's, whoever drew the message.
-  const nick = isMe ? myNick : person(pk).nick;
-  const tag = nick ? `${nick} (${short(pk)})` : short(pk);
+  const tag = called(pk, isMe ? myNick : person(pk).nick);
   const cls = isMe ? "me" : "peer";
   if (m.image) appendImage(c, pk, tag, m.image, cls);
   else printMessage(c, pk, tag, m.text, cls);

@@ -53,9 +53,10 @@ blobs.ask(peer, context, hashes)           // what one peer serves, checked and 
 blobs.onFrame(peer, frame)                 // a peer's request: the reply
 ```
 
-`fetch` asks each peer in turn for what is still missing, and asks the same peer again while
-it sends some, so a cut answer is carried on from the same holder. `ask` keeps nothing, so
-an application can use it to check that a peer still serves what it says it holds.
+`fetch` asks each peer in turn for what is still missing, 1,024 blobs at a time, and asks the
+same peer again while it sends some, so a cut answer is carried on from the same holder. `ask`
+keeps nothing, so an application can use it to check that a peer still serves what it says it
+holds.
 
 ## Open questions
 

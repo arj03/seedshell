@@ -237,8 +237,8 @@ export async function hostApp({ bundle, head, grants = {}, say = console.log, ..
  *  that serves another goes before it. None has a head: each that speaks the shell's ops is
  *  told an empty `boot` once installed, then the context whenever it changes, and
  *  `invoke(label, op, bytes)` calls an app's guest with an op, `ui` say, and answers its
- *  answer. `onRender(label, bytes, isContext)` receives what a guest renders: its answers to
- *  `boot`, to the context and to one-way peer frames.
+ *  answer. `onRender(label, bytes, isContext)` receives what an app's view would: each context,
+ *  and what its guest answers to that, to `boot` and to one-way peer frames.
  *
  *  An app that requires an app service none before it serves is refused, and the node with
  *  it. One that serves `names` names peers, as in the page.

@@ -92,8 +92,8 @@ peer. An install is refused when the guest cannot serve what its manifest claims
 for its protocols, `onApp` or `onHost` for its services, and `onHost` for the timer.
 The builder puts a prelude in front of every app's guest: `browser/bytes.js` (`toHex`,
 `fromHex`, `concat`, `EMPTY`, `toJson`, `fromJson`), and guest-lib's `net.js` (`netSend`),
-`base.js` (integers as bytes, `Reader`, `fs`, `sha256`, `peerJson`, `sendAs`,
-`answerView`) and `context.js`, which defines `onHost` and `onPeer`, so a guest is written
+`base.js` (integers as bytes, `Reader`, `fs`, `sha256`, `isId`, `signedBy`, `peerJson`,
+`sendAs`, `answerView`) and `context.js`, which defines `onHost` and `onPeer`, so a guest is written
 as what it does with each caller:
 
 ```js
@@ -114,8 +114,10 @@ a `type`, such as notes' `{ type: "changed", room }`. The calls one app makes of
 use the same `toJson`, which is how Persona's pictures reach forum's view as bytes. Only
 `guest.peer` answers bytes as well: a request's reply, which goes back to the peer.
 
-The context it keeps itself, as `context`: the rooms a guest decides with (`inRoom`,
-`linkedIn`), and all of it passed on to the view as `{ type: "context", ... }`. A guest
+The context it keeps itself, as `context`: the rooms and linked peers a guest decides with
+(`inRoom`, `linkedIn`, `linked`). Once `guest.context` is done, all of it goes to the view again
+as `{ type: "context", ..., caughtUp: true }`, so a view that reads its guest on that shows what
+came. A guest
 that asks peers and waits for their replies sets `guest.defer`, so a peer's own request of
 this node gets in meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum
 do. The note an app kept with the seed the node booted from goes on to the view too, as `{
@@ -155,6 +157,7 @@ prelude's `utf8Decode`, since its realm has no `TextDecoder`:
 
 ```json
 {
+  "type": "context",
   "api": 3,
   "me": "<this node's key>",
   "nick": "<what the names app calls this node, or empty>",
@@ -237,10 +240,10 @@ shell only via `postMessage`:
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| view → shell | `{ type: "ready" }` | Sent once on load. The shell hands the view its guest's last answer to the context, once there is one, then flushes any renders queued while it loaded. |
+| view → shell | `{ type: "ready" }` | Sent once on load. The shell hands the view the last context, once there is one, then flushes any renders queued while it loaded. |
 | view → shell | `{ type: "call", id: integer, bytes: Uint8Array }` | Bytes for the app's own guest (its `ui` op). The shell does not read them. `id` is the view's to choose, and comes back on the answer. |
 | shell → view | `{ type: "answer", id, payload: Uint8Array }` | What the guest answered that call, which may be nothing. Every call is answered: one whose guest failed gets `{ type: "answer", id, error: string }` instead. |
-| shell → view | `{ type: "render", payload: Uint8Array }` | Render bytes the app's guest answered: to a peer's frame, or to the context. The shell does not read them: they are a message of view-lib's and guest-lib's (The guest). |
+| shell → view | `{ type: "render", payload: Uint8Array }` | The context, given as the guest is told it, since a guest may wait on peers while it takes one in; or render bytes the guest answered, to a peer's frame or to the context. The shell does not read those: they are a message of view-lib's and guest-lib's (The guest). |
 | shell → view | `{ type: "shown" }` | The view is in front again: the App tab was opened with it as the active app. The shell hides a view and never loads it again, so this is all it hears of it. |
 | view → shell | `{ type: "conv", room?: hex, to?: hex }` | The conversation now open, a room or one peer, or neither for none. A call started from the shell is with it; an app that never says calls every linked peer. |
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to, which are the ones a view is told of: a key from anywhere else is refused, and is the user's to add on the Network tab. |
@@ -248,8 +251,8 @@ shell only via `postMessage`:
 | shell → view | `{ type: "keys", id, keys }` | The answer, or `error`. |
 | view → shell | `{ type: "boot", seed: Uint8Array 32 | null, note: Uint8Array, keep?: boolean }` | Restart the browser as the node `seed` gives, which is how a persona app makes the node a device of a persona. Only from a click in the view, and the user is asked first. The shell keeps the seed and the note (at most 16 KiB) on the device, and hands the note back to this app (`boot` op) after every boot. The browser is one node, so every tab of it is that node, run by one at a time. `seed: null` goes back to the browser's own key. A node starts with an empty store, unless `keep` is set: what the apps kept then comes along, unless another app gave this node's key. A boot the shell does not do is never silent: it posts the view `{ type: "boot-refused", why }`, for a note over 16 KiB or an empty one with a seed (empty is what an app hears of a key it gave no seed of), an ask not made from a click, or one the user declined. |
 
-So a view learns of rooms, peers and nicks from its own guest, as a render, and the two
-never hold different pictures.
+So a view and its guest learn of rooms, peers and nicks together, and never hold different
+pictures.
 
 A view need not write any of that. `assembly/view-lib/app.js`, named in a script tag ahead
 of the view's own (`<script src="../view-lib/app.js"></script>`), is the same door as one
@@ -259,6 +262,7 @@ object, with `toHex`, `fromHex`, `concat`, `toJson` and `fromJson` (`browser/byt
 | --- | --- |
 | `app.ready()` | The view is listening. |
 | `app.call(msg)` | An object for the guest. A promise of its answer, or null for none, rejected if the guest failed. |
+| `app.ask(msg)` | The same of a guest that answers with `answerView`: an error it answers is thrown. |
 | `app.on(type, fn)` | `fn(msg)` for each render `{ type, ... }` of that type. |
 | `app.onContext(fn)` | `fn(ctx)` for the context. |
 | `app.nameOf(key)` | What a peer, or this node, is called in the last context: its nick, or the start of its key. |

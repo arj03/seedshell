@@ -25,12 +25,7 @@ const profiles = {};                  // author id -> { nick, picture } from per
 const images = { start: null, reply: null };
 let replyTouched = false;
 
-/** Call the guest; an error answered is thrown. */
-async function ask(request) {
-  const answer = await app.call(request);
-  if (!answer.ok) throw new Error(answer.error);
-  return answer;
-}
+const { ask } = app;
 
 /** Read the profiles of these authors, and this node's own: whether one changed. Posts show
  *  without them, so one that persona does not answer is left as it was. */
@@ -44,11 +39,7 @@ async function loadProfiles(ids) {
   return changed;
 }
 
-function nameOf(id) {
-  if (id === me) return "you";
-  const nick = profiles[id]?.nick;
-  return nick ? `${nick} (${short(id)})` : short(id);
-}
+const nameOf = (id) => (id === me ? "you" : called(id, profiles[id]?.nick));
 /** An author as shown on a post: their picture and name. */
 const who = (id) => el("span", { className: `who ${id === me ? "me" : "peer"}` }, avatar(profiles[id]), nameOf(id));
 
@@ -84,8 +75,8 @@ async function catchUp(thread, here, draw) {
 
 /** Get to the overview: the space's threads. All it shows is read again each time, the spaces
  *  and the profiles too, so a circle joined in Circles or a nick set in Persona is here with
- *  nobody telling this view. */
-async function showThreads() {
+ *  nobody telling this view. With `asking` false no peer is asked for more. */
+async function showThreads(asking = true) {
   open = null;
   visit++;
   const here = stay();
@@ -105,7 +96,7 @@ async function showThreads() {
   }
   pick.value = space;
   await listThreads(here);
-  await catchUp(null, here, () => listThreads(here));
+  if (asking) await catchUp(null, here, () => listThreads(here));
 }
 
 /** List the space's threads, or with `op` more of them, and again if a profile changed. */
@@ -497,11 +488,15 @@ $("reply").addEventListener("submit", (e) => {
   });
 });
 
-// The overview is got to again with each new context, which may link members whose posts the
-// guest has just taken, and whenever the view is shown. An open thread is left as it is.
-const refresh = () => { if (ctx && atOverview()) run(showThreads); };
-app.onContext((c) => { ctx = c; refresh(); });
-app.onShown(refresh);
+// The overview is got to again with each new context, and once the guest has taken the posts of
+// the members it links (`caughtUp`), as asking them before that would bring those twice; and
+// whenever the view is shown. An open thread is left as it is.
+const refresh = (asking) => { if (ctx && atOverview()) run(() => showThreads(asking)); };
+app.onContext((c) => {
+  ctx = c;
+  refresh(!!c.caughtUp);
+});
+app.onShown(() => refresh(true));
 // A member's push changed a space, which the guest has taken.
 app.on("changed", (m) => {
   if (m.space !== space) return;

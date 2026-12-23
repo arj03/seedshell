@@ -116,7 +116,8 @@ decides only between two written at once.
 
 Threadstore knows nothing of this. `restore.js` is for an application whose author can move to
 another key, or lose what is here: `Restore.open` gives a threadstore, and keeps the author's old
-posts out of it until they have said what they keep (PERSONA.md, The cutover).
+posts out of it until they have said what they keep (PERSONA.md, The cutover). It keeps the bodies
+of what the author writes too, as blobs, for good.
 
 1. **Each peer's copy goes in a store of its own,** with the same code and its keys under
    `old.<peer>.`. It takes any key of this author's and nobody else's posts, and it is never
@@ -268,8 +269,8 @@ run     [from u32][the peaks of `from` updates, or the link before][n u32] n × 
   with `every`, in all. It is how a node that lost everything finds what it may read, and how
   holders are counted. A sync proves whatever it names.
 - **PUSH carries no proof.** Whoever gets one syncs those threads from the sender, or not.
-- **Who may read** is the application's: `mayRead(peer, author, context)`, on the key the
-  transport authenticated, and what may not be read is answered as not held. `accepts(author,
+- **Who may read** is the application's: `mayRead(peer, context)`, on the key the transport
+  authenticated, and what may not be read is answered as not held. `accepts(author,
   context)` is the reader's side: whose trees it takes.
 
 ## Storage
@@ -322,7 +323,7 @@ store.older(peer, author, context, thread, n) // up to n items before those held
 store.list(peer, context)                   // what a peer says it holds; null: every context → [{ context, author, ref, thread, start, end }]
 store.publish(context, [{ thread, kind, parent, body }], again) // after `again`, posts there are → { links, posts: [{ thread, id, bodyHash }] }
 store.create(first, more); store.push(peers, context, threads)
-store.posts(author, context, threads)       // threads: any list of ids, null: all → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
+store.posts(author, context, threads)       // author null: everyone's; threads: any list of ids, null: all → [{ author, ref, thread, index, time, id, kind, parent, bodyHash, blen, link }]
 store.lanes(context)                        // → [{ author, ref, thread, start, end, latest }]
 store.threads(context)                      // → [{ author, ref, thread, count, held }], each tree's newest first
 store.logs(context)                         // → [{ author, ref, start, end }]: each tree's log held
@@ -344,7 +345,7 @@ checking, saving and every rule above are the driver's. What it builds from them
 | Older threads, or older posts of a lane | `older`, with no thread or with one |
 | Whether there are older threads to read | `logs()`, a `start` past 0 |
 | The newest posts of a long lane | `sync([thread], { tail })`, then `older` |
-| A thread | `posts()` of every author, with its id |
+| A thread | `posts(null, …)`, with its id |
 | Unread | `latest` against `end` |
 | What a peer has for you | `list(peer, null)` |
 

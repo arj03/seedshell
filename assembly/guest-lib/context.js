@@ -1,7 +1,6 @@
-// Shared guest source for guests that live in the node's context: keeps the context, forwards
-// it to the view, and provides the entrypoints, which dispatch to `guest.peer`, `guest.view`,
-// `guest.context`, `guest.boot` and `guest.names`. Listed after net.js in an app.json's
-// `guest`.
+// Guest source in front of every app's guest, after net.js and base.js: keeps the node's
+// context, forwards it to the view, and provides the entrypoints, which dispatch to
+// `guest.peer`, `guest.view`, `guest.context`, `guest.boot` and `guest.names`.
 
 /** The shell's ops into a guest (browser/app-api.js). */
 const OP_CONTEXT = "ctx";
@@ -23,7 +22,8 @@ let rooms = new Map();
 let known = new Set();
 
 /** The `ctx` op: keep the context, tell `guest.context`, and pass the whole context on to
- *  the view as `{ type: "context", ... }`, so guest and view always see the same context. */
+ *  the view as `{ type: "context", ..., caughtUp: true }`. The shell gave the view the same one
+ *  as it told this guest, but for that, which says what `guest.context` waited for is in. */
 async function setContext(json) {
   context = fromJson(json);
   rooms = new Map(context.rooms.map((r) => [r.id, new Set(r.members)]));
@@ -35,7 +35,7 @@ async function setContext(json) {
     for (const p of met) known.delete(p);      // told of again with the next context
     throw e;
   }
-  return { type: "context", ...context };
+  return { type: "context", ...context, caughtUp: true };
 }
 
 /** Whether `peer` is a member of the joined room `room` (being linked is not enough). */
@@ -43,6 +43,10 @@ function inRoom(room, peer) {
   const members = rooms.get(room);
   return members !== undefined && members.has(peer);
 }
+
+/** The linked peers' keys. One that does not run this app answers its requests with nothing,
+ *  at once. */
+const linked = () => context.linked.map(fromHex);
 
 /** The linked members of the joined room `room`, as key hex. */
 function linkedIn(room) {

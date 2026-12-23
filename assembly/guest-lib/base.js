@@ -1,9 +1,8 @@
-// Guest source for a guest that keeps data: integers as bytes, a reader, the app's fs,
-// SHA-256, messages of an app's peers, and the answer to a view's call. Listed after
+// Guest source in front of every app's guest: integers as bytes, a reader, the app's fs,
+// SHA-256, a node key's signature, messages of an app's peers, and the answer to a view's call.
+// The builder puts it after seedkernel's op-frame (`readOp`, `utf8Encode`, `utf8Decode`),
 // browser/bytes.js (`toHex`, `fromHex`, `concat`, `EMPTY`, `toJson`, `fromJson`) and net.js
-// (`netSend`), which come after seedkernel's op-frame prelude (`readOp`, `utf8Encode`,
-// `utf8Decode`). Persona, circles and forum use it, and so do threadstore's and blobstore's
-// drivers.
+// (`netSend`). Threadstore's and blobstore's drivers stand on it too.
 
 const ZERO32 = new Uint8Array(32);
 
@@ -34,6 +33,18 @@ class Reader {
 }
 
 const sha256 = (parts) => host.call("crypto/sha256", parts);
+
+/** Whether `h` is 32 bytes in hex: a key, or an id. */
+const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
+
+/** The length of a node key's Ed25519 half, which comes first and is its peer key. */
+const ED = 32;
+/** Whether `sig` is of the node key `key`, both halves, over `parts` end to end. */
+async function signedBy(key, sig, parts) {
+  const ok = await host.call("identity/verify-hybrid", [key.subarray(0, ED), key.subarray(ED),
+    sig.subarray(0, 64), sig.subarray(64), ...parts]);
+  return ok[0] === 1;
+}
 
 /** The app's own fs scope (seedkernel §12.2). */
 const fs = {

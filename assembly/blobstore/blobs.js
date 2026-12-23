@@ -26,30 +26,25 @@
 const Blobs = (() => {
   "use strict";
 
-  const MAX_ANSWER = 1 << 20;
+  const MAX_ANSWER = 1 << 20, MAX_ASK = 1024;
 
   function open({ send, mayRead = () => true, cacheBytes = 20 * 1024 * 1024, now = () => Date.now() }) {
     const data = (hash) => "x." + toHex(hash);
     const mark = (hash, context) => `xc.${toHex(hash)}.${context.length ? toHex(context) : "_"}`;
-    let cache = null;              // hash (hex) -> { at, size }, and `bytes`, their total
+    let cache = null;              // what `cached` read, once asked for
 
-    async function cached() {
-      if (cache) return cache;
-      cache = { entries: new Map(), bytes: 0 };
+    /** The cache: hash (hex) -> { at, size }. Every caller waits on the same read, so none sees
+     *  it half done. */
+    const cached = () => (cache ??= (async () => {
+      const entries = new Map();
       for (const k of await fs.list("xu.")) {
         const v = await fs.get(k);
-        if (v?.length !== 8) continue;
-        cache.entries.set(k.slice(3), { at: readU32(v, 0), size: readU32(v, 4) });
-        cache.bytes += readU32(v, 4);
+        if (v?.length === 8) entries.set(k.slice(3), { at: readU32(v, 0), size: readU32(v, 4) });
       }
-      return cache;
-    }
+      return entries;
+    })());
     async function uncache(h) {
-      const c = await cached(), was = c.entries.get(h);
-      if (!was) return;
-      c.entries.delete(h);
-      c.bytes -= was.size;
-      await fs.delete("xu." + h);
+      if ((await cached()).delete(h)) await fs.delete("xu." + h);
     }
 
     /** Drop a blob, and every context's hold on it. */
@@ -69,10 +64,11 @@ const Blobs = (() => {
       if (pinned || !marks.length) return;
       const c = await cached(), size = (await fs.get(data(hash)))?.length ?? 0, at = Math.floor(now() / 1000);
       await fs.put("xu." + h, concat([u32(at), u32(size)]));
-      c.entries.set(h, { at, size });
-      c.bytes += size;
-      for (const [old] of [...c.entries].sort((a, b) => a[1].at - b[1].at)) {
-        if (c.bytes <= cacheBytes) break;
+      c.set(h, { at, size });
+      let total = [...c.values()].reduce((n, x) => n + x.size, 0);
+      for (const [old, x] of [...c].sort((a, b) => a[1].at - b[1].at)) {
+        if (total <= cacheBytes) break;
+        total -= x.size;
         await forget(fromHex(old));
       }
     }
@@ -137,8 +133,9 @@ const Blobs = (() => {
       return out;
     }
 
-    /** The blobs `hashes` of `context`: those held, and the rest asked of `peers` in turn and
-     *  kept, pinned or not. Answers hash (hex) -> bytes, leaving out any nobody had. */
+    /** The blobs `hashes` of `context`: those held, and the rest asked of `peers` in turn,
+     *  MAX_ASK at a time, and kept, pinned or not. Answers hash (hex) -> bytes, leaving out any
+     *  nobody had. */
     async function fetch(peers, context, hashes, { pinned = false } = {}) {
       const out = new Map();
       for (const hash of hashes) {
@@ -147,13 +144,16 @@ const Blobs = (() => {
         if (held && pinned) await pin(context, hash);
       }
       for (const peer of peers) {
-        for (let missing = hashes.filter((h) => !out.has(toHex(h))); missing.length; missing = missing.filter((h) => !out.has(toHex(h)))) {
-          const got = await ask(peer, context, missing);
-          if (!got.size) break;
+        const lacking = (h) => !out.has(toHex(h));
+        let missing = hashes.filter(lacking);
+        while (missing.length) {
+          const got = await ask(peer, context, missing.slice(0, MAX_ASK));
           for (const [h, bytes] of got) {
             await keep(context, fromHex(h), bytes, pinned);
             out.set(h, bytes);
           }
+          // A peer that sent none of those has none of them.
+          missing = got.size ? missing.filter(lacking) : missing.slice(MAX_ASK);
         }
       }
       return out;

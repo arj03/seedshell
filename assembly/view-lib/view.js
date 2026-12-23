@@ -9,6 +9,9 @@ const el = (tag, props = {}, ...kids) => {
 };
 /** The start of a key or id in hex, for showing it. */
 const short = (h, n = 8) => (h ? h.slice(0, n) : "?");
+/** What a key or id is called: its nick, with that start as no nick is anyone's own, or the
+ *  start alone. */
+const called = (id, nick) => (nick ? `${nick} (${short(id)})` : short(id));
 const notice = (text) => { $("notice").textContent = text ?? ""; };
 const run = (fn) => fn().catch((e) => notice(String(e.message || e)));
 /** Put `text` on the clipboard, from a click. A sandboxed view has no clipboard API, but it

@@ -55,11 +55,13 @@ async function mesh(...nodes) {
 }
 
 
-/** `n` asks to join `circle`, and `by`, a member, lets it in. */
+/** `n` asks to join `circle`, and `by`, a member, lets it in, by that request and not by an
+ *  earlier one it still holds, whose place it takes. */
 async function letIn(n, circle, by) {
-  await ui(n, { op: "knock", code: await codeOf(by, circle) });
   const request = async () => (await circleOf(by, circle))?.requests.find((r) => r.key === n.me);
-  await until(request, 8000, `${by.name} hears ${n.name} ask`).catch(async (e) => {
+  const before = (await request())?.knock;
+  await ui(n, { op: "knock", code: await codeOf(by, circle) });
+  await until(async () => ((await request())?.knock ?? before) !== before, 8000, `${by.name} hears ${n.name} ask`).catch(async (e) => {
     console.log(`${n.name} was not heard; what ${by.name} and ${n.name} hold:`, JSON.stringify(await circleOf(by, circle)), JSON.stringify((await ui(n, { op: "state" })).joining));
     throw e;
   });
@@ -163,7 +165,8 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   // A ban: out, and no member's accept counts, until it is lifted by its author or the owner.
   await ui(a2, { op: "ban", circle: id, id: await idOf(w) });
   await until(async () => !(await inCircle(m, id, w)), 8000, "the member sees w banned");
-  await ui(w, { op: "knock", code: await codeOf(m, id) }).catch(() => {});
+  // For an hour alone, so that its next request, for a week, takes the place of this one.
+  await ui(w, { op: "knock", code: await codeOf(m, id), ttl: 3600 }).catch(() => {});
   const asked = async () => (await circleOf(m, id))?.requests.find((r) => r.key === w.me);
   await until(asked, 8000, "the member hears w ask");
   assert.equal((await asked()).banned, true);

@@ -126,6 +126,29 @@ test("a blob pinned nowhere is in a cache of those kept last, and the oldest go 
   assert.equal(n.fs.list("forum.xu.").length, 3);
 });
 
+test("blobs kept at once after a restart are counted once, and none is dropped early", async () => {
+  const net = network(), blobs = { cacheBytes: 80 };
+  const n = node(net, { name: "n", blobs });
+  const all = [0, 1, 2, 3, 4, 5].map((i) => blob(String(i).padEnd(10, "x")));
+  for (const x of all) await n.blobs.keep(CTX, x.hash, x.bytes);
+  const again = n.Blobs.open(blobs);
+  await Promise.all(all.map((x) => again.keep(CTX, x.hash, x.bytes)));
+  const left = await Promise.all(all.map((x) => held(n, CTX, x)));
+  assert.deepEqual(left, all.map((x) => dec(x.bytes)));
+});
+
+test("a blob is found past the most that one request asks for", async () => {
+  const net = network();
+  const holder = node(net, { name: "holder" }), reader = node(net, { name: "reader" });
+  const last = blob("the last");
+  await holder.blobs.keep(CTX, last.hash, last.bytes);
+  const others = Array.from({ length: 2500 }, (_, i) => sha(enc(`not held ${i}`)));
+  const hashes = [...others, last.hash];
+  const m = await measured(net, () => reader.blobs.fetch([holder.key], CTX, hashes));
+  assert.equal(got(m.r, last), "the last");
+  assert.equal(m.trips, 4, "1,024 at a time, and once more where some came");
+});
+
 test("one context pinning a blob holds it for every context it is kept for", async () => {
   const net = network();
   const n = node(net, { name: "n", blobs: { cacheBytes: 0 } });
