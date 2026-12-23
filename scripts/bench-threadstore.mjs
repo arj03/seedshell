@@ -10,10 +10,8 @@
 // The unit is the host call: each hash is one (crypto/sha256), and so is each fs read or
 // write. The counts are the same on every run and every machine; the times are this one's.
 // `holder` is the node that publishes or serves, `reader` the one that takes. A lane is built
-// to a power of two less two. Its next post makes the usual case for serving, and the one after
-// the case that was the worst: with the lane's end at a power of two, the posts before it are
-// all in one subtree, whose nodes serve any run of them. A new reader takes a lane whole in
-// answers of 1 MiB, each served from the nodes of the subtree it stops in. The goal posts in
+// to a power of two less two, so that its next posts end where a log's subtrees do. A new reader
+// takes a lane too long for an answer of 1 MiB from its end, a page at a time. The goal posts in
 // assembly/threadstore/test/threadstore.test.mjs hold a few of these at one size; this shows
 // how they grow. The nodes are test/guest-harness.mjs's: the drivers over seedkernel's own fs
 // and identity handlers, in one process.
@@ -66,8 +64,8 @@ for (const N of long ? [1024, 4096, 16384, 65536] : [1024, 4096, 16384]) {
   await row("reader takes it", net, author, reader, () => read(reader));
   await row("reader pages back 20", net, author, reader, back);
   await row(`author publishes one, to ${num(N)}`, net, author, null, () => publish(N - 1));
-  await row("reader takes it: the worst case", net, author, reader, () => read(reader));
-  await row("reader pages back 20: the worst case", net, author, reader, back);
+  await row("reader takes it", net, author, reader, () => read(reader));
+  await row("reader pages back 20", net, author, reader, back);
   await row("a new reader takes it whole", net, author, whole, () => read(whole));
 }
 

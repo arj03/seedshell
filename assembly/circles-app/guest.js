@@ -6,8 +6,8 @@
 // the old one's place, and the posts of each of its devices' trees count. A post names its body by hash, and the bodies are blobs
 // (blobstore), fetched after each sync, kept for good for the circle and served to its
 // members. Who is in is a function of every post in every writer's lane, by ranks as Matrix
-// has power levels: the owner, the admins it names, and members. So every node keeps its
-// circles whole (threadstore's `keeps`): a lane held from past its start would leave posts out.
+// has power levels: the owner, the admins it names, and members. So every node syncs "all" of
+// its circles, which reads back a lane held from past its start: that would leave posts out.
 //
 //   join     a joiner signs a knock, good for a week, that proves it holds the circle's code,
 //            and sends it to the members it reaches, who hand it on to members that ask.
@@ -73,12 +73,11 @@ const store = Restore.open({
   send: sendAs(CIRCLES, "threadstore"),
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
-  keeps: () => true,
   onPush: (peer, ctx) => taken(peer, ctx),
 });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
-// Threadstore keeps under t., tl. and d., blobstore under x., xc. and xu.; beside them:
+// Threadstore keeps under t. and d., blobstore under x., xc. and xu.; beside them:
 //   c.<circle>          the circle's owner id: a circle this node is in, or was
 //   j.<circle>          this node's own knock, while it waits to be accepted
 //   k.<circle>.<knock>  a knock a peer sent, [joiner's key 32][knock], while it waits
@@ -376,27 +375,28 @@ async function keysOf(circle) {
 /** The linked peers. One that does not run circles answers its requests with nothing, at once. */
 const linked = () => context.linked.map(fromHex);
 
-/** How far each log and lane of `circle` held here goes, by `author.ref.thread`, "log" for
- *  the log. */
-async function endsHeld(circle) {
-  const ends = new Map(), at = (l, what) => `${toHex(l.author)}.${l.ref}.${what}`;
-  for (const l of await store.logs(circle)) ends.set(at(l, "log"), l.end);
-  for (const l of await store.lanes(circle)) ends.set(at(l, toHex(l.thread)), l.end);
-  return ends;
+/** Each log and lane of `circle` held here, with its start and end, by `author.ref.thread`,
+ *  "log" for the log. */
+async function heldIn(circle) {
+  const held = new Map(), at = (l, what) => `${toHex(l.author)}.${l.ref}.${what}`;
+  for (const l of await store.logs(circle)) held.set(at(l, "log"), l);
+  for (const l of await store.lanes(circle)) held.set(at(l, toHex(l.thread)), l);
+  return held;
 }
 
 /** The circles `peer` lets this node read (threadstore's `list`), by hex, each with whether
- *  the peer holds more of it than this node: a log or lane that goes further, or one not held
- *  here. */
+ *  the peer holds more of it than this node: a log or lane that goes further, or further back,
+ *  or one not held here. */
 async function listedBy(peer) {
   const out = new Map(), held = new Map();
   for (const l of await store.list(peer, null).catch(() => [])) {
     if (l.context.length !== 32) continue;
     const h = toHex(l.context);
-    if (!held.has(h)) held.set(h, await endsHeld(l.context));
+    if (!held.has(h)) held.set(h, await heldIn(l.context));
     const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
+    const here = held.get(h).get(at);
     // A tree not held is more, though empty: a new key's that started over with nothing.
-    out.set(h, !!out.get(h) || l.end > (held.get(h).get(at) ?? -1));
+    out.set(h, !!out.get(h) || !here || l.end > here.end || l.start < here.start);
   }
   return out;
 }

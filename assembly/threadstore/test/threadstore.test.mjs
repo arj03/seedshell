@@ -120,9 +120,9 @@ test("goal post: a whole author", async () => {
   // As the prototype measured it: with no cap on the size of an answer.
   const { net, alice, ids: [A] } = await world({ maxAnswer: Infinity });
   assert.equal((await alice.store.posts(A, CTX)).length, 704);
-  const keeper = node(net, { name: "keeper", keeps: () => true });
+  const keeper = node(net, { name: "keeper" });
   const m = await measured(net, keeper, () => sync(keeper, alice, "all"));
-  goal("whole author, 704 posts", m, 2, 180000, 1, 2900);
+  goal("whole author, 704 posts", m, 1, 180000, 1, 2900);
   assert.equal((await keeper.store.posts(A, CTX)).length, 704);
   report.push(`${"  stored for it".padEnd(36)}${String(storedBytes(keeper)).padStart(15)} B`);
 });
@@ -144,38 +144,36 @@ test("with a cap on an answer, a long lane comes in several answers", async () =
 
 // ---- long lanes: numbered posts under an append-only tree ----------------------------------
 
-/** A lane's top by RFC 6962's definition, from every post, each post's leaf its id: what the
- *  driver's must equal. */
-function referee(rows) {
-  if (rows.length === 1) return rows[0].subarray(8, 40);
+/** A lane's link by its definition, from every post: the first's id, then each hashed after. */
+const referee = (rows) => rows.slice(1).reduce((l, p) => sha(Buffer.concat([l, p.subarray(0, 32)])), rows[0].subarray(0, 32));
+/** A log's top by RFC 6962's definition, from every update: what the driver's must equal. */
+function topOf(updates) {
+  if (updates.length === 1) return sha(Buffer.concat([Buffer.from([0]), updates[0]]));
   let k = 1;
-  while (k * 2 < rows.length) k *= 2;
-  return sha(Buffer.concat([Buffer.from([1]), referee(rows.slice(0, k)), referee(rows.slice(k))]));
+  while (k * 2 < updates.length) k *= 2;
+  return sha(Buffer.concat([Buffer.from([1]), topOf(updates.slice(0, k)), topOf(updates.slice(k))]));
 }
 /** Where `n` keeps the logs of `author`'s tree under its only key, in the empty context: under
  *  the tree's tag, H(author ‖ ref 8, zeros ‖ context)'s first 16 bytes. */
 const treeData = (author) =>
   `forum.d.${hex(sha(Buffer.concat([author, Buffer.alloc(8), Buffer.from([0])]))).slice(0, 32)}`;
-/** The key of the first chunk `n` keeps of `author`'s lane of `thread`. */
-const laneFile = (n, author, thread) => `${treeData(author)}.${hex(thread)}.00000000`;
-/** The items of the first chunk `n` keeps of the log at `key`, each `size` bytes and followed
- *  by a node for each full subtree of 2 items or more it ends. */
-function chunkItems(n, key, size) {
-  const [name] = n.fs.list(key + ".").sort(), v = Buffer.from(n.fs.get(name)), out = [];
-  for (let o = 0, j = parseInt(name.slice(-8), 16); o + size <= v.length; j++) {
-    out.push(v.subarray(o, o + size));
-    let ends = 0;
-    for (let s = 2; (j + 1) % s === 0; s *= 2) ends++;
-    o += size + 32 * ends;
-  }
-  return out;
+/** The key of the first file `n` keeps of `author`'s posts. */
+const postFile = (author) => `${treeData(author)}.posts.000000`;
+/** The updates in the first file `n` keeps of `author`'s log. */
+function updatesOf(n, author) {
+  const v = Buffer.from(n.fs.get(`${treeData(author)}.log.000000`));
+  return Array.from({ length: v.length / 68 }, (_, i) => v.subarray(68 * i, 68 * i + 68));
 }
 /** `author`'s stored posts of `thread`, as `n` has them, in a lane that starts at 0. */
-const rowsOf = (n, author, thread) => chunkItems(n, `${treeData(author)}.${hex(thread)}`, 141);
+function rowsOf(n, author, thread) {
+  const v = Buffer.from(n.fs.get(postFile(author))), out = [];
+  for (let o = 0; o < v.length; o += 213) if (hex(v.subarray(o, o + 32)) === hex(thread)) out[v.readUInt32BE(o + 32)] = v.subarray(o + 72, o + 213);
+  return out;
+}
 /** The update of `thread` last in `n`'s log of `author`'s tree: [count, top]. */
 async function lastUpdate(n, author, thread) {
   let found = null;
-  for (const u of chunkItems(n, `${treeData(author)}.log`, 68)) {
+  for (const u of updatesOf(n, author)) {
     if (hex(u.subarray(0, 32)) !== hex(thread)) continue;
     found = [u.readUInt32BE(32), hex(u.subarray(36, 68))];
   }
@@ -197,11 +195,13 @@ async function longLane(n, name = "author") {
 }
 const newest = async (n, from, T, k) => clean(await n.store.sync([from.key], CTX, [T], { tail: k }));
 
-test("a lane's top is RFC 6962's over its posts' ids, at every length, however it was added to", async () => {
+test("a lane's link is its posts' chain and the log's top RFC 6962's, at every length", async () => {
   const { author, T, A } = await longLane(1);
   for (let n = 1; n <= 70; n++) {
     if (n > 1) await publish(author, [{ thread: T, body: said(n - 1) }]);
     assert.deepEqual(await lastUpdate(author, A, T), [n, hex(referee(rowsOf(author, A, T)))], `at ${n} posts`);
+    const [record] = author.fs.list("forum.t."), top = hex(author.fs.get(record).subarray(1 + 44, 1 + 76));
+    assert.equal(top, hex(topOf(updatesOf(author, A))), `the log's at ${n}`);
   }
 });
 
@@ -247,16 +247,16 @@ test("goal posts: a holder of 40 authors serves a thread, and reads no tree with
 });
 
 test("a store drops a tree kept in another format, files and all", async () => {
-  const { author, A } = await longLane(10);
-  for (const key of author.fs.list("forum.t.")) {
-    const state = Uint8Array.from(author.fs.get(key));
-    state[0] = 2;
-    author.fs.put(key, state);
+  // Another number, or this one with more in it, as the development builds before this had, or less.
+  for (const other of [(b) => { b[0] = 2; return b; }, (b) => Uint8Array.from([...b, ...new Uint8Array(8)]), (b) => b.slice(0, -4)]) {
+    const { author, A } = await longLane(10);
+    const lane = treeData(A).replace(".d.", ".tl.") + ".ab";
+    author.fs.put(lane, new Uint8Array(4));
+    for (const key of author.fs.list("forum.t.")) author.fs.put(key, other(Uint8Array.from(author.fs.get(key))));
+    author.store = author.open();
+    assert.deepEqual(await author.store.posts(A, CTX), []);
+    assert.deepEqual(author.fs.list("forum."), []);
   }
-  author.store = author.open();
-  assert.deepEqual(await author.store.posts(A, CTX), []);
-  assert.deepEqual(author.fs.list("forum.t."), []);
-  assert.deepEqual(author.fs.list(`${treeData(A)}.`), []);
 });
 
 test("a holder of a lane's end serves it on, newest and older, with the author offline", async () => {
@@ -290,8 +290,8 @@ test("a lane of several chunks is read from its end, paged back, and served on",
   const whole = node(net, { name: "whole" });
   await sync(whole, reader, [T]);
   assert.deepEqual(await numbered(whole, A, T), run(0, 2600));
-  assert.deepEqual(reader.fs.list(`${treeData(A)}.${hex(T)}.`).map((k) => k.slice(-8)).sort(),
-    ["00000000", "00000400", "00000800"], "a chunk each 1,024 posts, and no other");
+  assert.deepEqual(reader.fs.list(`${treeData(A)}.posts.`).map((k) => k.slice(-6)).sort(),
+    ["000000", "000001", "000002"], "a file each 1,024 posts, and no other");
 });
 
 test("a reader of one thread serves it on, with its update's path", async () => {
@@ -368,9 +368,9 @@ test("older posts made up, changed or misplaced are refused", async () => {
   const { net, author, T, A } = await longLane(40);
   const reader = node(net, { name: "reader" });
   await newest(reader, author, T, 8);
-  // The reply is a piece: from u32, peaks u8 and the peaks, count u32, then rows. Change one
-  // byte of where they start, a peak, and a post.
-  for (const [what, at] of [["where they start", 3], ["a peak", 10], ["a post", 5 + 3 * 32 + 4 + 50]]) {
+  // The reply is a run: from u32, the link before 32, count u32, then the posts. Change one byte
+  // of where they start, the link, and a post.
+  for (const [what, at] of [["where they start", 3], ["the link", 10], ["a post", 4 + 32 + 4 + 50]]) {
     net.rewrite = (reply) => { const out = Uint8Array.from(reply); out[at] ^= 1; return out; };
     await assert.rejects(reader.store.older(author.key, A, CTX, T, 5), undefined, what);
     assert.equal((await laneOf(reader, A, T)).start, 32, what);
@@ -393,12 +393,12 @@ test("taking older posts survives a crash between any two writes", async () => {
       // Whatever is held then proves itself to another node.
       const checker = node(net, { name: "checker " + dies });
       await sync(checker, reader, [T]);
-      const held = (n) => n.store.lanes(CTX).then((l) => l.map((x) => [x.start, x.count]));
+      const held = (n) => n.store.lanes(CTX).then((l) => l.map((x) => [x.start, x.end]));
       assert.deepEqual(await held(checker), await held(reader), what);
       await newest(reader, author, T, 5);
       const lane = await laneOf(reader, A, T);
       assert.deepEqual(await numbered(reader, A, T), run(lane.start, length), what);
-      // A chunk a crash left behind, as before the old one is deleted, is never read again.
+      // What a crash left past what counts is never read.
       while ((await reader.store.older(author.key, A, CTX, T, 1000)) > 0);
       assert.deepEqual(await numbered(reader, A, T), run(0, length), what);
       if (!reader.died) {
@@ -414,13 +414,13 @@ test("publishing survives a crash between any two writes", async () => {
   for (let dies = 1; ; dies++) {
     const { net, author, T, A } = await longLane(3);
     const U = (await publish(author, [{ thread: null, body: said(0) }])).posts[0].thread;
-    // U's lane is inline in the tree's record. Publishing in T writes T's chunk and the log's,
-    // puts U in its own record, then the tree's record: the crash comes before each.
+    // Publishing in T adds to the log's file, the posts' and the nodes', and then writes the
+    // tree's record: the crash comes before each.
     const restart = crashAt(author, dies);
     await publish(author, [{ thread: T, body: said(3) }]).catch(() => {});
     restart();
     // Posts that a crash cut off do not count; the next publish goes on from what does.
-    const held = (await laneOf(author, A, T)).count;
+    const held = (await laneOf(author, A, T)).end;
     await publish(author, [{ thread: T, body: said(held) }, { thread: U, body: said(1) }]);
     const reader = node(net, { name: "reader " + dies });
     await sync(reader, author, "all");
@@ -456,7 +456,7 @@ test("readers of random ends of lanes, serving each other, hold only the author'
   let steps = 0;
   for (let world = 0; world < 25; world++) {
     const { net, author, T, A } = await longLane(1 + pick(20));
-    let count = (await laneOf(author, A, T)).count;
+    let count = (await laneOf(author, A, T)).end;
     const readers = [0, 1, 2].map((i) => node(net, { name: `reader ${i}` }));
     for (let step = 0; step < 30; step++, steps++) {
       if (!pick(4)) {
@@ -484,7 +484,7 @@ test("readers of random ends of lanes, serving each other, hold only the author'
 /** An author with `n` threads of one post, and a keeper that has all of it. */
 async function keptAll(n) {
   const net = network();
-  const author = node(net, { name: "author" }), keeper = node(net, { name: "keeper", keeps: () => true });
+  const author = node(net, { name: "author" }), keeper = node(net, { name: "keeper" });
   const { posts } = await publish(author, Array.from({ length: n }, (_, i) => ({ thread: null, body: enc("t" + i) })));
   await sync(keeper, author, "all");
   return { net, author, keeper, A: await idOf(author), threads: posts.map((p) => p.thread) };
@@ -519,7 +519,7 @@ test("a keeper catches up changed lanes and new threads in two reads, and goes o
   assert.deepEqual(await everything(keeper, A), await everything(author, A));
   assert.equal((await asks(net, keeper, author)).sent, first);
   // It is whole, so another keeper is kept by it the same way.
-  const second = node(net, { name: "second", keeps: () => true });
+  const second = node(net, { name: "second" });
   await sync(second, keeper, "all");
   assert.deepEqual(await everything(second, A), await everything(author, A));
 });
@@ -700,11 +700,12 @@ async function regardless(net, read) {
   net.tamper = (frame) => {
     if (frame[0] !== 1) return null;
     const out = Uint8Array.from(frame);
-    const o = 2 + frame[1] + 5;                           // type, context, tail, logs
-    out[o - 1] = 1;                                       // the logs wanted
-    for (let n = (frame[o] << 8) | frame[o + 1], i = 0, at = o + 2; i < n; i++, at += 48) {
+    const o = 2 + frame[1] + 1 + 4 + 32;                   // type, context, flags, tail, own
+    out[2 + frame[1]] |= 1;                               // the logs wanted
+    for (let n = (frame[o] << 8) | frame[o + 1], i = 0, at = o + 2; i < n; i++) {
       const end = Buffer.from(frame).readUInt32BE(at + 44);
-      if (end > 0 && end < 0xffffffff) Buffer.from(out.buffer).writeUInt32BE(end - 1, at + 44);
+      if (end > 0) Buffer.from(out.buffer).writeUInt32BE(end - 1, at + 44);
+      at += 52 + 36 * Buffer.from(frame).readUInt32BE(at + 48);
     }
     return out;
   };
@@ -754,7 +755,6 @@ test("a sync cut off between answers keeps every lane that came, and the next br
   for (const t of threads) {
     const l = await laneOf(reader, A, t);
     assert.equal(l.latest, 61, "the log shows how far each lane goes");
-    assert.ok(l.end <= l.count, "a lane held part of the way to the count it is held at");
   }
   await sync(reader, author, "all");
   assert.deepEqual(await Promise.all(threads.map((t) => heldOf(reader, A, t))), [61, 61]);
@@ -767,11 +767,14 @@ test("\"all\" brings the lanes of a log read on its own, and of the older update
   const A = await idOf(author), held = async () => (await reader.store.lanes(CTX)).length;
   clean(await reader.store.sync([author.key], CTX, "logs", { tail: 3 }));
   assert.equal(await held(), 0);
-  await sync(reader, author, "all");
+  const tail = async () => clean(await reader.store.sync([author.key], CTX, "all", { tail: 3 }));
+  await tail();
   assert.equal(await held(), 3);
-  assert.equal(await reader.store.older(author.key, A, CTX, null, 7), 7);
+  assert.equal(await reader.store.older(author.key, A, CTX, null, 4), 4);
+  await tail();
+  assert.equal(await held(), 7);
   await sync(reader, author, "all");
-  assert.equal(await held(), 10);
+  assert.equal(await held(), 10, "and with no tail, all there is");
   assert.deepEqual(await everything(reader, A), await everything(author, A));
 });
 
@@ -808,13 +811,12 @@ test("random threads and partial peers: every lane held is as its update has it,
       syncs++;
       for (const l of await peers[i].store.lanes(CTX)) {
         const what = "world " + world + " step " + step;
-        assert.equal(l.end, l.count, what + ": a lane not whole to its count");
-        assert.equal(await heldOf(peers[i], A, l.thread), l.count, what);
+        assert.equal(await heldOf(peers[i], A, l.thread), l.end, what);
         const was = before.find((x) => hex(x.thread) === hex(l.thread));
-        assert.ok(!was || l.count >= was.count, what + ": a lane went back");
-        if (was && l.count > was.count && j !== 3) moved++;
-        if (l.latest > l.count) lagged++;
-        if (j === 3 && ask.some((t) => hex(t) === hex(l.thread))) assert.equal(l.count, now.get(hex(l.thread)), what + ": not caught up from the author");
+        assert.ok(!was || l.end >= was.end, what + ": a lane went back");
+        if (was && l.end > was.end && j !== 3) moved++;
+        if (l.latest > l.end) lagged++;
+        if (j === 3 && ask.some((t) => hex(t) === hex(l.thread))) assert.equal(l.end, now.get(hex(l.thread)), what + ": not caught up from the author");
       }
     }
   }
@@ -836,10 +838,10 @@ test("nothing a peer makes up is kept", async () => {
     return { r, reader };
   };
   // The reply: more u8, trees u16, then whether the root is sent, u8, and the root: author 32,
-  // ref 8, count 4, top 32, then the signature; at its end the lane's last post, then the count
-  // of hashes after it.
+  // ref 8, count 4, top 32, then the signature; at its end the lane's last post, then the number
+  // of the one its thread is named by, u32.
   for (const [what, at] of [["the author", 4], ["the ref", 4 + 34], ["the count", 4 + 42],
-    ["the top", 4 + 50], ["the signature", 4 + 200], ["a post", -2], ["the hashes after", -1]]) {
+    ["the top", 4 + 50], ["the signature", 4 + 200], ["a post", -6], ["the number of the first", -1]]) {
     const { r, reader } = await given(at);
     assert.ok(r.faults.length, what + " is refused");
     assert.equal((await reader.store.posts(A, CTX)).length, 0, what);
@@ -850,13 +852,13 @@ test("nothing a peer makes up is kept", async () => {
 test("a root's log must advance by an update, however its hashes are given", async () => {
   const net = network();
   const liar = node(net, { name: "liar", patch: [
-    "          log = await pieceOf(held, from, N, room - used);",
-    "          log = { cut: false, bytes: concat([u32(from), u8(0), u32(0), ...hashes([t.root.top])]) };",
+    "[await signedRoot(t), await logRun(t, N - updates, N)]",
+    "[await signedRoot(t), concat([u32(0), u32(0)])]",
   ] });
   await publish(liar, [{ thread: null, body: enc("one") }]);
   const reader = node(net, { name: "reader" });
   const r = await reader.store.sync([liar.key], CTX, "all");
-  assert.deepEqual(r.faults, []);
+  assert.match(r.faults[0].why, /do not lead to the signed top/);
   assert.deepEqual(await reader.store.logs(CTX), []);
 });
 
@@ -880,8 +882,8 @@ test("an answer that only names the tree is held to the root the reader has", as
     return { r, reader };
   };
   // The reply: more u8, trees u16, the root not sent, u8, then the tree: author 32, ref 8.
-  const changed = [["the author", 4], ["the ref", 4 + 34], ["a post", -2],
-    ["the hashes after", -1]];
+  const changed = [["the author", 4], ["the ref", 4 + 34], ["a post", -6],
+    ["the number of the first", -1]];
   for (const [what, at] of changed) {
     const { reader } = await given(at);
     assert.equal((await reader.store.posts(A, CTX)).length, 0, what);
@@ -899,9 +901,10 @@ test("posts that do not build the signed lane are refused: a peer cannot reorder
   const T = (await publish(author, [{ thread: null, body: enc("one") }, { thread: "previous", body: enc("two") }, { thread: "previous", body: enc("three") }])).posts[0].thread;
   const A = await idOf(author);
   await sync(holder, author, [T]);
-  const key = laneFile(holder, A, T), file = Uint8Array.from(holder.fs.get(key));
-  const [one, two, three] = rowsOf(holder, A, T), both = file.subarray(282, 314);  // their node
-  holder.fs.put(key, Uint8Array.from([...one, ...three, ...both, ...two]));
+  const key = postFile(A), file = Uint8Array.from(holder.fs.get(key)), [, two, three] = rowsOf(holder, A, T).map((p) => Uint8Array.from(p));
+  file.set(three, 213 + 72);
+  file.set(two, 2 * 213 + 72);
+  holder.fs.put(key, file);
   const r = await reader.store.sync([holder.key], CTX, [T]);
   assert.match(r.faults[0]?.why ?? "", /do not build the signed lane/);
   assert.equal((await reader.store.posts(A, CTX)).length, 0);
@@ -909,11 +912,11 @@ test("posts that do not build the signed lane are refused: a peer cannot reorder
 
 test("a post whose id is not its fields' is refused, even under its author's signature", async () => {
   const net = network();
-  const liar = node(net, { name: "liar", patch: ["post.set(await idOf(me.id, thread ?? ZERO32, post), 8);", "post.set(await sha256([post]), 8);"] });
+  const liar = node(net, { name: "liar", patch: ["(author, thread, fields) => sha256([author, thread, fields]);", "(author, thread, fields) => sha256([fields]);"] });
   const reader = node(net, { name: "reader" });
   const T = (await publish(liar, [{ thread: null, body: enc("any link could be made to mean this") }])).posts[0].thread;
   const r = await reader.store.sync([liar.key], CTX, [T]);
-  assert.match(r.faults[0]?.why ?? "", /does not match its id/);
+  assert.match(r.faults[0]?.why ?? "", /not its thread's/);
   assert.equal((await reader.store.posts(await idOf(liar), CTX)).length, 0);
 });
 
@@ -955,4 +958,131 @@ test("a thread started as a context's own id, as a circle is", async () => {
   assert.deepEqual(posts.map((p) => hex(p.bodyHash)), [hex(sha(list)), hex(sha(accept))]);
   await sync(bob, ann, [context], context);
   assert.deepEqual(await texts(bob, await idOf(ann), context, context), ["list", "accept"]);
+});
+
+test("two syncs at once from one state bring all there is, though the author writes on between", async () => {
+  for (const had of [0, 2]) {
+    const { net, author, T, A } = await longLane(3), reader = node(net, { name: "reader" });
+    if (had) { await sync(reader, author, "all"); await publish(author, [{ thread: T, body: said(3) }]); }
+    const answer = author.store.onFrame;
+    let n = 0, free;
+    const gate = new Promise((r) => (free = r));
+    author.store.onFrame = async (peer, frame) => {
+      if (++n === 1) {
+        const first = await answer(peer, frame);
+        await publish(author, [{ thread: null, body: said(9) }]);
+        free();
+        return first;
+      }
+      await gate;
+      return await answer(peer, frame);
+    };
+    await Promise.all([sync(reader, author, "all"), sync(reader, author, "all")]);
+    assert.deepEqual(await everything(reader, A), await everything(author, A), "had " + had);
+  }
+});
+
+// ---- peers that lie or keep silent, and answers that cross ----------------------------------------
+
+/** An author with 3 posts in T, and `stale`, that has the newest root and T at 2. */
+async function crossing() {
+  const { net, author, T, A } = await longLane(2), stale = node(net, { name: "stale" });
+  await sync(stale, author, "all");
+  await publish(author, [{ thread: T, body: said(2) }]);
+  const U = (await publish(author, [{ thread: null, body: enc("u") }])).posts[0].thread;
+  await sync(stale, author, [U]);
+  return { net, author, stale, T, A, reader: node(net, { name: "reader" }) };
+}
+
+test("two answers for one thread add up, whichever is taken first", async () => {
+  for (const had of ["nothing", "the logs"]) {
+    for (const last of ["author", "stale"]) {
+      const w = await crossing(), { author, stale, reader, T, A } = w;
+      if (had === "the logs") await sync(reader, author, "logs");
+      const answer = w[last].store.onFrame;
+      let free;
+      const other = new Promise((r) => (free = r));
+      w[last].store.onFrame = async (peer, frame) => {
+        const reply = await answer(peer, frame);
+        await other;
+        return reply;
+      };
+      const [one, two] = last === "author" ? [stale, author] : [author, stale];
+      const slow = sync(reader, two, [T]);
+      await sync(reader, one, [T]);
+      free();
+      await slow;
+      assert.deepEqual(await numbered(reader, A, T), run(0, 3), `had ${had}, ${last} last`);
+    }
+  }
+});
+
+test("a read is answered as of one moment, though its author publishes at any point of it", async () => {
+  for (let at = 1, hit = true; hit; at++) {
+    const { net, author, T, A } = await longLane(3), reader = node(net, { name: "reader" });
+    const { call } = author.host;
+    let n = 0, wrote = null;
+    author.host.call = async (name, bytes) => {
+      if (++n === at) {
+        wrote = publish(author, [{ thread: T, body: said(3) }]);
+        for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+      }
+      return await call(name, bytes);
+    };
+    await sync(reader, author, "all");
+    author.host.call = call;
+    hit = !!wrote;
+    await wrote;
+    const got = await numbered(reader, A, T);
+    assert.ok(got.length >= 3, `at call ${at}: ${got.length} posts`);
+  }
+});
+
+test("a lane with its link and no posts is refused, and the sync ends", async () => {
+  const net = network();
+  const liar = node(net, { name: "liar", patch: [
+    "        const rows = await itemsOf(t, \"posts\",",
+    `        const link = await endLink(t, picked[0].l);
+        const postRun = () => concat([u32(1), link, u32(0), u32(-1)]);
+        const rows = await itemsOf(t, "posts",`,
+  ] });
+  await publish(liar, [{ thread: null, body: enc("one") }]);
+  const reader = node(net, { name: "reader" }), before = net.stats.frames;
+  const r = await reader.store.sync([liar.key], CTX, "all");
+  assert.match(r.faults[0].why, /do not build the signed lane/);
+  assert.ok(net.stats.frames - before <= 2, "it is not asked again and again");
+});
+
+test("a peer that never sends the rest of a long answer holds up nobody else", async () => {
+  const { net, author, T, A } = await longLane(1), reader = node(net, { name: "reader" });
+  await sync(reader, author, "all");
+  for (let i = 1; i < 60; i++) await publish(author, [{ thread: T, body: said(i) }]);
+  const silent = node(net, { name: "silent", maxAnswer: 6000 });
+  await sync(silent, author, "all");
+  const answer = silent.store.onFrame;
+  let asked = false;
+  silent.store.onFrame = (peer, frame) => {
+    asked ||= frame[0] === 3;
+    return frame[0] === 3 ? new Promise(() => {}) : answer(peer, frame);
+  };
+  void reader.store.sync([silent.key], CTX, "all");
+  await wait(() => asked, "the rest to be asked for");
+  await sync(reader, author, "all");
+  assert.deepEqual(await numbered(reader, A, T), run(0, 60));
+});
+
+test("a crash while a lane moves on under a path leaves it to be passed on", async () => {
+  for (let dies = 1, died = true; died; dies++) {
+    const { net, author, stale, reader, T, A } = await crossing(), next = node(net, { name: "next" });
+    await sync(reader, stale, [T]);
+    const restart = crashAt(reader, dies);
+    await reader.store.sync([author.key], CTX, [T]).catch(() => {});
+    ({ died } = reader);
+    restart();
+    unlink(net, author, stale);
+    await sync(next, reader, [T]);
+    const held = await numbered(reader, A, T);
+    assert.ok(held.length >= 2);
+    assert.deepEqual(await numbered(next, A, T), held, `a crash at write ${dies}`);
+  }
 });

@@ -48,6 +48,25 @@ function grouped(posts, out = new Map()) {
   return out;
 }
 
+/** Whether a post is its thread's start. */
+const isStart = (p) => equal(p.id, p.thread);
+
+/** What is not here of a thread, `posts` being all held of it: `missing`, how many posts, those
+ *  before a lane held from past its start; and `unsure`, whether the thread's start is among
+ *  them, or may be an edit or deletion of it, as a lane of its author's is. */
+function gapsIn(posts) {
+  const firsts = new Map();             // author.ref -> the first post held of that lane
+  for (const p of posts) {
+    const k = `${toHex(p.author)}.${p.ref}`;
+    if (!firsts.has(k) || p.index < firsts.get(k).index) firsts.set(k, p);
+  }
+  const part = [...firsts.values()].filter((p) => p.index > 0), start = posts.find(isStart);
+  return {
+    missing: part.reduce((n, p) => n + p.index, 0),
+    unsure: !start || part.some((p) => equal(p.author, start.author)),
+  };
+}
+
 /** Every post held in the space, or in `threads` (hex) alone, from every member's lanes, by
  *  thread (hex), with its body as held. */
 async function byThread(ctx, threads = null) {
@@ -165,14 +184,15 @@ const snippetOf = (p) => {
   return nl < 0 ? "" : text.slice(nl + 1).replace(/\s+/g, " ").trim().slice(0, 160);
 };
 
-/** How many threads a page of the list shows. */
+/** How many threads a page of the list shows, and how many posts a page of a thread. */
 const PAGE = 30;
 
 /** The space's newest `count` threads held, newest first, from `all`, `store.threads(ctx)`:
  *  each with its start post's title and the start of its text, whether it has an image, its
  *  newest time, how many posts it shows and how many members wrote them. Answers them, whether
- *  more are held (`more`), and the hashes of the bodies they show that are not held
- *  (`missing`). A thread whose start is not held is left out, so a page may show fewer.
+ *  more are held (`more`), the hashes of the bodies they show that are not held (`missing`), and
+ *  the threads, in hex, whose start is not here as it is now (`unsure`, as `gapsIn` has it). A
+ *  thread whose start is not held is left out, so a page may show fewer.
  *  Each tree's log names its threads newest first, so the trees' lanes are read in that order,
  *  a share of the page at a time, and merged by the time of their last post until the page is
  *  full: what a page costs does not grow with the space. */
@@ -221,9 +241,11 @@ async function threadsOf(ctx, count, all) {
     const lacking = page.filter((th) => tree.holds.has(th) && !read.has(`${k}|${th}`));
     if (lacking.length) await readLanes(k, tree, lacking);
   }
-  const out = [], missing = [];
+  const out = [], missing = [], unsure = [];
   for (const k of page) {
     const held = [...trees.keys()].flatMap((t) => read.get(`${t}|${k}`) ?? []);
+    const gaps = gapsIn(held);
+    if (gaps.unsure) unsure.push(k);
     const time = Math.max(...held.map((p) => p.time)), thread = fromHex(k);
     // Only the start's body is shown, as its newest edit has it: only those bodies are read.
     const edit = (p) => p.kind === EDIT && equal(p.parent.id, thread);
@@ -237,10 +259,12 @@ async function threadsOf(ctx, count, all) {
     out.push({
       thread: k, title: titleOf(start), snippet: snippetOf(start),
       image: image ? toHex(image.hash) : null, thumb: image ? image.thumb : EMPTY,
-      author: toHex(start.author), time, posts: posts.length, authors: new Set(posts.map((p) => toHex(p.author))).size,
+      author: toHex(start.author), time, posts: posts.length + gaps.missing,
+      authors: new Set(posts.map((p) => toHex(p.author))).size,
     });
   }
-  return { threads: out.sort((a, b) => b.time - a.time), more: picked.size > count, missing };
+  const threads = out.sort((a, b) => b.time - a.time);
+  return { threads, more: picked.size > count, missing, unsure };
 }
 
 /** How many posts the logs held show in lanes not held here, `all` being `store.threads`:

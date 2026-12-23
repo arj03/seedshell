@@ -143,14 +143,15 @@ function showOpened({ space: listed, count, threads, unread, older }) {
 }
 
 /** A thread's posts as a tree: the start, and under each post the replies that answer it, in
- *  time order. A reply that answers nothing held answers the start. */
+ *  time order. A reply to a post not shown is under the start, and says so (`astray`). */
 function treeOf(posts, thread) {
   const byLink = new Map(posts.map((p) => [p.link, p]));
   const start = posts.find((p) => p.id === thread) ?? null;
   const kids = new Map(), top = [];
   for (const p of posts) {
     if (p === start) continue;
-    const parent = p.parent && byLink.has(p.parent) && p.parent !== p.link ? p.parent : start?.link;
+    p.astray = !!p.parent && !byLink.has(p.parent);
+    const parent = p.parent && !p.astray && p.parent !== p.link ? p.parent : start?.link;
     if (!parent) { top.push(p); continue; }
     if (!kids.has(parent)) kids.set(parent, []);
     kids.get(parent).push(p);
@@ -168,19 +169,28 @@ async function showThread(thread) {
   await catchUp(thread, here, () => readThread(here));
 }
 
+/** How many of a thread's newest posts are shown, and of which thread: read again as many. */
+let reading = { thread: null, count: 0 };
+
 /** Whether a reply is being written in the open thread, which drawing it again would lose. */
 const writing = () => !!($("reply-text").value || editing || answering || images.reply);
 
-/** Draw the open thread as held, and again if a profile changed, unless one is writing in it. */
-async function readThread(here) {
-  const thread = open, { posts } = await ask({ op: "thread", space, thread });
-  const draw = () => { if (here() && !writing()) drawThread(thread, posts); };
+/** Draw the open thread as held, or with `op` a page more of it, and again if a profile changed,
+ *  unless one is writing in it. */
+async function readThread(here, op = "thread") {
+  const count = reading.thread === open ? reading.count : 0;
+  const got = await ask({ op, space, thread: open, count });
+  const draw = () => { if (here() && !writing()) drawThread(got); };
   draw();
-  if (await loadProfiles(posts.map((p) => p.author))) draw();
+  if (await loadProfiles(got.posts.map((p) => p.author))) draw();
 }
 
-function drawThread(thread, posts) {
+function drawThread({ thread, count, posts, older, missing }) {
+  reading = { thread, count };
   pane("thread-pane");
+  $("older-posts").hidden = !older;
+  $("older-posts-text").textContent = !missing ? "Showing the newest posts."
+    : `Showing the newest posts; ${missing} older one${missing === 1 ? " is" : "s are"} not read.`;
   const { start, kids, top } = treeOf(posts, thread);
   const lines = (start?.text ?? "").split("\n");
   $("thread-title").textContent = start?.deleted ? "(deleted)" : lines[0] || "(untitled)";
@@ -208,6 +218,9 @@ function postEl(p, text, isStart) {
   node.dataset.link = p.link;
   const meta = el("div", { className: "meta" }, who(p.author), el("span", { textContent: when(p.time) }));
   if (p.edited) meta.append(el("span", { className: "edited", textContent: "edited" }));
+  if (p.astray) {
+    meta.append(el("span", { className: "edited", textContent: "answers an older post" }));
+  }
   const body = p.deleted ? el("div", { className: "body gone", textContent: "(deleted)" })
     : p.text === null ? el("div", { className: "body gone", textContent: "(not held)" })
     : el("div", { className: `body${onlyEmoji(text.trim()) ? " big" : ""}`, textContent: text });
@@ -450,6 +463,11 @@ $("back").addEventListener("click", () => run(showThreads));
 const more = (op) => run(() => listThreads(stay(), op));
 $("older-btn").addEventListener("click", () => more("older"));
 $("all").addEventListener("click", () => more("all"));
+// Drawing the thread again would lose a reply being written.
+$("older-posts-btn").addEventListener("click", () => run(async () => {
+  if (writing()) throw new Error("Send or cancel your reply first.");
+  await readThread(stay(), "olderPosts");
+}));
 $("stop-reply").addEventListener("click", () => stopReply());
 /** A new image chosen, as the guest takes it: the image and its thumbnail. */
 const attachment = (image) => ({ image: image?.bytes ?? null, thumb: image?.thumb });

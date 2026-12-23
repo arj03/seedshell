@@ -65,8 +65,16 @@ up from the members linked:
    asked again where it is shown: a thread's on opening it, and a start's, with its edits,
    on listing it. On linking to a member, every one is.
 
-**A thread is synced whole,** every member's lane of it, so its counts and edits are all
-there. It is synced when opened, and before this node writes in it. **Asked for older
+**A thread is read from its newest posts.** Of each member's lane not held yet the newest 30
+posts are taken, and the thread's start, whose first line is its title: until that is held, lanes
+are read back towards it, and then its author's, which may have changed it. Where that was cut off,
+listing the thread goes on with it. A thread opens at its start and its newest 30 posts held, and
+says how many older ones are not here. **Asked for older posts,** it shows 30 more of those held,
+and once those run out takes 30 more of each member's lane. A reply to a post not shown says that
+it answers an older one. This node's own lanes, and those of an author kept here, are held from
+their start.
+
+A thread is synced when opened, and before this node writes in it. **Asked for older
 threads,** the list shows a page more of those held, and once those run out the node takes
 each member's 10 newest it does not hold, reading back 256 more updates first of a member's
 log whose part held names fewer, until it is held from its start.
@@ -140,7 +148,7 @@ authenticated.
 
 ## Storage
 
-In the app's own `fs` scope, beside threadstore's keys (`t.`, `tl.`, `d.`) and
+In the app's own `fs` scope, beside threadstore's keys (`t.`, `d.`) and
 blobstore's (`x.`, `xc.`, `xu.`):
 
 | Key | |
@@ -158,7 +166,8 @@ blobstore's (`x.`, `xc.`, `xu.`):
 | `open(space, count)` | answers the newest `count` threads held, or a page of 30, newest first, with the count to ask again from (a thread whose start is not held takes a place unshown); how many posts are unread; and whether there are older threads, held or to take |
 | `older(space, count)` | as `open` with a page more than `count`, taking a page of older threads first once those held run out |
 | `all(space, count)` | takes the whole space from now on, then as `open` |
-| `thread(space, thread)` | the thread's posts held, as shown |
+| `thread(space, thread, count)` | the thread's start and its newest `count` posts, or 30, as shown, with that count; whether there are older ones; and how many are not here |
+| `olderPosts(space, thread, count)` | as `thread` with 30 more than `count`, taking older posts first once those held run out |
 | `image(space, thread, hash)` | the image a post of the thread shows: held, or fetched |
 | `start`, `reply`, `edit`, `delete` | write, as under Writing; only this node's own posts can be edited or deleted |
 | `profiles(ids)` | the authors' nicks and pictures, from the persona service |
@@ -184,8 +193,9 @@ The bundle needs `_net`, `identity`, `fs`, `persona` and `circles`.
 
 - **No body is pushed.** A reader fetches the bodies of the posts it took after the sync, in a
   second round trip: with threadstore's first read of a thread, two in all.
-- **Lanes are taken whole.** Forum does not yet ask for only a lane's newest posts, which
-  threadstore can, so a thread has nothing older to page back to.
+- **A thread's start can cost more than its newest posts.** It is found by reading back the lanes
+  held from past their first post, one after another, so a newcomer to a long thread may read
+  several whole, at 109 bytes a post and without their text.
 - **A lane older than the log held goes unseen until its thread is opened.** A thread held is
   asked for only when a log shows something new in it, so a member's lane in it whose update
   is before where that member's log held starts is taken when the thread is opened, or the

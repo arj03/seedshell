@@ -21,10 +21,10 @@
 // A space is read by thread: the end of each member's log names its newest threads, and this
 // node takes each member's NEWEST of them, those it holds, and every thread of an author it
 // keeps, itself among them, each when the logs show something new in it. The view pages back
-// to older threads, NEWEST of each member's at a time, or asks for all of a space (sync.js).
-// Then it fetches
-// the bodies they name. A thread is synced before this node writes in it, so that a node that
-// lost posts of its own writes after them.
+// to older threads, NEWEST of each member's at a time, or asks for all of a space (sync.js). A
+// thread is read the same way: its start and its newest posts, then older ones a page at a time.
+// Then it fetches the bodies they name. A thread is synced before this node writes in it, so
+// that a node that lost posts of its own writes after them.
 //
 // A keeper (node/keeper.mjs) is a member that stores: once its script calls `keep`, it
 // takes every thread of every circle space, and keeps them current as members push and link,
@@ -85,9 +85,14 @@ const views = {
     await fetchListed(ctx, await linkedKeys(ctx), count);
     return await listed(space, ctx, count);
   },
-  async thread({ space, thread }) {
-    const ctx = fromHex(space);
-    const posts = (await postsOf(ctx, fromHex(thread))).map((p) => {
+  /** A thread's start and its newest posts, `count` of them or a page; and whether there are
+   *  `older`, held or to take, `missing` of them not here. */
+  async thread({ space, thread, count = 0 }) {
+    const ctx = fromHex(space), n = Math.max(PAGE, count);
+    const held = (await byThread(ctx, [thread])).get(thread) ?? [], { missing } = gapsIn(held);
+    const all = inThread(held), recent = all.slice(-n);
+    const shows = [...all.filter((p) => isStart(p) && !recent.includes(p)), ...recent];
+    const posts = shows.map((p) => {
       const { text, image } = readBody(p.body);
       return {
         id: toHex(p.id), link: toHex(p.link), author: toHex(p.author), time: p.time, kind: p.kind,
@@ -96,7 +101,17 @@ const views = {
         edited: !!p.edited, deleted: !!p.deleted,
       };
     });
-    return { space, thread, posts };
+    const older = shows.length < all.length || missing > 0;
+    return { space, thread, count: n, posts, missing, older };
+  },
+  /** As `thread` with a page more than `count`: of the posts held, and once those run out, of
+   *  each member's older ones, taken. */
+  async olderPosts({ space, thread, count = 0 }) {
+    const more = { space, thread, count: count + PAGE }, held = await views.thread(more);
+    if (held.missing && held.posts.length < more.count) {
+      await olderPosts(await spaceArg(space), thread);
+    }
+    return await views.thread(more);
   },
   /** The image a post of the thread shows, when the view shows it: held, or fetched from the
    *  members linked. `image` is null when nobody linked has it. */
@@ -218,10 +233,16 @@ async function listed(space, ctx, count) {
     older: more || (await hasOlder(ctx, all)) };
 }
 
-/** Ask `peers` for the bodies missing that a list of `count` threads shows: whether one came. */
+/** Ask `peers` for what a list of `count` threads lacks: their starts, and the bodies it shows.
+ *  Answers whether any came. */
 async function fetchListed(ctx, peers, count) {
-  const { missing } = await threadsOf(ctx, Math.max(PAGE, count), await store.threads(ctx));
-  return missing.length > 0 && (await blobs.fetch(peers, ctx, missing, { pinned: true })).size > 0;
+  const list = async () =>
+    await threadsOf(ctx, Math.max(PAGE, count), await store.threads(ctx));
+  let { missing, unsure } = await list();
+  const came = await readStarts(ctx, peers, unsure);
+  if (came) ({ missing } = await list());
+  if (!missing.length) return came;
+  return (await blobs.fetch(peers, ctx, missing, { pinned: true })).size > 0 || came;
 }
 
 /** One of this node's own posts in a thread of a space it is in, as shown. */

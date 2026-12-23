@@ -156,12 +156,12 @@ Every member holds the circle's heads, and keepers see to it that someone online
 
 ## What threadstore would need
 
-The peaks, lanes and update log stay as they are, and so do `lanes()` and `threads()`.
+The lanes, update log and its peaks stay as they are, and so do `lanes()` and `threads()`.
 
 1. **The tops in READ,** so that peers compare every tree they both name. They can follow the
    rest of the request, 32 bytes a tree in the trees' order, with no new request type: an
    older node reads no further and answers as before. They can pay for themselves: a peer
-   that has seen the tops match could leave out the peaks before a piece, about 185 to 450
+   that has seen the tops match could leave out the peaks before a run, about 185 to 450
    bytes in a small catch-up, though that changes the answer, which an older asker reads.
 2. **An answer to a fork.** Where the counts match and the tops differ, the peer sends its
    signed root. Today it answers as if the two were the same.
@@ -169,14 +169,13 @@ The peaks, lanes and update log stay as they are, and so do `lanes()` and `threa
    keep the head and tell the application, by a hook like `onPush`, which can sync back, at
    most once for each peer and count.
 4. **A fork checked before it is reported.** `take` reports a fork before it checks the
-   signature, and a rewrite before it folds the piece, so a lying peer can cause either.
-   Both checked first, the two roots are kept as the proof.
+   signature, so a lying peer can cause one. Checked first, the two roots are kept as the proof.
 5. **The heads seen, kept:** a record `h.<tag>` for each tree, naming it and holding, for each
    source, the count, the top and when. A call `heads(context)` answers what is held against
    what has been seen, so that an application can say "3 newer updates, not reachable".
 6. **A `HEADS` request.** The asker sends its state, and gets an empty answer where it
-   matches, else a row of 76 bytes for each tree, in pages. `LIST` answers about 113 bytes for
-   every log and lane, and is not cut.
+   matches, else a row of 76 bytes for each tree, in pages. `LIST` answers 40 bytes for every
+   lane, and is not cut.
 
 **In this order:** 1 to 4 help any two peers; then 5 and 6, which are the state; then the
 light keeper. **A start without any of it:** `LIST` gives how far each tree goes, and circles
@@ -193,7 +192,7 @@ threadstore: they worked, but no application used what they reported. If they ar
 - **Forks go last in an answer,** and only while there is room: 300 forked trees fill the
   1 MiB otherwise, and what is new never comes.
 - **A fork of two lengths is proven by three things:** the root held, the longer root, and the
-  longer log's piece from the held root's count, whose peaks before it are not the held top.
+  longer log's run from the held root's count, whose peaks before it are not the held top.
   A copy whose log does not go to its own root yet cannot prove it.
 - **Circles reads a circle only where a peer's `LIST` goes further,** so a fork of one length
   would not show on linking without the state, only once someone writes.

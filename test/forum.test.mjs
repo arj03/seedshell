@@ -253,6 +253,110 @@ test("a space's newest threads are read first, then older ones a page at a time,
   await until(async () => (await titles(bob, roomSpace)).length === 24, 8000, "bob gets the new one");
 });
 
+test("a long thread opens at its start and newest posts, and shows older ones a page at a time", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  await together([ann, bob]);
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "long", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).includes("long"), 8000, "bob has it");
+  // Bob writes 40, then Ann 10 and he 35 more: of his 75, a newcomer takes the newest 30.
+  const say = (n, who, from, to) => Array.from({ length: to - from }, (_, i) => `${who} ${from + i}`)
+    .reduce((p, text) => p.then(() => forum(n, { op: "reply", space: roomSpace, thread, text })), Promise.resolve());
+  await say(bob, "bob", 0, 40);
+  await say(ann, "ann", 0, 10);
+  await say(bob, "bob", 40, 75);
+  const every = [...Array.from({ length: 40 }, (_, i) => `bob ${i}`), ...Array.from({ length: 10 }, (_, i) => `ann ${i}`),
+    ...Array.from({ length: 35 }, (_, i) => `bob ${40 + i}`)];
+  await together([cat, bob]);
+  const shown = ({ posts }) => posts.map((p) => p.text);
+  let read = await forum(cat, { op: "thread", space: roomSpace, thread });
+  assert.deepEqual(shown(read), ["long\n", ...every.slice(-30)]);
+  assert.deepEqual([read.older, read.missing], [true, 45], "and how many are not here");
+  const [listed] = (await forum(cat, { op: "open", space: roomSpace })).threads;
+  assert.deepEqual([listed.title, listed.posts], ["long", 86], "the list counts them all");
+  read = await forum(cat, { op: "olderPosts", space: roomSpace, thread, count: read.count });
+  assert.deepEqual(shown(read), ["long\n", ...every.slice(-60)]);
+  assert.deepEqual([read.older, read.missing], [true, 15]);
+  read = await forum(cat, { op: "olderPosts", space: roomSpace, thread, count: read.count });
+  assert.deepEqual(shown(read), ["long\n", ...every]);
+  assert.deepEqual([read.older, read.missing], [false, 0], "nothing older is left");
+  // Read again, it stays as it is, with what is new.
+  await say(bob, "bob", 75, 76);
+  await until(async () => shown(await forum(cat, { op: "thread", space: roomSpace, thread, count: 90 })).at(-1) === "bob 75", 8000, "the new one");
+});
+
+/** A forum that answers no request for what is older, as if its node had gone. */
+const cutOff = await appBundle("forum", { patch: ["async function serveOlder(peer, r) {",
+  "async function serveOlder(peer, r) {\n      return EMPTY;"] });
+
+test("a thread whose start was not read as its peer went is listed once a peer has it", async () => {
+  const [bob, cat] = await Promise.all(["bob", "cat"].map((n) => full(n)));
+  await alone(bob);
+  const { thread } = await forum(bob, { op: "start", space: roomSpace, title: "long", text: "" });
+  for (let i = 0; i < 35; i++) await forum(bob, { op: "reply", space: roomSpace, thread, text: `bob ${i}` });
+  await bob.install(cutOff);
+  await together([bob, cat]);
+  assert.deepEqual(await titles(cat, roomSpace), [], "its title is not here yet");
+  await bob.install(bundles.forum);
+  await bob.context({ rooms: [{ id: ROOM, name: "town", members: [bob.me, cat.me] }] });
+  assert.deepEqual(await titles(cat, roomSpace), ["long"]);
+});
+
+test("posts held are shown though nobody linked has the older ones of others", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  await together([ann, bob]);
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "long", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).includes("long"), 8000, "bob has it");
+  for (const [n, who, count] of [[ann, "ann", 5], [bob, "bob", 40]]) {
+    for (let i = 0; i < count; i++) await forum(n, { op: "reply", space: roomSpace, thread, text: `${who} ${i}` });
+  }
+  await until(async () => (await forum(ann, { op: "thread", space: roomSpace, thread })).posts.at(-1).text === "bob 39", 8000, "ann has them all");
+  await ann.install(cutOff);
+  await together([cat, ann]);
+  const read = await forum(cat, { op: "thread", space: roomSpace, thread });
+  assert.deepEqual([read.posts.length, read.missing], [31, 10], "the start and Bob's newest 30");
+  const more = await forum(cat, { op: "olderPosts", space: roomSpace, thread, count: read.count });
+  assert.deepEqual([more.posts.length, more.missing, more.older], [36, 10, true], "and Ann's five");
+});
+
+test("what a persona changes on one device reaches who has only the end of what it wrote there", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(31)), 1000);
+  const [laptop, bob] = [await full("laptop", root), await full("bob")];
+  const phone = await fullOf("phone", deviceOf(laptop.boot.id));
+  const persona = async (n, request) => dec(await n.ui("persona", enc(request)));
+  const inRoom = async (...nodes) => {
+    const room = { id: ROOM, name: "town", members: nodes.map((n) => n.me) };
+    for (const n of nodes) await n.context({ rooms: [room] });
+  };
+  for (const [a, b] of [[laptop, bob], [laptop, phone], [phone, bob]]) await link(a, b);
+  await inRoom(laptop, phone, bob);
+  const { code } = await persona(phone, { op: "status" });
+  await persona(laptop, { op: "add", code, name: "phone" });
+  const stands = async () => (await persona(phone, { op: "status" })).state;
+  await until(async () => (await stands()) === "current", 8000, "the phone is added");
+  await inRoom(laptop, phone, bob);
+
+  // The laptop starts a thread and answers it. The phone changes both, and then writes on.
+  const { thread } = await forum(laptop, { op: "start", space: roomSpace, title: "Trip", text: "" });
+  const say = (n, text) => forum(n, { op: "reply", space: roomSpace, thread, text });
+  const read = async (n) => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
+  await say(laptop, "my address");
+  await until(async () => (await read(phone)).length === 2, 8000, "the phone has both");
+  const [start, was] = await read(phone);
+  await forum(phone, { op: "edit", space: roomSpace, thread, link: start.link, title: "Trip, moved", text: "" });
+  await forum(phone, { op: "delete", space: roomSpace, thread, link: was.link });
+  for (let i = 0; i < 35; i++) await say(phone, `phone ${i}`);
+  await until(async () => (await read(bob)).at(-1).text === "phone 34", 8000, "bob has it all");
+
+  // Cat reads the thread from Bob: the phone's lane is read back, as it may change the start.
+  const cat = await full("cat");
+  await link(cat, bob);
+  await inRoom(cat, bob);
+  assert.equal((await read(cat))[0].text, "Trip, moved\n");
+  await until(async () => (await holds(cat, "my address")) !== "pinned", 8000, "cat lets go of it");
+  const { posts } = await forum(cat, { op: "thread", space: roomSpace, thread, count: 90 });
+  assert.equal(posts.find((p) => p.link === was.link).deleted, true);
+});
+
 test("a reply to a thread, from a node holding only part of what it wrote before", async () => {
   const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
   await together([ann, bob]);

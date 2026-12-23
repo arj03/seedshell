@@ -228,7 +228,7 @@ then local exclusions (`e.<id>`). Each knock is checked once against the key of 
 names, which the names fetch from a linked peer if need be, and the result kept until the
 names move. A circle's context is its id, and its lanes and the bodies they name (blobs, kept for
 good) are served only to a member's current keys. Who is in depends on every post, so every
-node keeps its circles whole (threadstore's `keeps`: every log and lane from its start), and
+node keeps its circles whole (threadstore's "all": every log and lane from its start), and
 fetches the bodies missing after each sync, never while it answers a peer. A circle it does not know is taken only if, with the lanes a peer lets it read, the rule
 puts this node in it, which only its own knock can. Before it writes in a circle, a node syncs
 it with the members linked, so that a node that lost its own posts writes after them. A fresh
@@ -243,7 +243,7 @@ those named by a view, and every thread of an author it keeps, itself among them
 reads back to its start (`older`), so that a node that lost its posts gets them back. Then
 it fetches the bodies those posts name that it lacks, as blobs, and keeps them for good while
 it holds the post. A thread is
-synced as a whole, every member's lane of it, so its counts and edits are all there; it is
+read from the newest posts of each member's lane, with its start, and paged back from there; it is
 synced when opened, and again before this node writes in it. A post pushed to a member online
 brings its thread, whichever it is, and a thread once held stays held. Asked to show all, or
 on a keeper's circle spaces, the whole space is synced: every log and every lane, each from

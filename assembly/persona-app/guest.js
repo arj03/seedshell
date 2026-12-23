@@ -35,7 +35,7 @@ const MAX_NICK = 32, MAX_PICTURE = 16 * 1024;
 
 // ---- what this node knows -------------------------------------------------------------------
 //   kept   what the user confirmed under this node's key, in JSON: `said`, below
-// and threadstore's (t., tl., d.) and blobstore's (x., xc., xu.) for the posts and top keys.
+// and threadstore's (t., d.) and blobstore's (x., xc., xu.) for the posts and top keys.
 
 // persona id hex -> { id, top: its top key, tree: the ref of the top key's tree that counts, or
 // null, and what the posts say (`judge`): places, keys, ends, endPosts }
@@ -72,8 +72,7 @@ function load() {
     const kept = await fs.get("kept");
     if (kept) said = fromJson(kept);
     if (said?.by !== toHex(myKey.subarray(0, ED))) said = null;
-    const held = (await fs.list("t.")).map((k) => k.slice(2, 66));
-    for (const h of new Set(held)) await walk(fromHex(h));
+    for (const id of await store.authors(ABOUT)) await walk(id);
   })();
   return ready;
 }
@@ -358,7 +357,6 @@ const store = Restore.open({
     return body && `nick: ${readProfile(body)?.nick || "none"}`;
   },
   accepts: (author) => wanted.has(toHex(author)) || !!personaOf(author),
-  keeps: () => true,
   // A peer not known may have got Persona after it was linked: whose it is comes first.
   onPush: async (peer, ctx) => {
     if (!equal(ctx, ABOUT)) return false;

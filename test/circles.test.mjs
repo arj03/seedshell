@@ -107,6 +107,25 @@ test("nobody is in without asking: a joiner knocks, any member lets it in, and r
   assert.deepEqual((await service(eve, { op: "circles" })), []);
 });
 
+test("a member that gives only the end of what others wrote keeps nobody out of the circle", async () => {
+  const ends = await appBundle("circles", { patch: ["had || Math.max(l.start, tail ? l.end - tail : 0)",
+    "had || Math.max(l.start, l.end - 1)"] });
+  const [owner, eve, carol] = await Promise.all(["owner", "eve", "carol"].map(circleNode));
+  await mesh(owner, eve);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(eve, id, owner);
+  await eve.install(ends);
+  await mesh(eve, carol);
+  // Eve lets her in, and gives her the owner's last post alone.
+  await ui(carol, { op: "knock", code: await codeOf(eve, id) });
+  const request = async () => (await circleOf(eve, id)).requests.find((r) => r.key === carol.me);
+  await until(request, 8000, "eve hears carol ask");
+  await eve.context();
+  await ui(eve, { op: "accept", circle: id, knock: (await request()).knock });
+  await mesh(owner, carol);
+  await until(async () => (await circleOf(carol, id))?.in, 8000, "the owner gives her the rest");
+});
+
 test("ranks: admins kick and ban members, never each other; a kick is undone by asking again, a ban only by lifting it", async () => {
   const [owner, a1, a2, m, w] = await Promise.all(["owner", "admin1", "admin2", "member", "w"].map(circleNode));
   await mesh(owner, a1, a2, m, w);
@@ -278,7 +297,7 @@ test("a new key signs nothing the old one adds, and a post held back counts for 
   // says so without the post, until the owner has confirmed.
   const thiefs = await appBundle("circles", { patches: [
     ["now = () => Date.now(), maxAnswer", "now = () => Date.now() + 3e11, maxAnswer"],
-    ["const sends = l && l.end", "const sends = false && l.end"]] });
+    [".filter(({ l, had }) => l.end > had", ".filter(({ l, had }) => false && l.end > had"]] });
   const bobId = await idOf(bob);
   await owner.install(thiefs);
   await owner.context();

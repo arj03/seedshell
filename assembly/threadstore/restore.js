@@ -42,7 +42,7 @@ const Restore = (() => {
     const copies = new Map();                    // peer hex -> the store of its copy
     function copyOf(peer) {
       if (!copies.has(peer)) {
-        copies.set(peer, Threadstore.open({ ...options, at: `old.${peer}.`, keeps: () => false,
+        copies.set(peer, Threadstore.open({ ...options, at: `old.${peer}.`,
           accepts: async (author) => equal(author, (await names.self()).id),
           names: { ...names, admit: async () => true } }));
       }
@@ -64,7 +64,7 @@ const Restore = (() => {
       const mine = await names.mine(), ends = [];
       if (!mine?.retired.length || mine.held) return;
       for (const h of await store.heads(null, mine.id)) {
-        if (!mine.retired.includes(h.ref) || h.end !== h.count) continue;
+        if (!mine.retired.includes(h.ref)) continue;
         const { ref, context } = h, top = await store.topAt(h, h.end);
         if (top && !(await names.admit(mine.id, ref, null, context, fromHex(top)))) {
           ends.push({ ref, context: toHex(context), top });
@@ -92,17 +92,21 @@ const Restore = (() => {
       }
     }
 
-    /** The histories the copies of one tree, `trees`, have, the longest first: { from, h, here,
-     *  peers: [{ peer, same }] }, with who has it, `same` where they have all of it. */
+    /** The histories the copies of one tree, `trees`, have, the longest first: { from, h, more,
+     *  here, peers: [{ peer, same }] }, with who has it, `same` where they go as far; and `more`,
+     *  the posts of its other copies, as each may hold only the end of a lane. A copy that ends
+     *  before the first's log starts may be of another history, so its posts are left out. */
     async function versions(trees) {
       const out = [];
-      for (const { peer, from, h } of trees.sort((a, b) => b.h.end - a.h.end)) {
+      const longest = (a, b) => b.h.end - a.h.end || a.h.start - b.h.start;
+      for (const { peer, from, h } of trees.sort(longest)) {
         const tops = [];
         for (const v of out) tops.push(await v.from.topAt(v.h, h.end));
         const top = await from.topAt(h, h.end);
         const i = tops.findIndex((t) => t === top || t === null);
-        const version = out[i] ?? { from, h, here: false, peers: [] };
+        const version = out[i] ?? { from, h, more: [], here: false, peers: [] };
         if (i < 0) out.push(version);
+        else if (tops[i]) version.more.push(...(await from.signedPosts(h)).posts);
         if (peer) version.peers.push({ peer, same: h.end === version.h.end });
         else version.here = true;
       }
@@ -143,8 +147,9 @@ const Restore = (() => {
           continue;
         }
         const ids = new Set(kept.ids), posts = [];
-        for (const { from, h } of trees.flatMap((t) => t.versions)) {
-          for (const p of (await from.signedPosts(h)).posts) if (ids.delete(p.id)) posts.push(p);
+        for (const { from, h, more } of trees.flatMap((t) => t.versions)) {
+          const signed = await from.signedPosts(h, more);
+          for (const p of signed.posts) if (ids.delete(p.id)) posts.push(p);
         }
         for (const p of posts) await blobs.pin(context, p.bodyHash);
         await store.startOver(context, mine, posts);
@@ -154,8 +159,8 @@ const Restore = (() => {
     }
 
     /** A version as its author is shown it: each post with when it was signed and what it says. */
-    async function shown(context, { from, h, here, peers }) {
-      const { posts, whole } = await from.signedPosts(h), out = [];
+    async function shown(context, { from, h, more, here, peers }) {
+      const { posts, whole } = await from.signedPosts(h, more), out = [];
       for (const p of posts) {
         const body = p.blen ? await blobs.get(context, p.bodyHash) : EMPTY;
         const text = describe(p, body);

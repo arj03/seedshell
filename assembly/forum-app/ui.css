@@ -19,6 +19,7 @@ ul.threads .snippet { color: var(--muted); font-size: 0.88em; overflow: hidden; 
 ul.threads .meta { color: var(--muted); font-size: 0.78em; display: flex; align-items: center; }
 ul.threads li.empty { padding: 0.6em 0; }
 #older { margin-top: 0.6em; }
+#older-posts { margin: 0 0 0.6em; }
 
 /* composing: a thread, a reply or an edit */
 .composer { display: flex; flex-direction: column; gap: 0.4em; }

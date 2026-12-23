@@ -7,6 +7,8 @@ const FORUM = APP.protocols[0];
  *  all are asked for; and how many updates of a member's log are read, first and at each page
  *  back, to know of them. */
 const NEWEST = 10, LOG_TAIL = 256;
+/** More than any log or lane has: all of it. */
+const ALL = 0xffffffff;
 /** The spaces, in hex, taken whole. */
 const readAll = new Set();
 
@@ -30,7 +32,6 @@ const store = Restore.open({
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
   accepts: (author, ctx) => accepts(author, ctx),
-  keeps: keepsAll,
   onPush: (peer, ctx, threads) => taken(peer, ctx, threads),
 });
 /** A circle's members, by context in hex, as of the circles service's version. */
@@ -71,6 +72,51 @@ async function read(ctx, peers, what, options) {
   for (const { author, threads } of by.values()) await forget(ctx, author, threads);
   if (changed.length) await fetchBodies(ctx, peers, new Set(changed.map((c) => toHex(c.thread))));
   return changed.length > 0;
+}
+
+/** Read lane `l` back by up to `n` posts, from the first of `peers` that has them, and let go of
+ *  what they delete: how many came. */
+async function laneBack(ctx, peers, l, n) {
+  for (const p of peers) {
+    const got = await store.older(p, l.author, ctx, l.thread, n).catch(() => 0);
+    if (!got) continue;
+    await forget(ctx, l.author, [toHex(l.thread)]);
+    return got;
+  }
+  return 0;
+}
+
+/** Read back lanes of `threads` (hex) held from past their start: until a thread's start is held,
+ *  as its title is in it, and then its author's, which may have changed it. Answers whether
+ *  anything came. */
+async function readStarts(ctx, peers, threads) {
+  let came = false;
+  for (const l of await store.lanes(ctx)) {
+    const th = toHex(l.thread);
+    if (!l.start || !threads.includes(th)) continue;
+    const start = (await byThread(ctx, [th])).get(th).find(isStart);
+    if (start && !equal(start.author, l.author)) continue;
+    while (await laneBack(ctx, peers, l, ALL)) came = true;
+  }
+  return came;
+}
+
+/** Take `threads` (hex) of the space from `peers`: of each member's lane not held yet, its
+ *  newest PAGE posts, as the view opens a thread at its newest, and then the threads' starts.
+ *  Answers whether anything came. */
+async function takeThreads(ctx, peers, threads) {
+  const came = await read(ctx, peers, threads.map(fromHex), { tail: PAGE });
+  return (await readStarts(ctx, peers, threads)) || came;
+}
+
+/** Take a page more of `thread` (hex) from the members linked: PAGE posts before those held of
+ *  each member's lane, with their bodies. */
+async function olderPosts(ctx, thread) {
+  const peers = await linkedKeys(ctx);
+  for (const l of await store.lanes(ctx)) {
+    if (l.start && toHex(l.thread) === thread) await laneBack(ctx, peers, l, PAGE);
+  }
+  await fetchBodies(ctx, peers, new Set([thread]));
 }
 
 /** Fetch from `peers` the bodies missing of the posts held in `threads` (hex; null for every
@@ -137,7 +183,7 @@ async function olderThreads(ctx, peers = null) {
     for (const author of short.values()) back = (await backOne(author)) || back;
     if (back) continue;
     const take = new Set([...fresh.values()].flatMap((ths) => [...ths].slice(0, NEWEST)));
-    return take.size > 0 && (await read(ctx, sources, [...take].map(fromHex)));
+    return take.size > 0 && (await takeThreads(ctx, sources, [...take]));
   }
 }
 
@@ -158,28 +204,32 @@ async function hasOlder(ctx, all) {
 async function catchUp(ctx, options = {}) {
   const { peers = null, wanted = [], bodies = wanted.length ? wanted : null } = options;
   const sources = peers ?? (await linkedKeys(ctx));
-  const keeps = await keepsAll(ctx), whole = keeps || readAll.has(toHex(ctx));
-  let came = whole ? await read(ctx, sources, "all") : !!(await store.sync(sources, ctx, "logs", { tail: LOG_TAIL })).changed.length;
-  // A log held from past its beginning is read back to it, to know every thread: an author's
-  // kept here, or every author's of a space read whole; and on a keeper, every lane too.
-  let back = 0;
-  for (const author of await store.authors(ctx)) {
-    if (!whole && !(await keepsWhole(ctx, author))) continue;
-    for (const p of sources) while (await store.older(p, author, ctx, null, 0xffffffff).catch(() => 0)) back++;
-  }
-  for (const l of keeps ? await store.lanes(ctx) : []) {
-    for (const p of l.start ? sources : []) while (await store.older(p, l.author, ctx, l.thread, 0xffffffff).catch(() => 0)) back++;
-  }
-  if (whole) came = (back > 0 && (await read(ctx, sources, "all"))) || came;
+  const whole = (await keepsAll(ctx)) || readAll.has(toHex(ctx));
+  let came = false, back = 0;
+  if (whole) came = await read(ctx, sources, "all");
   else {
+    const logs = await store.sync(sources, ctx, "logs", { tail: LOG_TAIL });
+    came = logs.changed.length > 0;
+    // The log of an author kept here is read back to its start, to know every thread.
+    for (const author of await store.authors(ctx)) {
+      if (!(await keepsWhole(ctx, author))) continue;
+      for (const p of sources) {
+        while (await store.older(p, author, ctx, null, ALL).catch(() => 0)) back++;
+      }
+    }
     const threads = await threadsToTake(ctx, wanted);
-    came = (threads.length > 0 && (await read(ctx, sources, threads.map(fromHex)))) || came;
+    came = (threads.length > 0 && (await takeThreads(ctx, sources, threads))) || came;
+    // And so are their lanes, which are held for whoever lost them.
+    for (const l of await store.lanes(ctx)) {
+      if (!l.start || !(await keepsWhole(ctx, l.author))) continue;
+      while (await laneBack(ctx, sources, l, ALL)) back++;
+    }
   }
   // Any body still missing, whose fetch failed before, or of posts read back: asked again, in
   // the threads `bodies` names alone, unless something was read back.
   const retry = back ? null : bodies && new Set(bodies);
   if ((await fetchBodies(ctx, sources, retry)) > 0) came = true;
-  return came;
+  return came || back > 0;
 }
 
 /** A peer says threads of a space have something new, or with none named, that its author has
