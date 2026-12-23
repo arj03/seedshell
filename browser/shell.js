@@ -587,8 +587,9 @@ const STORE = "apps.v3";
 
 /** Call op `op` on `rec`'s guest. What an app that serves names heard may change a nick. */
 async function invokeApp(rec, op, bytes) {
-  try { return await rec.guest.invoke(writeOp(op, bytes)); }
-  finally { if (servesNames(rec)) void peers.rename(); }
+  const call = rec.guest.invoke(writeOp(op, bytes));
+  if (servesNames(rec)) void call.then(() => peers.heard(), () => peers.rename());
+  return await call;
 }
 
 // ── nicks ───────────────────────────────────────────────────────────────
@@ -769,7 +770,7 @@ async function installApp(bundleBytes, peeked, fresh) {
       onInbound: (claim, from, answer, oneWay) => {
         if (!oneWay) return;
         deliverRender(record, answer, { fromPeer: true });
-        if (servesNames(record)) void peers.rename();
+        if (servesNames(record)) peers.heard();
       },
     });
   } finally {

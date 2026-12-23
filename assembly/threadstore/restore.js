@@ -169,9 +169,12 @@ const Restore = (() => {
       return { here, peers, whole, posts: out };
     }
 
-    /** Delete the copies, as nothing waits for an answer. */
+    let copying = 0;                            // how many reviews are copying from peers
+    /** Delete the copies, as nothing waits for an answer. Where another review is copying, it
+     *  does that once it has looked at what came. */
     async function done() {
       await load();
+      if (copying) return;
       for (const k of copies.size ? await fs.list("old.") : []) await fs.delete(k);
       copies.clear();
     }
@@ -185,7 +188,9 @@ const Restore = (() => {
         return [];
       }
       await load();
+      copying++;
       for (const peer of mine.held ? linked : peers) await copy(peer, mine).catch(() => {});
+      copying--;
       const { started, waiting } = await settle(mine, await questions(mine)), found = [];
       for (const { context, trees } of waiting) {
         for (const { tree, versions: all } of trees) {

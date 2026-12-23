@@ -555,6 +555,21 @@ test("a new key signs nothing its author has not said they keep, whatever the ol
   assert.deepEqual([me.asked, await shown(next)], [[], ["T 1", "T 2"]], "nor is it asked again");
 });
 
+test("an author is asked of a copy, though another review ends while it is taken", async () => {
+  const { make, become } = moving(), [old, next] = ["old", "next"].map((n) => make(n));
+  await become(old, 1);
+  await thread(old, "T");
+  const me = await become(next, 2);
+  let copying = true;
+  const review = next.store.review([old.key]).then(() => { copying = false; });
+  while (copying) {
+    await next.store.review();
+    await new Promise((r) => setImmediate(r));
+  }
+  await review;
+  assert.deepEqual(me.asked.map((q) => q.versions[0].posts.map((p) => p.text)), [["T 1"]]);
+});
+
 test("an author who moves twice, writing nothing between, hands on the first key's history", async () => {
   const { make, become, back, shown } = moving();
   const [a, b, c, late] = ["a", "b", "c", "late"].map((n) => make(n));

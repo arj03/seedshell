@@ -77,7 +77,7 @@ things and reads none of the answers. Each answer goes to the view, to the peer 
 | Caller | Entrypoint | Sent | Its answer |
 | --- | --- | --- | --- |
 | A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | To a request, the **reply**, for that peer alone. To a one-way frame, **render bytes**, for the view. |
-| The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, and when the context changes. | Render bytes too. |
+| The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, and when the context changes. A guest that threw at it is told again then, and once the app that serves `names` has taken something in. | Render bytes too. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
 | The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view), or an empty one when the node's key is its own or another app's seed gave it. So an app knows from its first op whose key it holds. | Once after each install, before the context. | Render bytes. |
 | The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick }`: what it calls this node and each peer it can name. The shell puts them in the context (`nick`, `nicks`). |

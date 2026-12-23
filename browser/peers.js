@@ -229,6 +229,13 @@ export class Peers {
 
   // ── nicks ──────────────────────────────────────────────────────────────────
 
+  /** The names app took something in. It may name a peer anew, and an app that could not take
+   *  the context, as what it needed of that one was not there yet, is told it again. */
+  heard() {
+    void this.rename();
+    this.changed();
+  }
+
   /** Take what the names app says (`rename`). A nick that changed is news to the room list and
    *  the context. */
   async askNames() {

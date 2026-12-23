@@ -132,7 +132,7 @@ thief wrote. It disappears for everyone who learns of the new key, and so does w
 admin the thief made in a circle stops being one.
 
 - **What peers send back is kept apart until the user answers:** not shown in the apps, not
-  served, and signed by no one. Until then the new key signs nothing.
+  served, and signed by no one. Until then the new key posts nothing.
 - **A context found later is asked about then.** The user may meet the only peer that has an old
   circle months later.
 - **What is missing at the cutover is lost.** The app says when some posts are missing.

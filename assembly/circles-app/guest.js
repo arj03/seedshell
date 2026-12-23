@@ -3,11 +3,12 @@
 // A circle is one threadstore thread, whose id is the circle id: the id of the owner's first
 // post. The circle id is the thread's context too, so each writer's lane is signed for that
 // circle alone; a writer whose persona moved to a new key writes on in a new tree, which takes
-// the old one's place, and the posts of each of its devices' trees count. A post names its body by hash, and the bodies are blobs
-// (blobstore), fetched after each sync, kept for good for the circle and served to its
-// members. Who is in is a function of every post in every writer's lane, by ranks as Matrix
-// has power levels: the owner, the admins it names, and members. So every node syncs "all" of
-// its circles, which reads back a lane held from past its start: that would leave posts out.
+// the old one's place, and the posts of each of its devices' trees count. A post names its body
+// by hash, and the bodies are blobs (blobstore), fetched after each sync, kept for good for the
+// circle and served to its members. Who is in is a function of every post in every writer's
+// lane, by ranks as Matrix has power levels: the owner, the admins it names, and members. So
+// every node syncs "all" of its circles, which reads back a lane held from past its start: that
+// would leave posts out.
 //
 //   join     a joiner signs a knock, good for a week, that proves it holds the circle's code,
 //            and sends it to the members it reaches, who hand it on to members that ask.
@@ -69,7 +70,8 @@ const SAYS = ["the circle's name, code or admins", "let someone in", "removed so
   "banned someone", "lifted a ban"];
 const store = Restore.open({
   blobs,
-  describe: ({ kind }) => SAYS[kind] ?? null,
+  describe: ({ kind, id, thread }) =>
+    (id === toHex(thread) ? "started the circle" : SAYS[kind] ?? null),
   send: sendAs(CIRCLES, "threadstore"),
   names: personaNames(),
   mayRead: (peer, author, ctx) => mayRead(peer, ctx),
@@ -246,7 +248,7 @@ async function circleState(circle) {
   await namesChecked();
   const hit = memo.get(h);
   if (hit) return hit;
-  const owner = circles.get(h);
+  const owner = circles.get(h), at = version;
   const state = { circle, owner, name: "", named: [], admins: new Set(), members: new Map(), banned: new Map(), kicked: new Set(), knocks: new Map(), lists: null };
   if (!owner) return state;
   const o = toHex(owner);
@@ -328,7 +330,8 @@ async function circleState(circle) {
   put(o, "owner");
   for (const a of state.admins) put(a, "admin");
   for (const x of inn) if (!state.members.has(x)) put(x, "member");
-  memo.set(h, state);
+  // Where something changed meanwhile, this may be from before it.
+  if (at === version) memo.set(h, state);
   return state;
 }
 
@@ -413,9 +416,9 @@ async function sync(peers, only = null) {
       const circle = fromHex(h);
       const came = more && (await store.sync([p], circle, "all")).changed.length > 0;
       const bodies = await fetchBodies(circle, [p]);
-      if (!came && !bodies) continue;
-      moved = true;
-      if (!circles.has(h) && (await store.authors(circle)).length) await adopt(circle);
+      // Tried each time, as a key it goes by may not have been here before.
+      const took = await adopt(circle);
+      moved ||= came || bodies || took;
     }
   }
   if (moved) changed();
@@ -428,8 +431,8 @@ async function sync(peers, only = null) {
 async function getBack(peers = [], all = peers) {
   for (const circle of await store.review(peers, all)) {
     changed();
-    if (!circles.has(toHex(circle))) await adopt(circle);
-    await fetchBodies(circle, linked());
+    await adopt(circle);
+    await fetchBodies(circle, await membersLinked(circle));
     changed();
     await tell(circle);
   }
@@ -591,12 +594,8 @@ async function knock(circle, secret, ttl) {
   await Promise.all(linked().map((p) => sendKnock(p, bytes).catch(() => {})));
 }
 
-/** Publish posts in this node's own lane of `circle`, and tell the members. A post extends
- *  the lane held, so the members are asked first: this node may have lost posts of its own. */
+/** Publish posts in this node's own lane of `circle`, and tell the members. */
 async function write(circle, items, also = []) {
-  const members = await membersLinked(circle);
-  await store.sync(members, circle, [circle]);
-  await fetchBodies(circle, members);
   await keepBodies(circle, items);
   await store.publish(circle, items.map((i) => ({ thread: circle, ...i })));
   changed();
@@ -623,6 +622,12 @@ async function accept(circle, knockId) {
   await fs.delete(`k.${toHex(circle)}.${knockId}`);
 }
 
+/** The knocks of `target` (id hex) accepted here. */
+const knocksOf = (state, target) =>
+  [...state.knocks].filter(([, joiner]) => joiner === target).map(([id]) => fromHex(id));
+const kickBody = (target, knocks, keep) =>
+  concat([fromHex(target), idList(knocks), idList(keep)]);
+
 /** Kick or ban `target` (id hex): only from a rank above its own, or a plain member kicking
  *  itself to leave. Both name every knock of the target's accepted here, and keep the
  *  target's own accepts, so whom it let in stays. */
@@ -635,8 +640,8 @@ async function remove(circle, target, ban) {
   if (ban && state.banned.has(target)) throw new Error("circles: banned already");
   const keep = [];
   for (const p of await store.posts(fromHex(target), circle)) if (p.kind === ACCEPT) keep.push(p.id);
-  const knocks = [...state.knocks].filter(([, j]) => j === target).map(([id]) => fromHex(id));
-  await write(circle, [{ kind: ban ? BAN : KICK, body: concat([fromHex(target), idList(knocks), idList(keep)]) }]);
+  const body = kickBody(target, knocksOf(state, target), keep);
+  await write(circle, [{ kind: ban ? BAN : KICK, body }]);
 }
 
 async function unban(circle, target) {
@@ -648,12 +653,13 @@ async function unban(circle, target) {
   if (by !== me && rank <= state.rank(by)) throw new Error("circles: a ban is lifted by its author or the owner");
   // It voids every knock of the target's held here, as Matrix's unban leaves the user out: a
   // knock accepted while the ban stood, which the ban could not name, does not let them in.
-  const knocks = [...state.knocks].filter(([, j]) => j === target).map(([id]) => fromHex(id));
-  await write(circle, [{ kind: UNBAN, parent: fromHex(link), body: idList(knocks) }]);
+  const body = idList(knocksOf(state, target));
+  await write(circle, [{ kind: UNBAN, parent: fromHex(link), body }]);
 }
 
-/** The owner's whole list again, with one change: a new code, or an admin named or not. An admin named must be a member; one unnamed keeps its kicks and bans standing, since
- *  the owner makes them again as its own. */
+/** The owner's whole list again, with one change: a new code, or an admin named or not. An
+ *  admin named must be a member; whom one unnamed put out stays out, since the owner makes its
+ *  kicks and bans again as its own. */
 async function ownerEdit(circle, change) {
   const state = await circleState(circle);
   const { me } = await standing(state);
@@ -666,11 +672,15 @@ async function ownerEdit(circle, change) {
     if (!admins.includes(change.id)) admins.push(change.id);
   } else {
     admins = admins.filter((a) => a !== change.id);
-    // Those that count now: a ban not lifted, a kick of a member. Made again as the owner's.
-    const bansStanding = new Set(state.banned.values());
+    // A ban it lifted is a kick now, with the knocks its unban voided: they still have to ask.
+    const bans = new Set(state.banned.values());
     for (const p of (await postsOf(circle)).filter((p) => toHex(p.author) === change.id)) {
-      const k = p.kind === KICK && parseKick(p.body);
-      if ((k && state.rank(toHex(k.target)) === 0) || (p.kind === BAN && bansStanding.has(toHex(p.link)))) items.push({ kind: p.kind, body: p.body });
+      const k = (p.kind === KICK || p.kind === BAN) && parseKick(p.body);
+      const target = k && toHex(k.target);
+      if (!k || state.rank(target) !== 0) continue;
+      const voided = knocksOf(state, target).filter((id) => state.kicked.has(toHex(id)));
+      const body = kickBody(target, [...k.knocks, ...voided], k.keep);
+      items.push({ kind: bans.has(toHex(p.link)) ? BAN : KICK, body });
     }
   }
   items.unshift({ kind: LIST, parent: state.lists ? state.lists.link : undefined, body: ownerListBody(state.name, admins.map(fromHex), secret) });
@@ -723,9 +733,13 @@ const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
 async function act(ask) {
   await loadIndex();
   await getBack();
-  const known = () => {
+  /** The circle to change, once the members were asked for what is new there: a change goes by
+   *  what is held, and this node may have lost posts, or its user's other devices made some. */
+  const known = async () => {
     if (!isId(ask.circle) || !circles.has(ask.circle)) throw new Error("circles: not a circle this node knows");
-    return fromHex(ask.circle);
+    const circle = fromHex(ask.circle);
+    await sync(await membersLinked(circle), circle);
+    return circle;
   };
   const who = () => { if (!isId(ask.id)) throw new Error("circles: no such id"); return ask.id; };
   if (ask.op === "create") await tell(await createCircle(String(ask.name || "circle")));
@@ -733,12 +747,14 @@ async function act(ask) {
     const code = String(ask.code);
     if (!/^[0-9a-f]{96}$/.test(code)) throw new Error("circles: a circle's code is 96 hex digits");
     await knock(fromHex(code.slice(0, 64)), fromHex(code.slice(64)), ask.ttl ?? KNOCK_TTL);
-  } else if (ask.op === "accept") await accept(known(), String(ask.knock));
-  else if (ask.op === "code") await ownerEdit(known(), { op: "code" });
-  else if (ask.op === "kick" || ask.op === "ban") await remove(known(), who(), ask.op === "ban");
-  else if (ask.op === "unban") await unban(known(), who());
-  else if (ask.op === "admin") await ownerEdit(known(), { op: "admin", id: who(), on: !!ask.on });
-  else if (ask.op === "exclude") {
+  } else if (ask.op === "accept") await accept(await known(), String(ask.knock));
+  else if (ask.op === "code") await ownerEdit(await known(), { op: "code" });
+  else if (ask.op === "kick" || ask.op === "ban") {
+    await remove(await known(), who(), ask.op === "ban");
+  } else if (ask.op === "unban") await unban(await known(), who());
+  else if (ask.op === "admin") {
+    await ownerEdit(await known(), { op: "admin", id: who(), on: !!ask.on });
+  } else if (ask.op === "exclude") {
     const k = who();
     if (ask.on) { excluded.add(k); await fs.put("e." + k, new Uint8Array(0)); }
     else { excluded.delete(k); await fs.delete("e." + k); }

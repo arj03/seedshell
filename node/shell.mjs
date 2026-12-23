@@ -266,8 +266,9 @@ export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = n
 
   /** Call op `op` on an app's guest. What an app that serves names heard may change a nick. */
   const invokeApp = async (app, op, bytes = EMPTY) => {
-    try { return await app.guest.invoke(writeOp(op, bytes)); }
-    finally { if (servesNames(app)) void peers.rename(); }
+    const call = app.guest.invoke(writeOp(op, bytes));
+    if (servesNames(app)) void call.then(() => peers.heard(), () => peers.rename());
+    return await call;
   };
 
   /** label → { label, facts, guest, tell }, `tell` as peers.js `teller` gives it. */
@@ -278,7 +279,7 @@ export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = n
       onInbound: (claim, from, answer, oneWay) => {
         if (!oneWay) return;
         if (answer.length) onRender(label, answer);
-        if (servesNames(apps.get(label))) void peers.rename();
+        if (servesNames(apps.get(label))) peers.heard();
       },
     });
     const app = { label, facts, guest }, failed = (err) => say(`${facts.name}: ${err.message}`);

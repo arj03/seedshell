@@ -154,14 +154,14 @@ In is computed from the owner outward until nothing changes. The admins are memb
 | A banned member asks again | Members see the knock marked banned, and accepting it changes nothing until the ban is lifted. |
 | A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
 | A member leaves | It kicks itself, and is out until a member accepts a new knock. As with a kick, a knock it made earlier that a member still holds, unaccepted, lets it back in if accepted. |
-| An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. An admin the owner kicks loses its removals with its rank; to keep them, the owner unmakes it first. |
+| An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. A ban it had lifted becomes a kick, so whoever it banned still has to ask. An admin the owner kicks loses its removals with its rank; to keep them, the owner unmakes it first. |
 | The owner's key is stolen | The thief can post until the owner retires the key and nodes learn of it. They then refuse anything new it signs. What it signed before stays until a new key takes its place, and leaves out what the thief did. A node that has not yet learned still takes it. |
 | A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |
 | A writer signs two lanes of one length | A fork. A node keeps the one it saw first and refuses the other. |
 
 ## When a writer's key changes
 
-**A new key signs nothing until its user confirms what was found** (PERSONA.md, The cutover).
+**A new key posts nothing until its user confirms what was found** (PERSONA.md, The cutover).
 Then its new node starts a tree in the circle under the new key, with the posts they kept signed
 again, even with no new one, and tells the members. What they leave out, a thief's, no longer
 counts: someone let in by it is out. Once a node knows that a key is retired, it refuses a new
@@ -169,7 +169,8 @@ tree, post or knock it signs, the writer's own new node too. An owner's new node
 again once its user has confirmed.
 
 **A lost device first gets its lane back** from the circle's members before it writes: circles
-syncs a circle before it writes in it.
+syncs a circle before it changes anything in it. So a change also goes by what another of the
+writer's devices posted, and does not undo it.
 
 **Members do nothing when a member's key changes,** or it adds a device. A knock names an id and,
 by its `ref`, the key that signed it, and is checked against the key `keyOf` gives for that, so
@@ -197,7 +198,7 @@ since who is in depends on every post.
 it may read, in every context, and syncs each circle where the peer's log or a lane of it goes
 further than what it holds, or it holds none. A circle with nothing new costs no request. A
 circle it does not know is synced too, and taken if the rule puts this node in it, which only
-a knock of its own can do.
+a knock of its own can do. That is tried with each peer, as a key it goes by may have been missing.
 
 **Joining:**
 

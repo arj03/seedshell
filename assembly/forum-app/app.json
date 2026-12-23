@@ -2,7 +2,7 @@
   "app": "forum",
   "api": 3,
   "name": "Forum",
-  "version": "v4",
+  "version": "v5",
   "description": "threads in a room or a circle, each member's posts in threadstore lanes of their own, bodies and images in blobstore",
   "protocols": ["forum"],
   "requires": ["_net", "identity", "fs", "persona", "circles"],

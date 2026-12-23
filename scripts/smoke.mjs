@@ -662,6 +662,22 @@ try {
   await tellApp();
   await tellApp();
   assert(heard.join() === "failed,taken", "an app that failed to take the context is told it again, and one that took it is not");
+  // One that waits on what the names app knows is told again once that heard something, though
+  // no nick changed (`Peers.heard`).
+  let ready = false, took = 0;
+  const waited = new Peers({ shell: null, identity: { publicKey: fromHex(me) },
+    names: async () => null, changed: () => tellWaiting() });
+  const tellWaiting = waited.teller({
+    invoke: async () => { if (!ready) throw new Error("not yet"); return utf8(""); },
+    deliver: () => took++, failed: () => {},
+  });
+  await tellWaiting();
+  ready = true;
+  await waited.rename();
+  assert(took === 0, "nicks that did not change are no news");
+  waited.heard();
+  await new Promise((r) => setTimeout(r, 0));
+  assert(took === 1, "an app that waited on the names app is told again once that heard something");
   ok("an app installs after what it requires and is removed before it, and nicks are what a names app says");
 } catch (err) { fail("install gate", err); }
 
