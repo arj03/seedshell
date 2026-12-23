@@ -18,7 +18,7 @@
 //   kick     out, until a new knock is accepted. An admin kicks members; the owner anyone.
 //            A member that kicks itself leaves; an admin is unmade first, and the owner stays.
 //   ban      a kick, and no knock counts until the ban is lifted, by its author or the owner.
-//            Lifting it voids the knocks its lifter holds too: the banned one asks again.
+//            Lifting it voids those accepted meanwhile too: a member accepts one again.
 //
 // app.json puts in front of it: guest-lib/net.js and base.js, guest-lib/persona-names.js,
 // threadstore's driver (`Threadstore`), blobstore's (`Blobs`) and guest-lib/context.js (the

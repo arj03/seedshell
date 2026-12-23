@@ -7,54 +7,44 @@ kick and ban, and a member leaves by kicking itself. Each circle is one threadst
 with a lane for each member who writes in it, so every member works out the same members from
 the same signed posts.
 
+A circle says who is in, not what they can decrypt: nothing is encrypted, and someone removed keeps
+what they already have. They are not told that they were removed, either. An owner cannot hand a
+circle on, so if the owner's persona is lost for good, phrase and all, the circle keeps the admins
+and the code it has.
+
 ## The model
 
-- A **circle** has one owner and a name, and is named by its **circle id**: the id of the
-  owner's first post, which starts the circle's thread and commits to the owner, so nobody
-  else can start it. Its **code** is the circle id and a secret the owner lists, in hex, which
-  a member gives whoever should ask to join. A code lets nobody in by itself, and the owner
-  can make a new one, which voids the old.
-- **Members are ids,** read through names: `keyOf(id, ref?)`, `idOf(peer key)` and
-  `version()`. The ids are personas, which outlive lost and stolen keys, so a circle survives
-  any member changing keys without anyone editing it. A member may have several devices, and is in
-  with all of them. Everything circles hands on, and everything it is asked about, is a peer
-  key: one of a member's current ones, or its **retired** keys.
-- A **knock** is a joiner's signed request to join one circle, good for seven days. An
-  **accept** is any member's post carrying a knock, which lets its joiner in. A knock accepted
-  into a lane stays good as history after it expires; expiry bounds how long an unaccepted
-  knock is kept or passed on. Every member sees every joiner who knocks while the knock is
-  fresh, accepted or not: a member has to see a knock to judge it.
+- **A circle** has one owner and a name. Its **circle id** is the id of the owner's first post,
+  which starts the circle's thread and commits to the owner, so nobody else can start it.
+- **A member is a persona** (PERSONA.md). It is in with all of its devices, and stays in when its
+  keys change, without anyone editing the circle.
+- **A knock** is a joiner's signed request to join one circle. **An accept** is any member's post
+  carrying a knock, which lets its joiner in.
 - **Ranks:** the owner's is highest, then the admins the owner names, then members. Removal is
-  only from a higher rank to a lower one: admins remove members, the owner anyone. A **kick**
-  puts someone out until they knock again and a member accepts. A **ban** keeps them out
-  whatever anyone accepts, until an **unban** by its author or the owner. A member **leaves**
-  by kicking itself. An admin is unmade first, since its removals count only while it ranks;
-  the owner is the root and stays.
-- A **writer** is anyone who has said something about the circle: the owner, with its list of
-  admins, and any member who has accepted, kicked or banned someone. Each writer has one
-  **lane** in the circle's thread, signed with the circle id as its context, so it cannot be
-  served as another circle's and says nothing of the writer's other circles.
-- A **local exclusion** is a node's own unsigned list of ids it will not serve, whatever any
-  circle says.
+  only from a higher rank to a lower one: admins remove members, the owner anyone.
+- **A kick** puts someone out until a member accepts another knock of theirs. **A ban** keeps them
+  out whatever anyone accepts, until an **unban** by its author or the owner. A member **leaves** by
+  kicking itself.
+
+Here Ann owns the circle "garden", and Bob is an admin:
 
 ```
-   circle G: the writers' lanes in G
-   owner's lane    list: name "G", admins A          accept X's knock
-   admin A's lane  accept Y's knock                   kick Z
-   member X's lane accept W's knock
-   member Y's lane ban V        (no effect: a member ranks below V)
+   Ann's lane      list: "garden", admins Bob     accept Bob's knock     accept Carol's knock
+   Bob's lane      accept Dan's knock             kick Eve
+   Carol's lane    accept Eve's knock
+   Dan's lane      ban Carol                      (no effect: Dan does not rank above Carol)
 
-   members of G: the owner, A (named, and let in by a knock of its own), X, Y, W;
-                 not Z (kicked by A, who ranks above Z), until Z knocks again and a member accepts
+   in:             Ann, Bob, Carol, Dan
+   out:            Eve, until she knocks again and a member accepts
 ```
 
-**Nothing is shared-writable.** Every lane has one writer, so nothing can fork, and two admins
-cannot remove each other, so there is no conflict between equals to settle. Who is in is a
-function of what the lanes hold, by a fixed rule, so there is nothing to merge.
+**There is nothing to merge.** Each member writes only in lanes of its own, one for each device it
+writes from. Two admins cannot remove each other, so there is no conflict between equals to settle:
+one who wants another gone asks the owner. Who is in follows from the posts by a fixed rule.
 
 **A node enforces only its own view.** Nothing anyone signs can make a node serve or store for
-someone, so a circle is advice each node follows, and a node's local exclusions win on that
-node.
+someone, so a circle is advice each node follows. A node can also keep **local exclusions**, ids it
+serves nothing to whatever any circle says.
 
 **It is Matrix's room membership without its state resolution.** Knock, kick, ban, unban and
 removal only from a higher power level are Matrix's. Matrix orders events in a graph and
@@ -62,63 +52,54 @@ resolves concurrent changes over it; circles has no order to resolve. Each rule 
 what posts say and the ranks now, and where order matters a post names what it overrides: a
 kick the knocks it voids, an unban the ban it lifts.
 
-**Out of scope:**
+**What members say** belongs to the apps that ask who is in. An id is the same in every circle, so
+someone in two circles can be recognised in both.
 
-- **Encryption.** Circles say who is in, not what they can decrypt. A removed member keeps
-  what it already holds.
-- **What members say.** A circle's conversation belongs to the app members use; circles tells
-  it who is in.
-- **Decentralized authority.** The owner is the root, and it is a persona, so it stays the
-  owner when its keys change. A circle whose owner's persona is lost for good, phrase and
-  all, is frozen. Nobody hands a circle on: its id commits to its owner.
-- **Hiding who is in two circles.** An id is the same in every circle it is in.
+## Joining
 
-## Posts
+1. A member gives Eve the circle's **code**, by whatever channel they share. It is the circle id and
+   a secret that the owner lists.
+2. Her node signs a knock and sends it to every peer it is linked to, to each it links to later, and
+   to all again when she refreshes, until she is in or the knock expires. A member keeps it and
+   shows it in its view. Any other peer drops it, and so does a member that holds her in already.
+3. Any member accepts it: a post in that member's lane, pushed to the members linked and to Eve.
+4. Her node, pushed a circle it does not know, asks that peer which lanes it may read, syncs them,
+   finds its own knock accepted, and takes the circle.
 
-All are in the circle's thread, each in its writer's lane:
-
-```
-list     owner only: the circle's name, and the admins it names. Its parent is the list it
-         replaces, and the last of the chain counts.
-         [3][name length u8][name utf8][admins u16][id ..][secret 16]
-accept   any member: a knock, carried whole.      [knock]
-kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32 ..]
-ban      the same as a kick
-unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
-
-knock    [3][circle id 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32],
-         then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v3\0" ‖
-         those 125 bytes. Its id is SHA-256 of the 125 bytes. `expires` is Unix seconds, at most
-         seven days ahead when signed. `proof` is H("circles-code-v1\0" ‖ secret ‖ joiner
-         id). A new knock has a new nonce, so a knock made after a kick is not the knock the
-         kick voided.
-
-code     the circle id and the secret of the owner's newest list, 48 bytes, in hex
-```
-
-- **A kick or ban names the knocks it voids**, every accepted knock of the target its author
-  holds. A knock accepted after it, or one its author had not seen, is not voided: someone
-  kicked comes back by asking again.
-- **A kick or ban keeps the target's own accepts.** It lists them, so whom the target let in
-  stays in. An accept by someone out counts only if a removal of its writer kept it.
-- **An unban names the ban it lifts, and voids the target's knocks.** A ban lifted still voids
-  the knocks it named, and the unban every other knock of the target its author holds, such
-  as one a member accepted while the ban stood. So the one banned is out until it knocks
-  again, as after a kick, and as Matrix's unban leaves a user out.
-- **A knock expires.** Members keep, accept and hand on a knock only while its `expires` is
-  ahead, by at most a week; a joiner drops its own once it expires, and may knock again. A
-  knock accepted counts for good, so whom it let in stays in.
-- **A knock proves the code.** Members keep, accept and hand on a knock only while its proof
-  matches the secret of the owner's newest list. The owner makes a new code by listing a new
-  secret, which voids the old code and every knock waiting with it. The proof binds the
-  joiner's id, so a peer that sees a knock cannot reuse it for an id of its own. An accepted
-  knock's proof is history: a new code lets nobody out.
+- **Nobody is added without asking.** Every member but the owner is in by a knock they signed,
+  admins too. The record of it is in the lane of whoever accepted.
+- **A code lets nobody in by itself.** A knock proves that its joiner has the code, by a hash of the
+  secret and the joiner's id, so a peer that sees a knock cannot reuse it for an id of its own. The
+  owner can make a new code, which voids the old one and every knock waiting with it.
+- **A knock waits for seven days at most.** One accepted counts for good, also once it has expired,
+  the code has changed or its key is retired.
+- **A knock reaches members that come later.** A node linking to a peer asks for the knocks it holds
+  for circles both are in, so one left with a keeper is passed on. Every member may see who asked,
+  accepted or not: a member has to see a knock to judge it.
 - **A member keeps one knock a joiner, and at most 32 a circle.** Of two knocks of one joiner
-  it keeps the one that lasts longer; once 32 wait, a new joiner's is refused until one is
+  it keeps the one that lasts longer. Once 32 wait, a new joiner's is refused until one is
   accepted or expires, or a new code voids them. All of that is checked before the joiner's
-  log is fetched and its signature checked.
-- **Posts need no signatures of their own.** The writer's signed root covers them. A knock is
-  signed because it travels in another writer's lane, and between members.
+  keys are fetched and its signature checked.
+
+## Removing
+
+- **A kick or ban names the knocks it voids:** every accepted knock of the target its author holds.
+  So someone kicked comes back by asking again, and a member can also accept a knock of theirs that
+  was still waiting.
+- **It keeps those the target let in,** by naming the target's own accepts: had Bob kicked Carol,
+  whom she let in would stay. Unless a removal names it, an accept by someone out counts for
+  nothing.
+- **An unban lets nobody back in by itself,** as Matrix's does not. It names the ban it lifts, and
+  voids the target's accepted knocks as a kick does, also one accepted while the ban stood. As long
+  as a ban stands, the view marks a knock of theirs as banned and does not accept it.
+- **An admin's removals count only while it is an admin.** If Ann kicked Bob, Eve would be back in.
+  So the owner unmakes an admin first, which makes its kicks and bans again as the owner's own. A
+  ban it had lifted becomes a kick, so whoever it banned still has to ask. An admin that wants to
+  leave has to be unmade first too.
+- **The one removed is not told.** It may no longer read the circle's lanes, so it is served nothing
+  new, and may go on believing it is a member. That changes nothing, because every other node
+  enforces membership on its own. It may knock again whenever it likes, and a member that holds it
+  in drops the knock.
 
 ## The membership rule
 
@@ -142,47 +123,72 @@ then, on each node:
             x ∈ this node's local exclusions                                    → out
 ```
 
-In is computed from the owner outward until nothing changes. The admins are members.
+In is computed from the owner outward until nothing changes. An admin named who never knocked is
+nobody.
 
-| Problem | Answer |
-| --- | --- |
-| Who can let someone in? | Any member, by accepting that someone's own knock. |
-| Can anyone be added without asking? | No. Every member but the owner is in by a knock they signed. An owner naming as admin someone who never knocked names nobody. |
-| Who can remove? | From a higher rank only: admins remove members, the owner anyone. |
-| Two admins remove each other | Not possible: they rank equally. An admin who wants another gone asks the owner. |
-| A kicked member asks again | A member accepts the new knock, and they are back. An admin kicks again if it must. |
-| A banned member asks again | Members see the knock marked banned, and accepting it changes nothing until the ban is lifted. |
-| A member who let others in is removed | Those they let in stay: the removal kept their accepts. |
-| A member leaves | It kicks itself, and is out until a member accepts a new knock. As with a kick, a knock it made earlier that a member still holds, unaccepted, lets it back in if accepted. |
-| An admin is unmade | Its kicks and bans keep standing: the owner makes them again as its own when it unmakes the admin. A ban it had lifted becomes a kick, so whoever it banned still has to ask. An admin the owner kicks loses its removals with its rank; to keep them, the owner unmakes it first. |
-| The owner's key is stolen | The thief can post until the owner retires the key and nodes learn of it. They then refuse anything new it signs. What it signed before stays until a new key takes its place, and leaves out what the thief did. A node that has not yet learned still takes it. |
-| A stale lane is served | Ignored: a shorter lane, or an older root, replaces nothing. |
-| A writer signs two lanes of one length | A fork. A node keeps the one it saw first and refuses the other. |
+## Posts
+
+All are in the circle's thread, each in its writer's lane, signed with the circle id as its context,
+so it cannot be served as another circle's:
+
+```
+list     owner only: the circle's name, and the admins it names. Its parent is the list it
+         replaces, and the last of the chain counts.
+         [3][name length u8][name utf8][admins u16][id ..][secret 16]
+accept   any member: a knock, carried whole.      [knock]
+kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32 ..]
+ban      the same as a kick
+unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
+
+knock    [3][circle id 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32],
+         then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v3\0" ‖
+         those 125 bytes. Its id is SHA-256 of the 125 bytes. `expires` is Unix seconds, at most
+         seven days ahead when signed. `proof` is H("circles-code-v1\0" ‖ secret ‖ joiner
+         id). A new knock has a new nonce, so that a kick does not void it.
+
+code     the circle id and the secret of the owner's newest list, 48 bytes, in hex
+```
+
+Posts need no signatures of their own, as the writer's signed root covers them. A knock is signed
+because it travels in another writer's lane, and between members.
 
 ## When a writer's key changes
 
 **A new key posts nothing until its user confirms what was found** (PERSONA.md, The cutover).
 Then its new node starts a tree in the circle under the new key, with the posts they kept signed
-again, even with no new one, and tells the members. What they leave out, a thief's, no longer
-counts: someone let in by it is out. Once a node knows that a key is retired, it refuses a new
-tree, post or knock it signs, the writer's own new node too. An owner's new node knows its circle
-again once its user has confirmed.
+again, and tells the members. What they leave out, a thief's, no longer counts: someone let in by it
+is out. An owner's new node knows its circle again only then.
 
-**A lost device first gets its lane back** from the circle's members before it writes: circles
-syncs a circle before it changes anything in it. So a change also goes by what another of the
-writer's devices posted, and does not undo it.
+**Before it changes anything in a circle, a node syncs it.** So a device that lost its lane gets it
+back first, and a change goes by what the writer's other devices posted, and does not undo it.
 
 **Members do nothing when a member's key changes,** or it adds a device. A knock names an id and,
-by its `ref`, the key that signed it, and is checked against the key `keyOf` gives for that, so
-one already accepted stays good once the key is retired. A new knock signed by a retired key is
-refused.
-`isMember` answers for the new key as soon as the names know of it. The old key becomes a
-retired key of that member.
+by its `ref`, the key that signed it, and is checked against the key `keyOf` gives for that. The old
+key becomes a retired key of that member, and a new knock, post or tree it signs is refused.
+
+## Threat model
+
+**Whoever has the code** can ask, and no more. With many ids they can fill the 32 places, until the
+owner makes a new code.
+
+**A member** can let in anyone who asks. Those stay when it is removed, so each has to be removed
+too.
+
+**A thief with a member's key,** or the owner's, can post as them until the key is retired and each
+node learns of it. What it signed before stays until a new key takes its place and leaves that out.
+
+**A peer** can withhold what it has, and nothing else: a shorter lane or an older root replaces
+nothing. But a node cannot tell whether it has the newest of everyone's ([Open
+questions](#open-questions)).
+
+**A writer who signs two histories under one key** splits the circle's view. Each node keeps the one
+it saw first and refuses the other, so members may not agree on who is in until the writer picks one
+under a new key.
 
 ## Sync
 
 **Circle lanes travel by threadstore's requests,** and their bodies as blobs. Each verifies on
-its own: posts against their lane's top, the top against a signed root, the root against the
+its own: posts against their lane's link, the link against a signed root, the root against the
 key `keyOf` gives for its `ref`, and a body against the hash its post names. So any member
 holding them can serve them. Every node keeps its circles whole, every lane from its start,
 since who is in depends on every post.
@@ -191,46 +197,20 @@ since who is in depends on every post.
 | --- | --- | --- |
 | threadstore's `READ`, `LIST` and `OLDER` on a circle's lanes, and blobstore's `BLOBS` for their bodies | as in threadstore and blobstore | members of that circle only, judged on the key the transport authenticated |
 | a push, one-way | the circle's thread has something new | sent to that circle's members, and to whom an accept lets in |
-| a knock, one-way: `{ knock }` | kept for the view by a member of the circle, when it is fresh and from its joiner or a member | sent by the joiner, and by a member asked for the knocks it holds |
+| a knock, one-way: `{ knock }` | kept for the view by a member of the circle | sent by the joiner, and by a member asked for the knocks it holds |
 | a knock ask, one-way: `{ knocks: [knock id hex] }` | the knocks held for each circle both are in, but those named, as knocks | sent to each peer linked, after catching up with it, naming the knocks held |
 
 **A node catches up by asking what it may read.** When it links to a peer, it asks which lanes
 it may read, in every context, and syncs each circle where the peer's log or a lane of it goes
 further than what it holds, or it holds none. A circle with nothing new costs no request. A
 circle it does not know is synced too, and taken if the rule puts this node in it, which only
-a knock of its own can do. That is tried with each peer, as a key it goes by may have been missing.
+a knock of its own can do.
 
-**Joining:**
-
-1. A member gives the joiner the circle's code, by whatever channel they share.
-2. The joiner's node signs a knock and sends it to every peer it is linked to, to each it
-   links to later, and to all again when the joiner refreshes, until it is in or the knock
-   expires. A member keeps the knock, if it is fresh, proves the code, and comes from the
-   joiner or a member, and shows it in its view. A node linking to a peer asks it for the
-   knocks it holds for circles both are in, so a knock left with a keeper reaches a member
-   that comes online later. Any other peer drops it, and so does a member that holds the
-   joiner in already.
-3. Any member accepts it: an accept post in that member's lane, pushed to the members linked
-   and to the joiner.
-4. The joiner, pushed a circle it does not know, asks that peer which lanes it may read, which
-   now include the circle's, syncs them, finds its own knock accepted, and takes the circle.
-
-**A removed member is not told.** It may no longer read the circle's lanes, so it learns of a
-kick only by being served nothing new, and may go on believing it is a member. That changes
-nothing, because every other node enforces membership on its own. It may knock again whenever
-it likes; a member that holds it in drops the knock.
-
-**A member that lost everything learns its circles again by asking.** It still has its key: a
-browser keeps it, and a new device boots from the persona's phrase. It needs a surviving
-witness, a linked peer or keeper that holds the circle's lanes: on linking to one it asks
-which lanes it may read, as above. The peer answers on the key the transport
-authenticated, so it lists the circles the asker is in and nothing else, and the asker says
-nothing of which it is after. The record of the asker's consent comes back with the lanes:
-its own knock, in the lane of whoever accepted it.
-
-**An always-on member keeps a circle available.** A member that stores, joined as anyone is,
-holds every writer's lane and hands them back to a member that lost everything, even with no
-other member online.
+**A member that lost everything learns its circles again** the same way. It still has its key: a
+browser keeps it, and a new device boots from the persona's phrase. It needs one linked peer or
+keeper that holds the circle's lanes. The peer answers on the key the transport authenticated, so it
+lists the circles the asker is in and nothing else. A keeper, a member that stores, can do it with
+no other member online.
 
 ## Storage
 
@@ -252,31 +232,15 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 | --- | --- |
 | `circles(caughtUp?)` | the circles this node is in: owner, id and name; with `caughtUp`, once the peers just linked have been asked for theirs |
 | `members(circle)` | each member's id, current peer keys, one for each of its devices, and retired peer keys, after local exclusions |
-| `isMember(circle, peer key)` | whether this is a current peer key of a member |
+| `isMember(circle, peer key)` | whether the persona that has this peer key in use is a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |
 
 An app that only takes sets of keys has them from `members`, and takes them again whenever
-`version()` has moved.
+`version()` has moved. **Changes are the circles app's own,** from its view or the operator: no app
+call reaches them.
 
-**Changes are the circles app's own.** Creating a circle, knocking, accepting, kicking,
-banning and naming admins happen at `onHost`, from its view or the operator. No app call
-reaches them.
-
-## On seedkernel and seedshell
-
-| Need | seedkernel / seedshell |
-| --- | --- |
-| Sign roots and knocks | `identity/sign-hybrid` under the circles app's scope |
-| Verify roots and knocks | `identity/verify-hybrid` under the same scope, with the key from `keyOf` |
-| Post ids, knock ids | `crypto/sha256` |
-| Storage | `fs/*`, scoped to the app |
-| Requests, pushes and knocks | a `circles` protocol the bundle claims, answered at `onPeer` |
-| Names | the `persona` service, at `onApp` |
-| The service | a `circles` service the bundle claims, answered at `onApp` |
-| Managing circles | the circles view, through `onHost` |
-
-The bundle needs `identity`, `fs` and `_net`, all of which seedshell grants, and a node running
-it also runs the persona bundle.
+The bundle needs `identity`, `fs`, `_net` and the `persona` service, so a node running it also runs
+the persona bundle.
 
 ## Open questions
 
