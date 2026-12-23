@@ -338,7 +338,7 @@ it holds when that changes:
 member lets it in from the circles view. The knock is kept on disk with the rest, so a
 restart goes on asking. Nobody can put a keeper in a circle it was not started to ask for.
 Once in, members tell it of what they write, as any member, and it syncs it, and catches up
-from those it meets. Its reads name every tree it holds, 44 bytes each, and then only the
+from those it meets. Its reads name every tree it holds, 52 bytes each, and then only the
 lanes its logs show to be behind, so they do not grow with the lanes it keeps (THREADSTORE.md,
 Requests).
 

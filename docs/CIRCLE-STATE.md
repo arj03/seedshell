@@ -51,7 +51,7 @@ rule out a newer one they have not seen. The more places heads travel, the small
 ## The state
 
 Take the head of every member's tree, sort them by author and ref, and hash them into one, the
-way a log's items make its top (THREADSTORE.md, The model). That Merkle root is the state.
+way a log's items make its top (THREADSTORE.md, Proving a part). That Merkle root is the state.
 
 ```
    Ann's tree    a1 ── a2 ── a3 ── a4        head: Ann, 4, top

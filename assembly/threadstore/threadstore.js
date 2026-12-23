@@ -31,9 +31,9 @@
 //     onPush(peer, context, threads),    a peer has something new (default: sync them with it)
 //   });
 //
-// What it must do, and the requests, the root and the files, are as docs/THREADSTORE.md has
-// them. A post names its body by hash and length: the body is the application's to keep and
-// fetch, as a blob (blobs.js).
+// The requests, the root and the files are as docs/THREADSTORE.md has them. A post names its
+// body by hash and length: the body is the application's to keep and fetch, as a blob
+// (blobs.js).
 
 const Threadstore = (() => {
   "use strict";
