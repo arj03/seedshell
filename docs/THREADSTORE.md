@@ -317,8 +317,8 @@ A context, an author and a thread are bytes, a `ref` is hex, and what is optiona
 | `threads(context)` | `[{ author, ref, thread, count, held }]`, each tree's newest first |
 | `logs(context)`, `authors(context)` | `[{ author, ref, start, end }]`, each tree's log, which has older threads to page back to where `start` is past 0; and who has a tree there |
 | `heads(context, [author])` | the trees that count |
-| `kept()`, `drop(tree)` | every tree kept, `{ author, ref, context }` each, whether it counts or not; and to delete one |
-| `signedPosts(head, [more])`, `topAt(head, n)` | a tree's posts in the order they were signed, with another copy's, each with the count of updates up to it; and its log's top at n updates |
+| `drop(tree)` | deletes a tree kept, one of `heads` |
+| `signedPosts(head)`, `topAt(head, n)` | a tree's posts in the order they were signed, each with the count of updates up to it; and its log's top at n updates |
 | `Threadstore.newest(posts)` | of posts that name the one they replace, the one that counts |
 
 ## Open questions

@@ -276,6 +276,22 @@ async function hearLogs(app, all) {
   logs.set(app, all);
   await fs.put("logs." + app, toJson(all));
 }
+const postsOf = (f) => (f.whole ? -1 : f.posts.length);
+/** Hear which versions `app` found of the logs asked of. Answers how many posts are here of each,
+ *  the last ones, or -1 for all. */
+function hearFound(app, all) {
+  const had = found.get(app) ?? [];
+  const kept = (f) => had.find((h) => h.top === f.top) ?? { posts: [], whole: false };
+  found.set(app, all.map((f) => ({ ...kept(f), ...f })));
+  return found.get(app).map(postsOf);
+}
+/** And the `posts` before those, of the version with `top`: the first there are, if `last`. */
+function hearPage(app, top, posts, last) {
+  const f = found.get(app).find((f) => f.top === top);
+  f.posts.unshift(...posts);
+  f.whole = last;
+  return postsOf(f);
+}
 
 // ---- profiles -----------------------------------------------------------------------------
 // A profile is a post in its persona's own tree, its body the nick and picture:
@@ -314,7 +330,8 @@ const store = Restore.open({
     ends: async (groups) => groups.map(([id, , refs]) => endsOf(id, refs)),
     mine: async () => mine(),
     logs: (all) => hearLogs(PERSONA, all),
-    async found(all) { found.set(PERSONA, all); },
+    found: async (all) => hearFound(PERSONA, all),
+    page: async (...page) => hearPage(PERSONA, ...page),
   },
   describe({ kind }, body) {
     if (!body) return null;
@@ -643,20 +660,23 @@ async function copies() {
 // retired one posted, for the user to cut that or to count more; and so it does of this node's own
 // where the browser lost what it kept. What it says is guest-lib/persona-restore.js's.
 
-/** What the apps found, the newest first: { app, log, ref, own, device, count, versions },
- * `device` the name of the one that signed it, and `count` how much of it counts. */
-async function foundNow() {
+/** What the apps found, the newest first: { app, log, ref, own, device, count, versions }, `device`
+ *  the name of the one that signed it, `count` how much of it counts, and of each version the last
+ *  `shows` posts, and whether there are `older`. */
+async function foundNow(shows) {
   const out = [], me = mine(), { keys } = personaOf(self);
   for (const [app, all] of found) {
-    for (const f of all) {
-      if (!me.asked.includes(f.ref)) continue;
-      const k = keys.get(f.ref), end = k?.end?.logs.find((l) => l.log === f.log);
-      for (const p of f.versions.flatMap((v) => v.peers)) p.nick = await nickOf(p.peer);
-      const own = f.ref === me.ref, count = end?.count ?? 0;
-      out.push({ app, ...f, own, device: k?.name ?? null, count });
+    for (const { log, ref, posts, ...v } of all.filter((f) => me.asked.includes(f.ref))) {
+      const k = keys.get(ref), own = ref === me.ref;
+      const count = k?.end?.logs.find((l) => l.log === log)?.count ?? 0;
+      for (const p of v.peers) p.nick = await nickOf(p.peer);
+      let f = out.find((o) => o.log === log);
+      if (!f) out.push(f = { app, log, ref, own, device: k?.name ?? null, count, versions: [] });
+      const older = posts.length > shows || !v.whole;
+      f.versions.push({ ...v, posts: posts.slice(-shows), older });
     }
   }
-  const at = ({ versions: [v] }) => Math.max(0, ...v.posts.map((p) => p.time));
+  const at = ({ versions: [v] }) => v.posts.at(-1)?.time ?? 0;
   return out.sort((a, b) => at(b) - at(a));
 }
 
@@ -673,12 +693,12 @@ const devicesJson = (p) => [...(p?.keys.values() ?? [])].map((k) => ({ name: k.n
   key: toHex(k.key.subarray(0, ED)), retired: !k.live, first: k.level === 1, below: isBelow(k),
   over: k.over }));
 
-async function status() {
+async function status({ shows = 50 } = {}) {
   const me = signer(), held = !!mine()?.held;
   return {
     ...(await stand()), self: me ? toHex(me.id) : null, ref: me?.ref ?? null,
     profile: me ? profileJson(await profileOf(me.id)) : null,
-    devices: devicesJson(self && personaOf(self)), held, found: me ? await foundNow() : [],
+    devices: devicesJson(self && personaOf(self)), held, found: me ? await foundNow(shows) : [],
   };
 }
 
@@ -705,12 +725,13 @@ async function keep(ids) {
 
 const idsIn = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isId))];
 
-/** The view's calls: `status`; `confirm`, that this node's own posts shown are the latest;
- * `profile`, which signs this node's persona's profile: `nick`, and `picture`, a small JPEG's
- * bytes, or none; `add`, which adds the device that shows `code`, called `name`; `retire`,
- * which retires the one `ref` names, with where some of its logs are cut, `cuts`; `find`, which
- * asks the linked peers for persona `id`; and `draft` and `say`, for what its phrase signs. And
- * a keeper's (node/keeper.mjs): `keep`, which asks them for every persona in `ids`. */
+/** The view's calls: `status`, with the last `shows` posts of each log it lists; `confirm`, that
+ *  this node's own posts shown are the latest; `profile`, which signs this node's persona's
+ *  profile: `nick`, and `picture`, a small JPEG's bytes, or none; `add`, which adds the device
+ *  that shows `code`, called `name`; `retire`, which retires the one `ref` names, with where some
+ *  of its logs are cut, `cuts`; `find`, which asks the linked peers for persona `id`; and `draft`
+ *  and `say`, for what its phrase signs. And a keeper's (node/keeper.mjs): `keep`, which asks them
+ *  for every persona in `ids`. */
 const calls = {
   status, copies, draft, say, find,
   confirm: confirmLatest,
@@ -720,11 +741,10 @@ const calls = {
   retire: ({ ref, cuts }) => retireDevice(ref, cuts),
   keep: ({ ids }) => keep(idsIn(ids)),
 };
-/** Answers what the call does, or for one that changes something, where this node stands then.
- * */
+/** Answers what the call does, or for one that changes something, where this node stands then. */
 async function view(ask) {
   if (!Object.hasOwn(calls, ask.op)) throw new Error("persona: no such call");
-  return (await calls[ask.op](ask)) ?? (await status());
+  return (await calls[ask.op](ask)) ?? (await status(ask));
 }
 
 /** Each peer newly linked, once while it stays linked, is asked whose it is, and for what is new
@@ -770,10 +790,8 @@ async function onApp(app, body) {
     await hearLogs(ask.app, ask.logs);
     return toJson(true);
   }
-  if (ask.op === "found") {
-    found.set(ask.app, ask.logs);
-    return toJson(true);
-  }
+  if (ask.op === "found") return toJson(hearFound(ask.app, ask.logs));
+  if (ask.op === "page") return toJson(hearPage(ask.app, ask.top, ask.posts, ask.last));
   if (ask.op === "idOf") {
     const found = idOf(peer);
     return toJson(found ? toHex(found) : null);

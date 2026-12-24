@@ -77,18 +77,18 @@ function draw() {
 /** What the user keeps of the logs shown, by the log: { count, top }, where that is not as it
  * is. How many posts of each are shown. */
 const kept = new Map();
-let shows = 10;
+let shows = 20;
 const timeText = (ms) => new Date(ms).toLocaleString();
 /** The posts of the version `v` of the log `f`, the last signed first, as whoever writes a post
  * sets its time. From each on a retired device's can be cut, with all after it. */
 function cutRows(f, v) {
   const keeps = kept.get(f.log)?.count ?? f.count;
   const older = el("button", { className: "small" }, "Show older");
-  older.addEventListener("click", () => {
-    shows += 50;
-    draw();
-  });
-  const rows = v.posts.slice(-shows).reverse().map((p) => {
+  older.addEventListener("click", () => run(async () => {
+    shows *= 2;
+    await refresh();
+  }));
+  const rows = v.posts.toReversed().map((p) => {
     const says = `${p.text ?? "a post whose text is not here"} · ${timeText(p.time)} `;
     if (f.own || !p.before) return el("li", {}, says);
     const gone = p.count > keeps, title = "This and all it signed after it goes, for everyone";
@@ -101,7 +101,7 @@ function cutRows(f, v) {
     });
     return el("li", { className: gone ? "gone" : "" }, says, button);
   });
-  return v.posts.length > shows ? [...rows, el("li", {}, older)] : rows;
+  return v.older ? [...rows, el("li", {}, older)] : rows;
 }
 
 /** The persona's devices, and on one that is above others what changes those. */
@@ -137,7 +137,7 @@ function drawDevices(s) {
 }
 /** Change the devices, and draw where that leaves them. */
 async function change(request) {
-  status = await ask(request);
+  status = await ask({ shows, ...request });
   draw();
 }
 
@@ -149,7 +149,7 @@ const nameOf = (p) => p.nick ?? short(p.peer);
 function versionText(f, v) {
   const who = v.peers.map((p) => `${nameOf(p)} has ${p.same ? "the same" : "an older copy"}`);
   const out = f.own ? 0 : v.posts.filter((p) => p.count > f.count).length;
-  const some = [out && `${out} not counted`, !v.whole && "some posts are not here yet"];
+  const some = [out && `${out} not counted`];
   const when = v.posts.length ? timeText(v.posts.at(-1).time) : "no posts";
   return [when, ...who, ...some.filter(Boolean)].join(" · ");
 }
@@ -229,7 +229,7 @@ function drawProfile(s) {
 }
 
 async function refresh() {
-  status = await ask({ op: "status" });
+  status = await ask({ op: "status", shows });
   draw();
   if (status.self && !copiesAsked) { copiesAsked = true; await showCopies(); }
 }

@@ -349,12 +349,6 @@ const Threadstore = (() => {
       return all.flatMap((ts, i) => ts.filter((t) => stand[i].includes(t.ref)));
     }
 
-    /** Every tree kept, whether it counts or not: { author, ref, context } each. */
-    async function kept() {
-      await ready();
-      return [...held.values()].map(({ author, ref, context }) => ({ author, ref, context }));
-    }
-
     /** Delete the tree of `author` under the key `ref` in `context`. */
     async function drop({ author, ref, context }) {
       await locked(await treeOf(author, ref, context), async (t) => {
@@ -901,17 +895,14 @@ const Threadstore = (() => {
     }
 
     /** The posts of tree `t` in the order they were signed, as a post's time is only its
-     *  writer's word, and with `more`, what this answered of other copies of the same history:
-     *  { posts, whole }, each post as `posts` has it but its id in hex, with the `count` of
-     *  updates up to it, 0 where the log held does not say; and `whole` whether they are all the
-     *  tree has. */
-    async function signedPosts(t, more = []) {
-      const lanes = await lanesOf(t), left = new Map([...lanes.keys()].map((th) => [th, []]));
-      const met = [], own = (await postsIn(t)).map((p) => ({ ...p, id: toHex(p.id), count: 0 }));
-      for (const p of new Map([...more, ...own].map((p) => [p.id, p])).values()) {
-        const th = toHex(p.thread);
-        if (!left.has(th)) left.set(th, []);
-        left.get(th).push(p);
+     *  writer's word: { posts, whole }, each post as `posts` has it but its id in hex, with the
+     *  `count` of updates up to it, 0 where the log held does not say; and `whole` whether they
+     *  are all the tree has. */
+    async function signedPosts(t) {
+      const lanes = await lanesOf(t), met = [];
+      const left = new Map([...lanes.keys()].map((th) => [th, []]));
+      for (const p of await postsIn(t)) {
+        left.get(toHex(p.thread)).push({ ...p, id: toHex(p.id), count: 0 });
       }
       const whole = !t.start && [...lanes].every(([th, l]) => left.get(th).length >= l.latest);
       for (const of of left.values()) of.sort((a, b) => b.index - a.index);
@@ -954,7 +945,7 @@ const Threadstore = (() => {
     const authors = async (context = EMPTY) =>
       [...new Map((await trees(context)).map((t) => [toHex(t.author), t.author])).values()];
 
-    return { onFrame, sync, heads: trees, kept, drop, signedPosts, topAt, startOver, draft, older,
+    return { onFrame, sync, heads: trees, drop, signedPosts, topAt, startOver, draft, older,
       list, push, publish, create, posts, lanes, threads, logs, authors, names };
   }
 

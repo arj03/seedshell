@@ -58,13 +58,25 @@ function author() {
         asked: held ? [...asked, refOf(has)] : asked } : null;
     },
     async logs(all) { nodes.get(self).logs = all; },
-    async found(all) { nodes.get(self).found = all; },
+    async found(all) {
+      const me = nodes.get(self), had = me.versions;
+      me.versions = all.map((f) => ({ posts: [], ...had.find((v) => v.top === f.top), ...f }));
+      return me.versions.map((v) => (v.whole ? -1 : v.posts.length));
+    },
+    async page(top, posts, last) {
+      const v = nodes.get(self).versions.find((v) => v.top === top);
+      v.posts.unshift(...posts);
+      v.whole = last;
+      return last ? -1 : v.posts.length;
+    },
   });
   const make = (name, seed = name) => node(net, { name, seed: sha(enc(seed)), names,
     restores: true, describe: textOf });
   const become = async (n, has) => {
     keys.set(has, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
-    nodes.set(n, { has, held: false, found: [], logs: [] });
+    nodes.set(n, { has, held: false, versions: [], logs: [], get found() {
+      return [...Map.groupBy(this.versions, (v) => v.log)].map(([log, versions]) => ({ log, versions }));
+    } });
     return nodes.get(n);
   };
   const retire = async (n, key, cuts = {}) => {
@@ -86,7 +98,8 @@ function author() {
     return await retire(n, key, cuts);
   };
   const shown = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
-  return { net, P, make, become, retire, cut, shown, retired };
+  const found = (n) => nodes.get(n).found;
+  return { net, P, make, become, retire, cut, shown, found, retired };
 }
 const onSide = (n) => n.fs.list("forum.side.t.").length;
 /** Sync `n` from `from`, whatever it refuses. */
@@ -114,11 +127,15 @@ test("two devices write at once; one is retired: all count the same of its posts
     for (const from of [phone, laptop]) await take(n, from);
     assert.deepEqual(await shown(n), ["laptop 1", "phone 1", "phone 2"], n.name);
   }
-  // Where it goes in one context says nothing of another, and one it does not name is not counted.
-  await publish(phone, [{ thread: null, body: enc("elsewhere") }], enc("other"));
-  await bob.store.sync([phone.key], enc("other"), "all");
-  await bob.store.review();
-  assert.deepEqual([(await bob.store.posts(null, enc("other"))).length, onSide(bob)], [0, 1]);
+  // Where it goes in one context says nothing of another. One it does not name is not counted, and
+  // however much the thief writes there, Bob keeps none of it.
+  const before = bob.fs.list("forum.").length;
+  for (const text of ["elsewhere", "elsewhere 2"]) {
+    await publish(phone, [{ thread: null, body: enc(text) }], enc("other"));
+    await bob.store.sync([phone.key], enc("other"), "all");
+    assert.equal((await bob.store.posts(null, enc("other"))).length, 0);
+    assert.deepEqual([bob.fs.list("forum.").length, onSide(bob)], [before, 0]);
+  }
   // The laptop meets who has more, and its user counts that too.
   await laptop.store.review([ahead.key]);
   assert.deepEqual(await shown(laptop), ["laptop 1", "phone 1", "phone 2"], "not before that");
@@ -160,6 +177,56 @@ test("a stolen device cut from some post on: the rest is gone for everyone, at o
   // Had a thief said so, all is there again once that is undone.
   retired.delete(2);
   assert.equal((await w.shown(reader)).length, 6);
+});
+
+test("a log taken to look at, which counts, is kept as any other once it does not", async () => {
+  const { make, become, retire, retired, shown } = author();
+  const [laptop, phone, bob] = ["laptop", "phone", "bob"].map((n) => make(n));
+  await become(laptop, 1);
+  await become(phone, 2);
+  await thread(phone, "T");
+  await sync(laptop, phone, "all");
+  await retire(laptop, 2);
+  await sync(bob, laptop, "all");
+  assert.deepEqual(await shown(bob), ["T 1"]);
+  // A thief retires it once more, and names nothing.
+  const said = retired.get(2);
+  retired.set(2, []);
+  await bob.store.review();
+  assert.deepEqual([await shown(bob), onSide(bob)], [[], 1]);
+  retired.set(2, said);
+  await bob.store.review();
+  assert.deepEqual([await shown(bob), onSide(bob)], [["T 1"], 0]);
+});
+
+test("what a retired device posted is told a page at a time, and the next time on from there", async () => {
+  const { make, become, retire, cut, shown, found } = author(), [laptop, phone] = [make("laptop"), make("phone")];
+  await become(laptop, 1);
+  await become(phone, 2);
+  const T = await thread(phone, "T", 2), want = ["T 1", "T 2"];
+  for (let i = 1; i <= 448; i++) {
+    want.push(`thief ${i}`);
+    await say(phone, T, want.at(-1));
+  }
+  await sync(laptop, phone, "all");
+  // A guest that is slow: a page takes it most of the time there is.
+  const { now } = Date, told = [];
+  let late = 0;
+  Date.now = () => now() + (late += 400);
+  try {
+    await retire(laptop, 2);
+    for (let v; !(v = found(laptop)[0].versions[0]).whole;) {
+      told.push(v.posts.length);
+      assert.deepEqual(v.posts.map((p) => p.text), want.slice(-v.posts.length), "the last ones, in order");
+      await laptop.store.review();
+    }
+  } finally {
+    Date.now = now;
+  }
+  assert.ok(told.length > 1, `told ${told}`);
+  assert.deepEqual(found(laptop)[0].versions[0].posts.map((p) => p.text), want);
+  await cut(laptop, 2, "T 2");
+  assert.deepEqual(await shown(laptop), ["T 1", "T 2"]);
 });
 
 /** Two copies of one device, `a` and `b`, that wrote `as` and `bs` while apart, and `ra` and `rb`

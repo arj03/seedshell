@@ -206,8 +206,7 @@ test("a browser that lost what its apps kept waits until its user has seen their
   await own.context({ lost: 5 });
   // An app that was still looking says what it found of this key's own posts, and it is not
   // asked of again.
-  const versions = [{ top: "00", end: 0, posts: [], peers: [], whole: true }];
-  await ask(own, { op: "found", app: "forum", logs: [{ log: "00", ref: OWN, versions }] });
+  await ask(own, { op: "found", app: "forum", logs: [{ log: "00", ref: OWN, top: "00", end: 0, peers: [] }] });
   assert.deepEqual((await status(own)).found, []);
   assert.equal((await setProfile(own, "ann")).ok, true);
   await own.context({ lost: 6 });

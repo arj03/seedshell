@@ -95,7 +95,8 @@ It has a copy of the phone's logs, as any peer in those rooms does, and so can s
 come. Every node that hears of it refuses anything new the phone signs, whoever delivers it.
 
 - **Everyone counts the same.** A node that has more of a log ignores the rest. One that has less
-  takes the log from any peer, checks that it goes through that point, and then takes no more.
+  takes the log from any peer, checks that it goes through that point, and then takes no more. One
+  that does not go there is let go again.
 - **What the laptop had not seen does not count.** Say the phone posted while the laptop was away.
   Once the laptop meets a peer that has that post, the Persona app says so, and Ann can retire the
   phone again with that too.
@@ -153,7 +154,7 @@ Each peer keeps the one it met first and refuses the other. The user picks one a
 device, and it becomes everyone's. They are never merged. A thief who shows a newcomer another
 version is dealt with the same way.
 
-**A node keeps the version it gives up for 30 days,** and one that counts for nothing as long. So a
+**A node keeps a log that counted there for 30 days,** once another version does or none. So a
 thief who has a device, and retires those below it, deletes nothing at once: undo it before that,
 and the old logs count again.
 

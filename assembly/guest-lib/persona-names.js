@@ -36,6 +36,7 @@ function personaNames(service = "persona") {
     mine: () => ask({ op: "mine" }),
     logs: (logs) => ask({ op: "logs", app, logs }),
     found: (logs) => ask({ op: "found", app, logs }),
+    page: (top, posts, last) => ask({ op: "page", app, top, posts, last }),
     async idOf(peer, fetch = true) {
       let id = await ask({ op: "idOf", peer: toHex(peer) });
       if (!id && fetch) {

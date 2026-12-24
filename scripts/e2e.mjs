@@ -1476,7 +1476,7 @@ try {
     (await threadTitles(E)).includes("Two devices"), 30000);
   // 39. where two devices wrote apart on one key, as the view is told here, one version of the
   //     posts is picked in place of the other
-  const version = (nick, id) => ({ top: id.repeat(64), end: 1, whole: true, peers: [],
+  const version = (nick, id) => ({ top: id.repeat(64), end: 1, older: false, peers: [],
     posts: [{ id: id.repeat(64), time: 1, count: 1, before: "0".repeat(64), text: `written by ${nick}` }] });
   const ref = "8000000000000001", device = { name: "laptop", ref, key: "c".repeat(64), retired: true, below: true };
   const found = [{ app: "forum", log: "00", ref, own: false, device: "laptop", count: 1,

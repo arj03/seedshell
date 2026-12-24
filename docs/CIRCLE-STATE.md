@@ -108,7 +108,7 @@ of the author's tree: a post's id covers neither the posts before it nor its pla
 ### What it does not do
 
 - **Choose between the branches of a fork.** It shows that there are two. Their author chooses
-  one, and it is everybody's once they confirm it under their next key
+  one, and it is everybody's once they retire the key as that has it
   ([PERSONA](PERSONA.md)). [2P-BFT-Log](https://arxiv.org/abs/2307.08381) (Lavoie, 2023) keeps
   the author from going on instead, which is harsh where the cause was two honest devices.
 - **Show a head nobody has passed on.**

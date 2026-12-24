@@ -165,7 +165,7 @@ const untoldPeers = new Map();
 // ─── this node: its key, and what it keeps ────────────────────────────────
 // A browser is one node. Its key is the browser's own, minted on the first start and kept
 // in localStorage, unless an app had the node boot from a master seed of its own (app-api.js,
-// `boot`), as the persona app does for a persona's epoch: the user agrees, and the seed is
+// `boot`), as the persona app does for a persona's device: the user agrees, and the seed is
 // kept on the device with the app's label and a note for it. The node's key is then what
 // seedkernel derives from the seed (§12.6.2b). What the seed is for is the app's; the shell
 // hands its note back after each boot.
