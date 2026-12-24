@@ -17,8 +17,7 @@
 //   accept   any member accepts a knock, by a post carrying it.
 //   kick     out, until a new knock is accepted. An admin kicks members; the owner anyone.
 //            A member that kicks itself leaves; an admin is unmade first, and the owner stays.
-//   ban      a kick, and no knock counts until the ban is lifted, by its author or the owner,
-//            who kicks instead.
+//   ban      a kick, and no knock counts until an admin or the owner lifts it, by a kick.
 //   make     the owner makes a member an admin, or unmakes one. A kick unmakes one too.
 //
 // Each of these names those before it about the same person, so the end of that chain says
@@ -251,100 +250,88 @@ async function knockValid(k, from = null, live = false) {
 /** Who is in, by the owner `o` and the `changes`, each { id, by, kind, about, names, knock or
  *  keep } with ids in hex, `names` those of the changes it comes after (CIRCLES.md, The
  *  membership rule):
- *    counts     the changes that count
  *    rank(x)    x's rank
- *    ends(x)    the changes about x that count and still stand
- *    is(x)      by those, "in", "left", "banned" or "out"
+ *    out        for each x there is a change about, the last kicks and bans of them that count
+ *    is(x)      "in", "left", "banned" or "out"
+ *    counts     the accepts that count
+ *    used(x)    the knocks that let x in no more
  *    tips(x)    what the next change about x names */
 function judge(o, changes) {
-  const per = (what) => {
-    const out = new Map();
-    for (const c of changes) (out.get(c[what]) ?? out.set(c[what], []).get(c[what])).push(c);
-    return out;
-  };
-  const byId = new Map(changes.map((c) => [c.id, c])), about = per("about"), signed = per("by");
-  const [before, next] = [1, 2].map(() => new Map(changes.map((c) => [c, []])));
-  for (const c of changes) {
-    for (const b of new Set(c.names.map((id) => byId.get(id)))) {
-      if (b?.about !== c.about) continue;
-      before.get(c).push(b);
-      next.get(b).push(c);
+  const byId = new Map(changes.map((c) => [c.id, c])), of = Map.groupBy(changes, (c) => c.about);
+  /** All that comes before one in `list`. */
+  const past = (list) => {
+    const out = new Set(), todo = [...list];
+    for (const c of todo) {
+      for (const b of c.names.map((id) => byId.get(id))) {
+        if (b?.about !== c.about || out.has(b)) continue;
+        out.add(b);
+        todo.push(b);
+      }
     }
-  }
-  /** All that comes before one in `list`, or after. */
-  const reach = (list, step = before) => {
-    const out = new Set(list.flatMap((c) => step.get(c)));
-    for (const c of out) for (const b of step.get(c)) out.add(b);
     return out;
   };
-  const leaves = (c) => c.kind === KICK && c.by === c.about;
-  const removes = (c) => (c.kind === KICK || c.kind === BAN) && c.by !== c.about;
+  const last = (list) => {
+    const old = past(list);
+    return list.filter((c) => !old.has(c));
+  };
 
   // The owner's last word on someone says whether they are an admin.
-  const words = new Map([...about].map(([x, all]) => {
-    const own = all.filter((c) => c.by === o), old = reach(own);
-    return [x, own.filter((c) => !old.has(c))];
-  }));
+  const word = new Map([...of].map(([x, all]) => [x, last(all.filter((c) => c.by === o))]));
+  const said = (x) => word.get(x) ?? [];
   const rank = (x) => {
-    const said = (words.get(x) ?? []).map((c) => c.kind);
     if (x === o) return OWNER;
-    return said.includes(MAKE) && said.every((k) => k === MAKE || k === ACCEPT) ? ADMIN : 0;
+    return said(x).length && said(x).every((c) => c.kind === MAKE) ? ADMIN : 0;
   };
-  // An admin's kick or ban counts if it comes after that word: at once, the owner's wins.
-  const counts = new Set(changes.filter((c) => leaves(c) || c.kind >= MAKE)), kept = new Set();
-  for (const [x, all] of about) {
-    const heard = words.get(x).map((w) => reach([w], next));
-    for (const c of all.filter(removes)) {
-      if (c.by !== o && (rank(c.by) <= rank(x) || !heard.every((h) => h.has(c)))) continue;
-      counts.add(c);
-      for (const id of c.keep) kept.add(id);
-    }
-  }
 
-  const ends = (x) => {
-    const all = (about.get(x) ?? []).filter((c) => counts.has(c));
-    // Only an accept or another removal ends a removal, and a ban its author's or the owner's.
-    const firm = all.filter((c) => c.kind === ACCEPT || removes(c));
-    const [any, past] = [reach(all), reach(firm)];
-    return all.filter((c) => {
-      if (c.kind !== BAN) return !(c.kind === KICK ? past : any).has(c);
-      return !reach(firm.filter((d) => d.by === c.by || d.by === o)).has(c);
-    });
+  // A kick or ban counts if it is the owner's, or an admin's who had heard the owner's last word.
+  const removes = (c) => {
+    if ((c.kind !== KICK && c.kind !== BAN) || c.by === c.about) return false;
+    if (c.by === o || rank(c.by) <= rank(c.about)) return c.by === o;
+    const heard = past([c]);
+    return said(c.about).every((w) => heard.has(w));
+  };
+  const out = new Map([...of].map(([x, all]) => [x, last(all.filter(removes))]));
+  const leaves = (x) => of.get(x).filter((c) => c.kind === KICK && c.by === x);
+
+  // Whoever was put out, or left, is in again by an accept after that, with a knock not used before.
+  const counts = new Set();
+  const knocks = (list) => new Set([...past(list)].map((c) => c.knock));
+  const letIn = (x, after) => {
+    const used = knocks(after), by = of.get(x).filter((c) => counts.has(c) && !used.has(c.knock));
+    const answered = past(by);
+    return by.length > 0 && after.every((c) => answered.has(c));
   };
   const is = (x) => {
     if (x === o) return "in";
-    const out = ends(x).filter((c) => c.kind === KICK || c.kind === BAN);
-    if (out.some((c) => c.kind === BAN)) return "banned";
-    const asked = (about.get(x) ?? []).some((c) => c.kind === ACCEPT && counts.has(c));
-    if (!asked || !out.every(leaves)) return "out";
-    return out.length ? "left" : "in";
-  };
-  const tips = (x) => {
-    const at = ends(x), all = [...(words.get(x) ?? []), ...at.filter(removes), ...at];
-    return [...new Set(all)].slice(0, MAX_NAMES);
+    if (!of.has(x)) return "out";
+    if (out.get(x).some((c) => c.kind === BAN)) return "banned";
+    if (!letIn(x, out.get(x))) return "out";
+    return letIn(x, [...out.get(x), ...leaves(x)]) ? "in" : "left";
   };
 
-  // A knock lets its joiner in once: accepts of it after another count for nothing.
-  const spent = new Set();
-  for (const [knock, list] of per("knock")) {
-    for (const c of knock ? reach(list, next) : []) if (c.knock === knock) spent.add(c);
-  }
-  // Accepts count from the owner's and those kept on, along those of whoever is in or has left.
-  const met = new Set([o]);
-  const accept = (list) => {
-    const some = list.filter((a) => a.kind === ACCEPT && !spent.has(a));
-    for (const a of some) counts.add(a);
-    for (const x of new Set(some.map((a) => a.about))) {
+  // An accept counts by the owner, by whoever is in or has left, or if the last kick kept it.
+  const met = new Set([o]), kept = new Set([...out.values()].flat().flatMap((c) => c.keep));
+  const count = (which) => {
+    const accepts = changes.filter((c) => c.kind === ACCEPT && which(c));
+    for (const c of accepts) counts.add(c);
+    for (const x of new Set(accepts.map((c) => c.about))) {
       if (["in", "left"].includes(is(x))) met.add(x);
     }
   };
-  accept(changes.filter((c) => kept.has(c.id)));
-  for (const x of met) accept(signed.get(x) ?? []);
-  return { counts, rank, ends, is, tips };
+  count((c) => kept.has(c.id));
+  for (const x of met) count((c) => c.by === x);
+
+  const used = (x) => knocks(of.has(x) ? [...out.get(x), ...leaves(x)] : []);
+  const tips = (x) => {
+    if (!of.has(x)) return [];
+    const rest = last([...of.get(x).filter((c) => counts.has(c)), ...leaves(x)]);
+    return [...new Set([...said(x), ...out.get(x), ...rest])].slice(0, MAX_NAMES);
+  };
+  return { rank, out, is, counts, used, tips };
 }
 
-/** A circle's state: its owner, name and secret, the knocks `used`, what `judge` says, and its
- *  members, after local exclusions. */
+/** A circle's state: its owner, name and secret, what `judge` says, and its members, after local
+ *  exclusions. */
 async function circleState(circle) {
   const h = toHex(circle);
   await namesChecked();
@@ -362,13 +349,13 @@ async function circleState(circle) {
   }
   // The owner's newest list names the circle: each names the one it takes the place of.
   const list = Threadstore.newest(lists), judged = judge(o, changes);
-  const { rank, is, counts } = judged;
-  for (const x of new Set([o, ...changes.map((c) => c.about)])) {
+  const { rank, is, out } = judged;
+  for (const x of new Set([o, ...out.keys()])) {
     if (is(x) !== "in" || excluded.has(x)) continue;
     members.set(x, { id: fromHex(x), role: ["member", "admin", "owner"][rank(x)] });
   }
   const state = { circle, owner, name: list?.name ?? "", secret: list?.secret ?? null, list,
-    members, used: new Set([...counts].map((c) => c.knock)), ...judged };
+    members, ...judged };
   // Where something changed meanwhile, this may be from before it.
   if (at === version) memo.set(h, state);
   return state;
@@ -536,7 +523,7 @@ async function heldKnocks(h, state) {
   for (const key of await fs.list(`k.${h}.`)) {
     const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
     if (!k || state.members.has(toHex(k.joiner)) ||
-      state.used.has(toHex(k.id)) || !(await proven(k, state)) ||
+      state.used(toHex(k.joiner)).has(toHex(k.id)) || !(await proven(k, state)) ||
       !(await knockValid(k, from, true))) {
       await fs.delete(key);
       continue;
@@ -661,38 +648,30 @@ async function accept(circle, knockId) {
 /** A change about `target` (id hex), but for an accept, after all there is about it. A removal
  *  keeps whom it let in. */
 function change(state, kind, target) {
-  const own = (c) => kind <= BAN && c.kind === ACCEPT && c.by === target;
+  const own = (c) => kind <= BAN && c.by === target;
   const list = (all) => idList(all.map((c) => fromHex(c.id)));
   const names = list(state.tips(target)), keep = list([...state.counts].filter(own));
   return { kind, body: concat([fromHex(target), names, keep]) };
 }
 /** Whoever is out by the word of `admin`, put out by the owner's, who is about to unmake it. */
 function takenOver(state, admin) {
-  const by = (c) => c.by === admin && c.about !== admin && c.kind !== ACCEPT;
-  const out = [...state.counts].filter((c) => by(c) && state.ends(c.about).includes(c));
-  return [...new Set(out.map((c) => c.about))].map((x) =>
-    change(state, state.is(x) === "banned" ? BAN : KICK, x));
+  const by = [...state.out].filter(([, last]) => last.some((c) => c.by === admin));
+  return by.map(([x]) => [x, state.is(x)]).filter(([, is]) => is === "out" || is === "banned")
+    .map(([x, is]) => change(state, is === "banned" ? BAN : KICK, x));
 }
 
-/** Kick or ban `target` (id hex): only from a rank above its own, or a plain member kicking
- *  itself to leave. An admin is unmade by it too. */
-async function remove(circle, target, kind) {
+/** Kick or ban `target` (id hex), or lift its ban, by a kick after it: only from a rank above its
+ *  own, or a plain member kicking itself to leave. An admin is unmade by it too. */
+async function remove(circle, target, op) {
   const state = await circleState(circle);
   const { me, rank } = await standing(state);
-  const leave = target === me, admin = state.rank(target) === ADMIN;
-  if (leave && (kind === BAN || rank !== 0)) throw new Error("circles: only a plain member leaves");
+  const leave = target === me, banned = state.is(target) === "banned";
+  if (leave && (op !== "kick" || rank !== 0)) throw new Error("circles: only a plain member leaves");
   if (!leave && rank <= state.rank(target)) throw new Error("circles: only an admin removes a member, and only the owner an admin");
-  if (state.is(target) === "banned") throw new Error("circles: banned already");
-  await write(circle, [...(admin ? takenOver(state, target) : []), change(state, kind, target)]);
-}
-
-/** Lift a ban, by a kick after it: whoever was banned still has to ask. */
-async function unban(circle, target) {
-  const state = await circleState(circle), bans = state.ends(target).filter((c) => c.kind === BAN);
-  if (!bans.length) throw new Error("circles: that id is not banned");
-  const { me, rank } = await standing(state);
-  if (rank !== OWNER && !bans.some((c) => c.by === me)) throw new Error("circles: a ban is lifted by its author or the owner");
-  await write(circle, [change(state, KICK, target)]);
+  if (banned !== (op === "unban")) throw new Error(`circles: that id is ${banned ? "banned already" : "not banned"}`);
+  const admin = state.rank(target) === ADMIN;
+  await write(circle, [...(admin ? takenOver(state, target) : []),
+    change(state, op === "ban" ? BAN : KICK, target)]);
 }
 
 /** The owner makes a new code, or makes the member `id` an admin, or unmakes it. */
@@ -735,8 +714,8 @@ async function snapshot() {
       banned: state.is(mine) === "banned", waiting: !!(await waiting(h)),
       members: members.map(({ id, role, keys, retired }) =>
         ({ id: toHex(id), role, rank: state.rank(toHex(id)), keys, retired })),
-      bans: [...state.counts].filter((c) => c.kind === BAN && state.ends(c.about).includes(c))
-        .map((c) => ({ id: c.about, by: c.by })),
+      bans: [...state.out].filter(([id]) => state.is(id) === "banned")
+        .map(([id, last]) => ({ id, by: last.find((c) => c.kind === BAN).by })),
       requests,
     });
   }
@@ -770,9 +749,7 @@ async function act(ask) {
     await knock(fromHex(code.slice(0, 64)), fromHex(code.slice(64)), ask.ttl ?? KNOCK_TTL);
   } else if (ask.op === "accept") await accept(await known(), String(ask.knock));
   else if (ask.op === "code") await ownerEdit(await known(), { op: "code" });
-  else if (ask.op === "kick" || ask.op === "ban") {
-    await remove(await known(), who(), ask.op === "ban" ? BAN : KICK);
-  } else if (ask.op === "unban") await unban(await known(), who());
+  else if (["kick", "ban", "unban"].includes(ask.op)) await remove(await known(), who(), ask.op);
   else if (ask.op === "admin") {
     await ownerEdit(await known(), { op: "admin", id: who(), on: !!ask.on });
   } else if (ask.op === "exclude") {

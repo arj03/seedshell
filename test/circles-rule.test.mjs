@@ -36,14 +36,13 @@ function read(posts) {
 
 // What the app of `by` posts, by the `posts` it holds, as the guest's own functions do it.
 function change(s, by, kind, about, more = {}) {
-  const own = [...s.counts].filter((c) => kind <= BAN && c.kind === ACCEPT && c.by === about);
+  const own = [...s.counts].filter((c) => kind <= BAN && c.by === about);
   return { id: newId(), by, kind, about, names: s.tips(about).map((c) => c.id),
     keep: own.map((c) => c.id), ...more };
 }
 function takenOver(s, x) {
-  const by = (c) => c.by === x && c.about !== x && c.kind !== ACCEPT;
-  const out = [...s.counts].filter((c) => by(c) && s.ends(c.about).includes(c));
-  return [...new Set(out.map((c) => c.about))]
+  const by = [...s.out].filter(([, last]) => last.some((c) => c.by === x)).map(([y]) => y);
+  return by.filter((y) => ["out", "banned"].includes(s.is(y)))
     .map((y) => change(s, OWNER, s.is(y) === "banned" ? BAN : KICK, y));
 }
 const unmade = (s, x) => [...takenOver(s, x), change(s, OWNER, UNMAKE, x)];
@@ -116,11 +115,11 @@ test("who is in: a removal moves nobody else, and an attacker nobody at all", ()
       assert.deepEqual([t.is(x), t.rank(x), read(again).rank(x)], [s.is(x), 0, 1], `${at}: ${x}`);
       for (const t of [read(more), read(again)]) assert.equal(how(t, x), how(s, x), `${at}: ${x} unmade`);
     }
-    for (const ban of posts.filter((p) => p.kind === BAN && s.ends(p.about).includes(p))) {
-      const other = s.admins.find((x) => x !== ban.by && x !== ban.about);
-      const kick = change(s, other, KICK, ban.about);
-      if (other) assert.equal(read([...posts, kick]).is(ban.about), "banned", `${at}: ${other} lifts none`);
+    for (const x of PEOPLE.filter((x) => s.is(x) === "banned")) {
+      const t = read([...posts, ...unban(posts, pick([OWNER, ...s.admins]), x)]);
+      assert.ok(["out", "left"].includes(t.is(x)), `${at}: anyone above ${x} lifts the ban`);
     }
+
     // An admin who says they had not heard that another is one puts them out neither now nor later.
     for (const [who, x] of s.admins.flatMap((a) => s.admins.map((b) => [a, b])).filter(([a, b]) => a !== b)) {
       const all = posts.map((p) => p.id), names = all.filter(() => !random(3));
@@ -137,7 +136,7 @@ test("who is in: a removal moves nobody else, and an attacker nobody at all", ()
       const all = posts.filter((p) => p.about === x), ids = new Set(all.map((p) => p.id));
       if (all.some((p) => p.names.some((id) => !ids.has(id)))) return false;
       const names = new Set(all.map((p) => String(p.names)));
-      return s.ends(x).some((c) => c.kind === KICK || c.kind === BAN) && names.size === all.length &&
+      return s.is(x) !== "in" && names.size === all.length &&
         all.every((p) => p.kind !== ACCEPT || s.counts.has(p));
     });
     for (const who of [...PEOPLE.filter((x) => !s.rank(x)), "stranger"]) {

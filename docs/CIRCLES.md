@@ -23,8 +23,8 @@ and the code it has.
 - **Ranks:** the owner's is highest, then the admins, whom the owner makes, then members. Removal
   is only from a higher rank to a lower one: admins remove members, the owner anyone.
 - **A kick** puts someone out until a member accepts another knock of theirs. **A ban** keeps them
-  out whatever anyone accepts, until its author or the owner lifts it. A member **leaves** by
-  kicking itself.
+  out whatever anyone accepts, until an admin or the owner lifts it. A member **leaves** by kicking
+  itself.
 - **Every change names those before it about the same person:** an accept, a kick, a ban, and the
   owner making or unmaking an admin. So each person has a **chain**, and its end says whether they
   are in, and an admin.
@@ -95,7 +95,7 @@ someone in two circles can be recognised in both.
 
 - **A knock lets its joiner in once.** So someone kicked comes back by asking again, and a member
   can also accept a knock of theirs that was still waiting.
-- **A ban is lifted by a kick after it,** by its author or the owner. That lets nobody back in by
+- **A ban is lifted by a kick after it,** by any admin or the owner. That lets nobody back in by
   itself, as Matrix's unban does not. As long as a ban stands, the view marks a knock of theirs as
   banned and does not accept it.
 - **A kick or ban keeps those the target let in,** by naming the target's own accepts: had Bob
@@ -112,23 +112,20 @@ someone in two circles can be recognised in both.
 
 ## The membership rule
 
-Before and after are along the chain. The admins are those whom the owner's last word about them made
-one. Then:
+Before and after are along the chain. The admins are those whom the owner's last word about them
+made one. Then:
 
 ```
 counts      a kick or ban of the owner's;
             an admin's, of a member, when it comes after the owner's last word about them;
-            a leave, which is a kick of its own author, and the owner's making and unmaking;
-            an accept, when its knock was signed for this circle by a key of the joiner's and is
-              in no accept before it, and its writer is in, or has left, or a kick or ban that
-              counts names this accept.
+            an accept, when its knock was signed for this circle by a key of the joiner's, and its
+              writer is in, or has left, or the last kick or ban of them names this accept.
 
-stands      a kick that counts, until an accept, or another's kick or ban, that counts comes
-              after it;
-            a ban that counts, until such a one of its author's or the owner's does.
-
-x           is the owner, or an accept of x counts and no kick or ban of x stands  → in
-            else an accept of x counts, and only leaves stand                      → has left
+x           is the owner                                                           → in
+            has a ban as the last kick or ban of them that counts                  → banned
+            has an accept that counts, and one after each kick, ban and leave,
+              by a knock that no accept before those has                           → in
+            the same, but for a leave                                              → has left
             otherwise                                                              → out
 then, on each node:
             x ∈ this node's local exclusions                                       → out
@@ -160,8 +157,8 @@ knock    [3][circle id 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]
 code     the circle id and the secret of the owner's newest list, 48 bytes, in hex
 ```
 
-The changes named are those about the same person that still stand or let them in, and the owner's
-last word about them: 64 at most, removals first.
+The changes named are the owner's last word about the person, the last kicks and bans, and the last
+accepts and leaves, in that order and 64 at most.
 
 Posts need no signatures of their own, as the writer's signed root covers them. A knock is signed
 because it travels in another writer's lane, and between members.

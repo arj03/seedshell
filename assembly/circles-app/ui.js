@@ -124,8 +124,7 @@ function circleCard(c) {
     const rows = el("ul", { className: "rows" });
     for (const b of c.bans) {
       const row = el("li", {}, el("span", { className: "grow", textContent: nameOf(b.id) }), el("span", { className: "muted", textContent: `by ${nameOf(b.by)}` }));
-      // A ban is lifted by its author or by the owner.
-      if (b.by === state.me || c.rank === OWNER) row.append(button("Unban", () => ask({ op: "unban", circle: c.id, id: b.id })));
+      if (c.rank >= ADMIN) row.append(button("Unban", () => ask({ op: "unban", circle: c.id, id: b.id })));
       rows.append(row);
     }
     card.append(rows);

@@ -159,8 +159,8 @@ test("ranks: admins kick and ban members, never each other; a kick is undone by 
   assert.equal((await asked()).banned, true);
   await assert.rejects(ui(m, { op: "accept", circle: id, knock: (await asked()).knock }), /banned/);
   await until(async () => (await circleOf(a1, id))?.bans.length === 1, 8000, "admin 1 sees the ban");
-  await assert.rejects(ui(a1, { op: "unban", circle: id, id: await idOf(w) }), /its author or the owner/);
-  await ui(owner, { op: "unban", circle: id, id: await idOf(w) });
+  await assert.rejects(ui(m, { op: "unban", circle: id, id: await idOf(w) }), /only an admin/);
+  await ui(a1, { op: "unban", circle: id, id: await idOf(w) });
   await until(async () => (await circleOf(m, id))?.bans.length === 0, 8000, "the member sees the ban lifted");
   await letIn(w, id, m);
   await until(async () => (await inCircle(owner, id, w)) && (await inCircle(a1, id, w)), 8000, "the owner and admin 1 see w back");
@@ -326,18 +326,20 @@ test("of a kick and an accept made at once, the kick wins, until another accept"
     await ui(n, { op: "refresh" });
     assert.equal(await inCircle(n, id, eve), false, n.name);
   }
-  await letIn(eve, id, owner);
+  const [{ knock }] = (await circleOf(owner, id)).requests;
+  await ui(owner, { op: "accept", circle: id, knock });
+  assert.equal(await inCircle(owner, id, eve), true, "her request still stands");
 });
 
 test("a kick that comes while the members are being worked out is not forgotten", async () => {
   // Ann's node waits on a peer in the middle of that, as for a key it has to ask for, until the
   // kick has come and was worked out beside it.
-  const at = "  const { rank, is, counts } = judged;";
+  const at = "  const { rank, is, out } = judged;";
   const slow = await appBundle("circles", { patch: [at, `
   if (changes.length === 2 && !globalThis.waited) {
     globalThis.waited = true;
     await fs.put("waits", EMPTY);
-    const kicked = () => [...(memo.get(h)?.counts ?? [])].some((c) => c.kind === KICK);
+    const kicked = () => [...(memo.get(h)?.out.values() ?? [])].some((last) => last.length);
     while (!kicked()) await store.list(linked()[0]).catch(() => {});
     await fs.delete("waits");
   }

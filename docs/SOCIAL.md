@@ -82,9 +82,8 @@ lists both, with what each says and who has it. Pick one, and everyone gets that
 and any member can **Accept** it. The one let in is told by a push and reads the circle from
 then on. Removing works by rank, as Matrix's power levels: the owner names admins (**Make
 admin**), an admin removes members and the owner anyone. **Kick** puts someone out until they
-ask again and a member accepts; **Ban** keeps them out until the ban is lifted (**Unban**) by
-whoever banned them or by the owner. [CIRCLES](CIRCLES.md) says why, and how close this
-is to Matrix.
+ask again and a member accepts; **Ban** keeps them out until an admin or the owner lifts the
+ban (**Unban**). [CIRCLES](CIRCLES.md) says why, and how close this is to Matrix.
 
 **Forum.** Pick a space: a room you are in (`#`) or a circle (`◯`). Its threads are a card
 each; **New thread** starts one. A thread reads as a tree: **Reply** under a post answers it,
