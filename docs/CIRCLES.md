@@ -20,27 +20,38 @@ and the code it has.
   keys change, without anyone editing the circle.
 - **A knock** is a joiner's signed request to join one circle. **An accept** is any member's post
   carrying a knock, which lets its joiner in.
-- **Ranks:** the owner's is highest, then the admins the owner names, then members. Removal is
-  only from a higher rank to a lower one: admins remove members, the owner anyone.
+- **Ranks:** the owner's is highest, then the admins, whom the owner makes, then members. Removal
+  is only from a higher rank to a lower one: admins remove members, the owner anyone.
 - **A kick** puts someone out until a member accepts another knock of theirs. **A ban** keeps them
-  out whatever anyone accepts, until an **unban** by its author or the owner. A member **leaves** by
+  out whatever anyone accepts, until its author or the owner lifts it. A member **leaves** by
   kicking itself.
+- **Every change names those before it about the same person:** an accept, a kick, a ban, and the
+  owner making or unmaking an admin. So each person has a **chain**, and its end says whether they
+  are in, and an admin.
 
 Here Ann owns the circle "garden", and Bob is an admin:
 
 ```
-   Ann's lane      list: "garden", admins Bob     accept Bob's knock     accept Carol's knock
-   Bob's lane      accept Dan's knock             kick Eve
+   Ann's lane      list: "garden"          accept Bob's and Carol's knocks     make Bob an admin
+   Bob's lane      accept Dan's knock      kick Eve
    Carol's lane    accept Eve's knock
-   Dan's lane      ban Carol                      (no effect: Dan does not rank above Carol)
+   Dan's lane      ban Carol               (no effect: Dan does not rank above Carol)
 
    in:             Ann, Bob, Carol, Dan
    out:            Eve, until she knocks again and a member accepts
 ```
 
+Once Dan has done that, Eve's chain is `accept, by Carol ◄── kick, by Bob ◄── accept, by Dan`.
+
+**Of two changes made at once, the removal wins.** Had Ann kicked Eve just as Dan accepted her,
+neither would name the other, and Eve would be out until a member accepted her again. **And the
+owner's word wins over an admin's:** had Bob banned Carol just as Ann made her an admin, that ban
+would never count.
+
 **There is nothing to merge.** Each member writes only in lanes of its own, one for each device it
 writes from. Two admins cannot remove each other, so there is no conflict between equals to settle:
-one who wants another gone asks the owner. Who is in follows from the posts by a fixed rule.
+one who wants another gone asks the owner. Who is in follows from the posts a node holds, by a
+fixed rule, and not from when they came or what time they give.
 
 **A node enforces only its own view.** Nothing anyone signs can make a node serve or store for
 someone, so a circle is advice each node follows. A node can also keep **local exclusions**, ids it
@@ -48,9 +59,8 @@ serves nothing to whatever any circle says.
 
 **It is Matrix's room membership without its state resolution.** Knock, kick, ban, unban and
 removal only from a higher power level are Matrix's. Matrix orders events in a graph and
-resolves concurrent changes over it; circles has no order to resolve. Each rule looks only at
-what posts say and the ranks now, and where order matters a post names what it overrides: a
-kick the knocks it voids, an unban the ban it lifts.
+resolves concurrent changes over it; circles has no order to resolve, as each change names the one
+it comes after.
 
 **What members say** belongs to the apps that ask who is in. An id is the same in every circle, so
 someone in two circles can be recognised in both.
@@ -83,19 +93,18 @@ someone in two circles can be recognised in both.
 
 ## Removing
 
-- **A kick or ban names the knocks it voids:** every accepted knock of the target its author holds.
-  So someone kicked comes back by asking again, and a member can also accept a knock of theirs that
-  was still waiting.
-- **It keeps those the target let in,** by naming the target's own accepts: had Bob kicked Carol,
-  whom she let in would stay. Unless a removal names it, an accept by someone out counts for
-  nothing.
-- **An unban lets nobody back in by itself,** as Matrix's does not. It names the ban it lifts, and
-  voids the target's accepted knocks as a kick does, also one accepted while the ban stood. As long
-  as a ban stands, the view marks a knock of theirs as banned and does not accept it.
-- **An admin's removals count only while it is an admin.** If Ann kicked Bob, Eve would be back in.
-  So the owner unmakes an admin first, which makes its kicks and bans again as the owner's own. A
-  ban it had lifted becomes a kick, so whoever it banned still has to ask. An admin that wants to
-  leave has to be unmade first too.
+- **A knock lets its joiner in once.** So someone kicked comes back by asking again, and a member
+  can also accept a knock of theirs that was still waiting.
+- **A ban is lifted by a kick after it,** by its author or the owner. That lets nobody back in by
+  itself, as Matrix's unban does not. As long as a ban stands, the view marks a knock of theirs as
+  banned and does not accept it.
+- **A kick or ban keeps those the target let in,** by naming the target's own accepts: had Bob
+  kicked Carol, whom she let in would stay. Unless a removal names it, an accept by someone out
+  counts for nothing. Whom a member let in also stays as it leaves.
+- **Removing an admin moves nobody else.** As Ann kicks Bob, or only unmakes him, she puts out in
+  her own name whoever was out by his word, all under one signature. So Eve stays out, and Bob, if
+  let in again, is a plain member. A kick of his that Ann had not seen counts for nothing, unless
+  she makes him an admin again. An admin that wants to leave has to be unmade first.
 - **The one removed is not told.** It may no longer read the circle's lanes, so it is served nothing
   new, and may go on believing it is a member. That changes nothing, because every other node
   enforces membership on its own. It may knock again whenever it likes, and a member that holds it
@@ -103,28 +112,31 @@ someone in two circles can be recognised in both.
 
 ## The membership rule
 
-Ranks are the owner's 2, an admin's 1, and a member's 0. Then:
+Before and after are along the chain. The admins are those whom the owner's last word about them made
+one. Then:
 
 ```
-admins      the ids the owner's newest list names that are in, judging the owner's own
-            kicks and bans alone. So whether one is an admin never hangs on another admin.
+counts      a kick or ban of the owner's;
+            an admin's, of a member, when it comes after the owner's last word about them;
+            a leave, which is a kick of its own author, and the owner's making and unmaking;
+            an accept, when its knock was signed for this circle by a key of the joiner's and is
+              in no accept before it, and its writer is in, or has left, or a kick or ban that
+              counts names this accept.
 
-counts      a kick or ban, when its author ranks above its target;
-            a kick of its own author, a leave, unless the owner's;
-            an unban, when it is by the ban's author, or by a higher rank.
+stands      a kick that counts, until an accept, or another's kick or ban, that counts comes
+              after it;
+            a ban that counts, until such a one of its author's or the owner's does.
 
-in(x)  =    x is the owner                                                     → in
-            x has a knock a key of its own signed for this circle, accepted by a writer
-              who is in, or whose removal kept that accept, and no kick or ban that
-              counts voids that knock                                          → in, unless
-            a ban of x counts and no unban that counts lifts it                → out
-            otherwise                                                          → out
+x           is the owner, or an accept of x counts and no kick or ban of x stands  → in
+            else an accept of x counts, and only leaves stand                      → has left
+            otherwise                                                              → out
 then, on each node:
-            x ∈ this node's local exclusions                                    → out
+            x ∈ this node's local exclusions                                       → out
 ```
 
-In is computed from the owner outward until nothing changes. An admin named who never knocked is
-nobody.
+Which kicks and bans count follows from the owner's word alone. Who is in is then computed from the
+owner outward until nothing changes. `test/circles-rule.test.mjs` tries this at random, with changes
+made at once and an attacker who signs anything.
 
 ## Posts
 
@@ -132,22 +144,24 @@ All are in the circle's thread, each in its writer's lane, signed with the circl
 so it cannot be served as another circle's:
 
 ```
-list     owner only: the circle's name, and the admins it names. Its parent is the list it
-         replaces, and the last of the chain counts.
-         [3][name length u8][name utf8][admins u16][id ..][secret 16]
-accept   any member: a knock, carried whole.      [knock]
-kick     [target id 32][n u16][knock id 32 ..][m u16][target's accept post id 32 ..]
+list     owner only: the circle's name. Its parent is the list it replaces, and the last counts.
+         [4][name length u8][name utf8][secret 16]
+accept   any member: a knock, carried whole.      [knock][change id 32 ..]
+kick     [target id 32][n u16][change id 32 ..][m u16][target's accept post id 32 ..]
 ban      the same as a kick
-unban    [n u16][knock id 32 ..]; its parent is the ban's link (author id ‖ post id)
+make     and unmake, owner only: the same as a kick, but naming no accepts
 
 knock    [3][circle id 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32],
          then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v3\0" ‖
          those 125 bytes. Its id is SHA-256 of the 125 bytes. `expires` is Unix seconds, at most
          seven days ahead when signed. `proof` is H("circles-code-v1\0" ‖ secret ‖ joiner
-         id). A new knock has a new nonce, so that a kick does not void it.
+         id). A new knock has a new nonce, as each lets its joiner in once.
 
 code     the circle id and the secret of the owner's newest list, 48 bytes, in hex
 ```
+
+The changes named are those about the same person that still stand or let them in, and the owner's
+last word about them: 64 at most, removals first.
 
 Posts need no signatures of their own, as the writer's signed root covers them. A knock is signed
 because it travels in another writer's lane, and between members.
@@ -156,7 +170,9 @@ because it travels in another writer's lane, and between members.
 
 **A new device takes over an old one's posts** as its user says from where on to cut them
 (PERSONA.md, A retired device's posts). What is cut, a thief's, no longer counts: someone let
-in by it is out. An owner whose only device was lost has the circle again only then.
+in by it is out. An owner whose only device was lost has the circle again only then. A post signed
+again is in its old place in the chain, so a ban that was lifted stays lifted. Where a cut takes a
+post out of the middle of a chain, a knock from before it can be accepted once more.
 
 **Before it changes anything in a circle, a node syncs it.** So a device that lost its lane gets it
 back first, and a change goes by what the writer's other devices posted, and does not undo it.
@@ -170,8 +186,8 @@ key becomes a retired key of that member, and a new knock, post or tree it signs
 **Whoever has the code** can ask, and no more. With many ids they can fill the 32 places, until the
 owner makes a new code.
 
-**A member** can let in anyone who asks. Those stay when it is removed, so each has to be removed
-too.
+**A member** can let in anyone who asks, and still can once it has left, until an admin kicks it.
+Those stay when it is removed, so each has to be removed too.
 
 **A thief with a member's key,** or the owner's, can post as them until the key is retired and each
 node learns of it. What it signed before stays until a new device takes over and cuts it.
@@ -249,11 +265,11 @@ the persona bundle.
   1. **Self-verifying removals.** A kick or ban post carries its author's own signature over
      the circle id and the post's body, as a knock does (3.4 KB, and removals are rare). The
      target checks it against its own stale copy: the signature is of a key of the remover's,
-     the remover outranks it there, and it voids the target's own knock. Only someone that
-     copy says outranks it can sign one that passes.
+     the remover outranks it there, and it comes after the target's last accept. Only someone
+     that copy says outranks it can sign one that passes.
   2. **The target asks.** When a peer its copy says is a member lets it read nothing of a
      circle it holds, its node asks that peer, as itself, whether it is out. A member answers
-     with the signed removal naming the asker, and an unban once a ban is lifted, or with
+     with the signed removal naming the asker, and what lifted it if it was a ban, or with
      nothing. The asker names only a circle it was in, and the answer is only about the asker.
   3. **Optionally, a notice at once.** A target linked when it is removed is sent the signed
      removal there and then, instead of on its next link.

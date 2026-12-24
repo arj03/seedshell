@@ -148,9 +148,9 @@ async function aboutKeys(id) {
  *               the level of the key that added it; whether it is in use; and how much of its
  *               tree here counts, { count, top, last }, once it is retired. That is for a key of
  *               a lower level to say: the lowest counts, and of one key the last word.
- *    ends       how far retired keys go elsewhere (`endOf`) */
+ *    ends       how far retired keys go elsewhere (`endOf`), each with the refs that say so */
 function judge(tree, said) {
-  const keys = new Map(), ends = new Set(), retired = new Map();
+  const keys = new Map(), ends = new Map(), retired = new Map();
   const from = tree ? [{ ref: OWN, level: 0 }] : [];
   for (const k of from) {
     if (k.ref !== OWN) {
@@ -170,7 +170,10 @@ function judge(tree, said) {
         const [top, last] = [12, 44].map((at) => toHex(body.subarray(at, at + 32)));
         if (!was || was.by === k.ref) retired.set(whom, { by: k.ref, level, count, top, last });
       } else if (kind === ENDS) {
-        for (let i = 0; i < body.length; i += 32) ends.add(toHex(body.subarray(i, i + 32)));
+        for (let i = 0; i < body.length; i += 32) {
+          const end = toHex(body.subarray(i, i + 32));
+          (ends.get(end) ?? ends.set(end, []).get(end)).push(k.ref);
+        }
       }
     }
   }
@@ -240,9 +243,20 @@ async function admit(id, ref, context = null, top = null) {
   return p.ends.has(await endOf(ref, context, top));
 }
 
+/** The refs of the keys that the key `ref` of `keys` took over from, the last first. Only who
+ *  may retire a key adds one that takes over from it. */
+function overOf(keys, ref) {
+  const out = [];
+  for (let k = keys.get(ref), old; (old = keys.get(k?.over)); k = old) {
+    if (k.level > old.level || out.includes(old.ref)) break;
+    out.push(old.ref);
+  }
+  return out;
+}
+
 /** Of `id`'s keys `refs`, those whose trees in `context` count: they are its still, and of one
- *  retired nobody said that its tree counts no more. Of the top key's trees the last counts.
- *  Of a persona not known here nothing can be said. */
+ *  retired, none that took over from it said that its tree counts no more. Of the top key's
+ *  trees the last counts. Of a persona not known here nothing can be said. */
 async function standing(id, context, refs) {
   const p = personaOf(id), last = refs.filter((ref) => !isDevice(ref)).sort().at(-1), out = [];
   if (!p) return refs;
@@ -250,7 +264,8 @@ async function standing(id, context, refs) {
     const k = p.keys.get(ref);
     let counts = isDevice(ref) ? !!k : ref === last;
     if (k && !k.live && !equal(context, ABOUT)) {
-      counts = !p.ends.has(await endOf(ref, context, ZERO32));
+      const by = p.ends.get(await endOf(ref, context, ZERO32)) ?? [];
+      counts = !by.some((b) => overOf(p.keys, b).includes(ref));
     }
     if (counts) out.push(ref);
   }
@@ -281,11 +296,8 @@ const HELD = "confirm your latest posts in the Persona app first";
 function mine() {
   const me = signer();
   if (!me) return null;
-  const { id, ref } = me, { keys } = personaOf(id), over = [];
+  const { id, ref } = me, { keys } = personaOf(id), over = overOf(keys, ref);
   const retired = [...keys.values()].filter((k) => !k.live).map((k) => k.ref);
-  for (let k = keys.get(ref); keys.has(k?.over) && !over.includes(k.over); k = keys.get(k.over)) {
-    over.push(k.over);
-  }
   return { id, ref, held: context.lost !== (said?.lost ?? 0), why: HELD, retired, over };
 }
 
@@ -308,10 +320,10 @@ async function expired(trees) {
 /** Say how far retired keys of this node's persona go: { ref, context, top } each, `top` null
  *  for one whose tree counts no more. */
 async function sayEnds(list) {
-  const p = personaOf(self), out = [];
+  const p = personaOf(self), me = signer()?.ref, out = [];
   for (const { ref, context, top } of list) {
     const end = await endOf(ref, fromHex(context), top ? fromHex(top) : ZERO32);
-    if (p.keys.has(ref) && !p.ends.has(end)) out.push(fromHex(end));
+    if (p.keys.has(ref) && !p.ends.get(end)?.includes(me)) out.push(fromHex(end));
   }
   if (out.length) await publish([{ kind: ENDS, body: concat(out) }]);
 }

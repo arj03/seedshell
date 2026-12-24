@@ -98,7 +98,8 @@ body       n × SHA-256("persona-end-v1\0" ‖ ref ‖ context length u8 ‖ con
 
 `top` is the top of the device's log in that context. A newcomer takes its posts up to there,
 from any peer, and nothing after. Each app says it for the posts it holds, when it is next opened
-on a device in use. A node that has more keeps them.
+on a device in use. A node that has more keeps them. Only a device that took over from this one
+can say that its posts count no more (below).
 
 **A lost phone needs no more than that.** The new one is added as any device is, and writes at
 once.

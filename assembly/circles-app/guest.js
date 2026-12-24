@@ -17,8 +17,12 @@
 //   accept   any member accepts a knock, by a post carrying it.
 //   kick     out, until a new knock is accepted. An admin kicks members; the owner anyone.
 //            A member that kicks itself leaves; an admin is unmade first, and the owner stays.
-//   ban      a kick, and no knock counts until the ban is lifted, by its author or the owner.
-//            Lifting it voids those accepted meanwhile too: a member accepts one again.
+//   ban      a kick, and no knock counts until the ban is lifted, by its author or the owner,
+//            who kicks instead.
+//   make     the owner makes a member an admin, or unmakes one. A kick unmakes one too.
+//
+// Each of these names those before it about the same person, so the end of that chain says
+// whether they are in, whoever signed what first (`judge`).
 //
 // app.json puts in front of it: guest-lib/net.js and base.js, guest-lib/persona-names.js,
 // threadstore's driver (`Threadstore`), blobstore's (`Blobs`) and guest-lib/context.js (the
@@ -26,12 +30,11 @@
 //
 // Posts, all in the thread whose id is the circle id (ids are 32 bytes, a link is the
 // author's id and the post's id):
-//   LIST    owner only, newest counts:
-//           [3][name length u8][name utf8][admins u16][id ..][secret 16]
-//   ACCEPT  [knock]
-//   KICK    [target 32][n u16][knock id ..][m u16][target's accept post id ..]
-//   BAN     [target 32][n u16][knock id ..][m u16][target's accept post id ..]
-//   UNBAN   [n u16][knock id ..]                 parent: the ban's link
+//   LIST    owner only, newest counts: [4][name length u8][name utf8][secret 16]
+//   ACCEPT  [knock][id ..]
+//   KICK    [target 32][n u16][id ..][m u16][target's accept post id ..]
+//   BAN, MAKE and UNMAKE, the last two the owner's only, the same as a kick
+// `id` are the changes about the same person that it comes after.
 // A circle's code is its id and the secret of the owner's newest list. A knock:
 // [3][circle 32][joiner 32][ref 8][expires u32][nonce 16][proof 32], then the joiner's hybrid
 // signature, by the key of theirs `ref` names, over "circles-knock-v3\0" ‖ those 125 bytes,
@@ -57,17 +60,17 @@
 // answer.
 
 const CIRCLES = APP.protocols[0];
-const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, UNBAN = 4;
-const OWNER_LIST = 3;
+const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, MAKE = 4, UNMAKE = 5;
+const OWNER_LIST = 4;
 const KNOCK_BODY = 125, KNOCK_SIG = 3373;
 const KNOCK_TTL = 7 * 24 * 3600;  // seconds
-const MAX_KNOCKS = 32, SECRET = 16;
+const MAX_KNOCKS = 32, SECRET = 16, MAX_NAMES = 64;
 const DOMAIN_KNOCK = utf8Encode("circles-knock-v3\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
 const OWNER = 2, ADMIN = 1;
 const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead });
 /** What each kind of post says, for its writer to know it by. */
-const SAYS = ["the circle's name, code or admins", "let someone in", "removed someone",
-  "banned someone", "lifted a ban"];
+const SAYS = ["the circle's name or code", "let someone in", "removed someone, or lifted a ban",
+  "banned someone", "made someone an admin", "unmade an admin"];
 const store = Restore.open({
   blobs,
   describe: ({ kind, id, thread }) =>
@@ -130,23 +133,34 @@ function parseOwnerList(body) {
     const r = new Reader(body);
     r.u8();
     const name = utf8Decode(r.bytes(r.u8()));
-    return { name, admins: ids(r), secret: r.bytes(SECRET).slice() };
+    return { name, secret: r.bytes(SECRET).slice() };
   } catch { return null; }
 }
-function ownerListBody(name, admins, secret) {
+function ownerListBody(name, secret) {
   // At most 64 bytes, cut before a character, not inside one.
   const all = utf8Encode(name);
   let end = Math.min(all.length, 64);
   while ((all[end] & 0xc0) === 0x80) end--;
   const n = all.slice(0, end);
-  return concat([Uint8Array.of(OWNER_LIST, n.length), n, idList(admins), secret]);
+  return concat([Uint8Array.of(OWNER_LIST, n.length), n, secret]);
 }
 /** A new code's secret: the hash of this node's signature over the time, which nobody
  *  without its key can guess. */
 const newSecret = async () => (await sha256([await host.call("identity/sign-hybrid",
   [DOMAIN_CODE, utf8Encode(String(Date.now()) + Math.random())])])).slice(0, SECRET);
-function parseKick(body) {
-  try { const r = new Reader(body); return { target: r.bytes(32).slice(), knocks: ids(r), keep: ids(r) }; } catch { return null; }
+/** What an accept, a kick, a ban, a making or an unmaking says: { about, names, knock: its id or
+ *  keep }, ids in hex, or null. Only a knock for `circle` that its joiner signed counts. */
+async function parseChange(circle, kind, body) {
+  if (kind === ACCEPT) {
+    const end = KNOCK_BODY + KNOCK_SIG, k = await parseKnock(body?.subarray(0, end));
+    if (!k || !equal(k.circle, circle) || !(await knockValid(k))) return null;
+    const names = toHex(body.subarray(end)).match(/.{64}/g) ?? [];
+    return { about: toHex(k.joiner), names, knock: toHex(k.id) };
+  }
+  try {
+    const r = new Reader(body), about = toHex(r.bytes(32));
+    return { about, names: ids(r).map(toHex), keep: ids(r).map(toHex) };
+  } catch { return null; }
 }
 
 // ---- bodies, as blobs --------------------------------------------------------------------------
@@ -234,95 +248,127 @@ async function knockValid(k, from = null, live = false) {
 
 // ---- membership ------------------------------------------------------------------------------
 
-/** A circle's state (CIRCLES.md, The membership rule): its owner, name and admins, who is
- *  in, who is banned and which knocks are kicked, after local exclusions. */
+/** Who is in, by the owner `o` and the `changes`, each { id, by, kind, about, names, knock or
+ *  keep } with ids in hex, `names` those of the changes it comes after (CIRCLES.md, The
+ *  membership rule):
+ *    counts     the changes that count
+ *    rank(x)    x's rank
+ *    ends(x)    the changes about x that count and still stand
+ *    is(x)      by those, "in", "left", "banned" or "out"
+ *    tips(x)    what the next change about x names */
+function judge(o, changes) {
+  const per = (what) => {
+    const out = new Map();
+    for (const c of changes) (out.get(c[what]) ?? out.set(c[what], []).get(c[what])).push(c);
+    return out;
+  };
+  const byId = new Map(changes.map((c) => [c.id, c])), about = per("about"), signed = per("by");
+  const [before, next] = [1, 2].map(() => new Map(changes.map((c) => [c, []])));
+  for (const c of changes) {
+    for (const b of new Set(c.names.map((id) => byId.get(id)))) {
+      if (b?.about !== c.about) continue;
+      before.get(c).push(b);
+      next.get(b).push(c);
+    }
+  }
+  /** All that comes before one in `list`, or after. */
+  const reach = (list, step = before) => {
+    const out = new Set(list.flatMap((c) => step.get(c)));
+    for (const c of out) for (const b of step.get(c)) out.add(b);
+    return out;
+  };
+  const leaves = (c) => c.kind === KICK && c.by === c.about;
+  const removes = (c) => (c.kind === KICK || c.kind === BAN) && c.by !== c.about;
+
+  // The owner's last word on someone says whether they are an admin.
+  const words = new Map([...about].map(([x, all]) => {
+    const own = all.filter((c) => c.by === o), old = reach(own);
+    return [x, own.filter((c) => !old.has(c))];
+  }));
+  const rank = (x) => {
+    const said = (words.get(x) ?? []).map((c) => c.kind);
+    if (x === o) return OWNER;
+    return said.includes(MAKE) && said.every((k) => k === MAKE || k === ACCEPT) ? ADMIN : 0;
+  };
+  // An admin's kick or ban counts if it comes after that word: at once, the owner's wins.
+  const counts = new Set(changes.filter((c) => leaves(c) || c.kind >= MAKE)), kept = new Set();
+  for (const [x, all] of about) {
+    const heard = words.get(x).map((w) => reach([w], next));
+    for (const c of all.filter(removes)) {
+      if (c.by !== o && (rank(c.by) <= rank(x) || !heard.every((h) => h.has(c)))) continue;
+      counts.add(c);
+      for (const id of c.keep) kept.add(id);
+    }
+  }
+
+  const ends = (x) => {
+    const all = (about.get(x) ?? []).filter((c) => counts.has(c));
+    // Only an accept or another removal ends a removal, and a ban its author's or the owner's.
+    const firm = all.filter((c) => c.kind === ACCEPT || removes(c));
+    const [any, past] = [reach(all), reach(firm)];
+    return all.filter((c) => {
+      if (c.kind !== BAN) return !(c.kind === KICK ? past : any).has(c);
+      return !reach(firm.filter((d) => d.by === c.by || d.by === o)).has(c);
+    });
+  };
+  const is = (x) => {
+    if (x === o) return "in";
+    const out = ends(x).filter((c) => c.kind === KICK || c.kind === BAN);
+    if (out.some((c) => c.kind === BAN)) return "banned";
+    const asked = (about.get(x) ?? []).some((c) => c.kind === ACCEPT && counts.has(c));
+    if (!asked || !out.every(leaves)) return "out";
+    return out.length ? "left" : "in";
+  };
+  const tips = (x) => {
+    const at = ends(x), all = [...(words.get(x) ?? []), ...at.filter(removes), ...at];
+    return [...new Set(all)].slice(0, MAX_NAMES);
+  };
+
+  // A knock lets its joiner in once: accepts of it after another count for nothing.
+  const spent = new Set();
+  for (const [knock, list] of per("knock")) {
+    for (const c of knock ? reach(list, next) : []) if (c.knock === knock) spent.add(c);
+  }
+  // Accepts count from the owner's and those kept on, along those of whoever is in or has left.
+  const met = new Set([o]);
+  const accept = (list) => {
+    const some = list.filter((a) => a.kind === ACCEPT && !spent.has(a));
+    for (const a of some) counts.add(a);
+    for (const x of new Set(some.map((a) => a.about))) {
+      if (["in", "left"].includes(is(x))) met.add(x);
+    }
+  };
+  accept(changes.filter((c) => kept.has(c.id)));
+  for (const x of met) accept(signed.get(x) ?? []);
+  return { counts, rank, ends, is, tips };
+}
+
+/** A circle's state: its owner, name and secret, the knocks `used`, what `judge` says, and its
+ *  members, after local exclusions. */
 async function circleState(circle) {
   const h = toHex(circle);
   await namesChecked();
   const hit = memo.get(h);
   if (hit) return hit;
-  const owner = circles.get(h), at = version;
-  const state = { circle, owner, name: "", named: [], admins: new Set(), members: new Map(), banned: new Map(), kicked: new Set(), knocks: new Map(), lists: null };
-  if (!owner) return state;
-  const o = toHex(owner);
-
-  // What each writer said. Only the owner's newest list names the circle and its admins, and
-  // each names the one it takes the place of.
-  const lists = [], accepts = [], kicks = [], bans = [], unbans = [];
+  const owner = circles.get(h), at = version, members = new Map();
+  if (!owner) return { circle, owner, members };
+  const o = toHex(owner), lists = [], changes = [];
   for (const p of await postsOf(circle)) {
-    const by = toHex(p.author);
-    if (p.kind === LIST && by === o) {
-      const l = parseOwnerList(p.body);
-      if (l) lists.push({ ...l, id: p.id, parent: p.parent, link: p.link });
-    } else if (p.kind === ACCEPT) {
-      const k = await parseKnock(p.body);
-      if (k && equal(k.circle, circle)) accepts.push({ by, post: toHex(p.id), k, joiner: toHex(k.joiner), knock: toHex(k.id) });
-    } else if (p.kind === KICK) {
-      const k = parseKick(p.body);
-      if (k) kicks.push({ by, target: toHex(k.target), knocks: new Set(k.knocks.map(toHex)), keep: new Set(k.keep.map(toHex)) });
-    } else if (p.kind === BAN) {
-      const b = parseKick(p.body);
-      if (b) bans.push({ by, target: toHex(b.target), knocks: new Set(b.knocks.map(toHex)), keep: new Set(b.keep.map(toHex)), link: toHex(p.link) });
-    } else if (p.kind === UNBAN) {
-      let knocks = [];
-      try { if (p.body && p.body.length) knocks = ids(new Reader(p.body)); } catch {}
-      unbans.push({ by, ban: toHex(p.parent.author) + toHex(p.parent.id), knocks: new Set(knocks.map(toHex)) });
-    }
+    const c = { id: toHex(p.id), by: toHex(p.author), kind: p.kind };
+    if (c.by !== o && (p.kind === LIST || p.kind >= MAKE)) continue;
+    const says = p.kind === LIST ? parseOwnerList(p.body)
+      : await parseChange(circle, p.kind, p.body);
+    if (says) (p.kind === LIST ? lists : changes).push({ ...p, ...c, ...says });
   }
-  const list = state.lists = Threadstore.newest(lists);
-  state.secret = list ? list.secret : null;
-  state.name = list ? list.name : "";
-  state.named = list ? list.admins.map(toHex) : [];
-  // Only knocks their joiners signed count.
-  const valid = [];
-  for (const a of accepts) if (await knockValid(a.k)) { valid.push(a); state.knocks.set(a.knock, a.joiner); }
-  const byAuthor = new Map();
-  for (const a of valid) (byAuthor.get(a.by) ?? byAuthor.set(a.by, []).get(a.by)).push(a);
-
-  /** Who is in, with ranks `rank(id hex)`: the owner, then whoever has a knock of their own
-   *  accepted by someone in (or by someone removed, if the removal kept that accept), not
-   *  named by a kick or ban that counts, and not banned. A kick or ban counts when its author
-   *  ranks above its target, and a kick of its own author, a leave, unless the owner's; an
-   *  unban, when it lifts a ban that counts and is the ban's own author's or a higher rank's.
-   *  A ban lifted still voids the knocks it named, and the unban
-   *  those it names, so the one banned is out until a new knock is accepted. */
-  const evaluate = (rank) => {
-    const leaves = kicks.filter((k) => k.by === k.target && k.by !== o);
-    const kicking = [...kicks, ...bans].filter((k) => rank(k.by) > rank(k.target));
-    kicking.push(...leaves);
-    const banning = new Map(); // the bans that count, by the link an unban names
-    for (const b of bans) if (rank(b.by) > rank(b.target)) banning.set(b.link, b);
-    const lifts = (u, b = banning.get(u.ban)) => b && (u.by === b.by || rank(u.by) > rank(b.by));
-    const unbanning = unbans.filter((u) => lifts(u));
-    for (const u of unbanning) banning.delete(u.ban);
-    const kicked = new Set([...kicking, ...unbanning].flatMap((k) => [...k.knocks]));
-    const banned = new Map([...banning.values()].map((b) => [b.target, b.link]));
-    const kept = new Set([...kicking, ...banning.values()].flatMap((r) => [...r.keep].map((id) => r.target + id)));
-    // From the owner and the kept accepts' joiners, along the accepts of whoever is let in:
-    // each accept is looked at once, however long a chain of them.
-    const open = (a) => !banned.has(a.joiner) && !kicked.has(a.knock);
-    const todo = [o, ...valid.filter((a) => open(a) && kept.has(a.by + a.post)).map((a) => a.joiner)];
-    const inn = new Set();
-    for (let x; (x = todo.pop()) !== undefined;) {
-      if (inn.has(x)) continue;
-      inn.add(x);
-      for (const a of byAuthor.get(x) ?? []) if (open(a)) todo.push(a.joiner);
-    }
-    return { inn, kicked, banned };
-  };
-  // Admins first, by the owner's own kicks and bans alone, so whether one is an admin never
-  // hangs on another admin. An admin the owner names must be in by a knock of its own.
-  const first = evaluate((x) => (x === o ? OWNER : 0));
-  for (const a of state.named) if (first.inn.has(a)) state.admins.add(a);
-  const rank = (x) => (x === o ? OWNER : state.admins.has(x) ? ADMIN : 0);
-  const { inn, kicked, banned } = evaluate(rank);
-  state.kicked = kicked;
-  state.banned = banned;
-  state.rank = rank;
-  const put = (x, role) => { if (!excluded.has(x)) state.members.set(x, { id: fromHex(x), role }); };
-  put(o, "owner");
-  for (const a of state.admins) put(a, "admin");
-  for (const x of inn) if (!state.members.has(x)) put(x, "member");
+  // The owner's newest list names the circle: each names the one it takes the place of.
+  const list = Threadstore.newest(lists), judged = judge(o, changes);
+  const { rank, is, counts } = judged;
+  for (const x of new Set([o, ...changes.map((c) => c.about)])) {
+    if (is(x) !== "in" || excluded.has(x)) continue;
+    members.set(x, { id: fromHex(x), role: ["member", "admin", "owner"][rank(x)] });
+  }
+  const state = { circle, owner, name: list?.name ?? "", secret: list?.secret ?? null, list,
+    members, used: new Set([...counts].map((c) => c.knock)), ...judged };
   // Where something changed meanwhile, this may be from before it.
   if (at === version) memo.set(h, state);
   return state;
@@ -489,8 +535,12 @@ async function heldKnocks(h, state) {
   const out = [];
   for (const key of await fs.list(`k.${h}.`)) {
     const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
-    if (!k || state.members.has(toHex(k.joiner)) || state.kicked.has(toHex(k.id)) ||
-      !(await proven(k, state)) || !(await knockValid(k, from, true))) { await fs.delete(key); continue; }
+    if (!k || state.members.has(toHex(k.joiner)) ||
+      state.used.has(toHex(k.id)) || !(await proven(k, state)) ||
+      !(await knockValid(k, from, true))) {
+      await fs.delete(key);
+      continue;
+    }
     out.push({ from, k });
   }
   return out;
@@ -561,7 +611,7 @@ async function tell(circle, also = []) {
 
 async function createCircle(name) {
   const me = await store.names.self();
-  const body = ownerListBody(name, [], await newSecret());
+  const body = ownerListBody(name, await newSecret());
   const { context: circle } = await store.create({ kind: LIST, body });
   circles.set(toHex(circle), me.id.slice());
   await fs.put("c." + toHex(circle), me.id);
@@ -601,74 +651,62 @@ async function accept(circle, knockId) {
   if (!k || !(await proven(k, state)) || !(await knockValid(k, from, true))) {
     throw new Error("circles: that request does not check");
   }
-  if (state.banned.has(toHex(k.joiner))) throw new Error("circles: that id is banned; an admin or the owner lifts the ban first");
-  if (!state.members.has(toHex(k.joiner))) await write(circle, [{ kind: ACCEPT, body: k.bytes }], [from]);
+  const joiner = toHex(k.joiner), is = state.is(joiner);
+  if (is === "banned") throw new Error("circles: that id is banned; lift the ban first");
+  const body = concat([k.bytes, ...state.tips(joiner).map((c) => fromHex(c.id))]);
+  if (is !== "in") await write(circle, [{ kind: ACCEPT, body }], [from]);
   await fs.delete(`k.${toHex(circle)}.${knockId}`);
 }
 
-/** The knocks of `target` (id hex) accepted here. */
-const knocksOf = (state, target) =>
-  [...state.knocks].filter(([, joiner]) => joiner === target).map(([id]) => fromHex(id));
-const kickBody = (target, knocks, keep) =>
-  concat([fromHex(target), idList(knocks), idList(keep)]);
+/** A change about `target` (id hex), but for an accept, after all there is about it. A removal
+ *  keeps whom it let in. */
+function change(state, kind, target) {
+  const own = (c) => kind <= BAN && c.kind === ACCEPT && c.by === target;
+  const list = (all) => idList(all.map((c) => fromHex(c.id)));
+  const names = list(state.tips(target)), keep = list([...state.counts].filter(own));
+  return { kind, body: concat([fromHex(target), names, keep]) };
+}
+/** Whoever is out by the word of `admin`, put out by the owner's, who is about to unmake it. */
+function takenOver(state, admin) {
+  const by = (c) => c.by === admin && c.about !== admin && c.kind !== ACCEPT;
+  const out = [...state.counts].filter((c) => by(c) && state.ends(c.about).includes(c));
+  return [...new Set(out.map((c) => c.about))].map((x) =>
+    change(state, state.is(x) === "banned" ? BAN : KICK, x));
+}
 
 /** Kick or ban `target` (id hex): only from a rank above its own, or a plain member kicking
- *  itself to leave. Both name every knock of the target's accepted here, and keep the
- *  target's own accepts, so whom it let in stays. */
-async function remove(circle, target, ban) {
+ *  itself to leave. An admin is unmade by it too. */
+async function remove(circle, target, kind) {
   const state = await circleState(circle);
   const { me, rank } = await standing(state);
-  const leave = target === me;
-  if (leave && (ban || rank !== 0)) throw new Error("circles: only a plain member leaves");
+  const leave = target === me, admin = state.rank(target) === ADMIN;
+  if (leave && (kind === BAN || rank !== 0)) throw new Error("circles: only a plain member leaves");
   if (!leave && rank <= state.rank(target)) throw new Error("circles: only an admin removes a member, and only the owner an admin");
-  if (ban && state.banned.has(target)) throw new Error("circles: banned already");
-  const keep = [];
-  for (const p of await store.posts(fromHex(target), circle)) if (p.kind === ACCEPT) keep.push(p.id);
-  const body = kickBody(target, knocksOf(state, target), keep);
-  await write(circle, [{ kind: ban ? BAN : KICK, body }]);
+  if (state.is(target) === "banned") throw new Error("circles: banned already");
+  await write(circle, [...(admin ? takenOver(state, target) : []), change(state, kind, target)]);
 }
 
+/** Lift a ban, by a kick after it: whoever was banned still has to ask. */
 async function unban(circle, target) {
-  const state = await circleState(circle);
-  const link = state.banned.get(target);
-  if (!link) throw new Error("circles: that id is not banned");
+  const state = await circleState(circle), bans = state.ends(target).filter((c) => c.kind === BAN);
+  if (!bans.length) throw new Error("circles: that id is not banned");
   const { me, rank } = await standing(state);
-  const by = link.slice(0, 64);
-  if (by !== me && rank <= state.rank(by)) throw new Error("circles: a ban is lifted by its author or the owner");
-  // It voids every knock of the target's held here, as Matrix's unban leaves the user out: a
-  // knock accepted while the ban stood, which the ban could not name, does not let them in.
-  const body = idList(knocksOf(state, target));
-  await write(circle, [{ kind: UNBAN, parent: fromHex(link), body }]);
+  if (rank !== OWNER && !bans.some((c) => c.by === me)) throw new Error("circles: a ban is lifted by its author or the owner");
+  await write(circle, [change(state, KICK, target)]);
 }
 
-/** The owner's whole list again, with one change: a new code, or an admin named or not. An
- *  admin named must be a member; whom one unnamed put out stays out, since the owner makes its
- *  kicks and bans again as its own. */
-async function ownerEdit(circle, change) {
-  const state = await circleState(circle);
-  const { me } = await standing(state);
+/** The owner makes a new code, or makes the member `id` an admin, or unmakes it. */
+async function ownerEdit(circle, { op, id, on }) {
+  const state = await circleState(circle), { me } = await standing(state);
   if (me !== toHex(state.owner)) throw new Error("circles: only the owner makes a new code or an admin");
-  let admins = state.named.slice(), secret = state.secret;
-  const items = [];
-  if (change.op === "code") secret = await newSecret();
-  else if (change.on) {
-    if (!state.members.has(change.id) || change.id === me) throw new Error("circles: only a member is made an admin");
-    if (!admins.includes(change.id)) admins.push(change.id);
-  } else {
-    admins = admins.filter((a) => a !== change.id);
-    // A ban it lifted is a kick now, with the knocks its unban voided: they still have to ask.
-    const bans = new Set(state.banned.values());
-    for (const p of (await postsOf(circle)).filter((p) => toHex(p.author) === change.id)) {
-      const k = (p.kind === KICK || p.kind === BAN) && parseKick(p.body);
-      const target = k && toHex(k.target);
-      if (!k || state.rank(target) !== 0) continue;
-      const voided = knocksOf(state, target).filter((id) => state.kicked.has(toHex(id)));
-      const body = kickBody(target, [...k.knocks, ...voided], k.keep);
-      items.push({ kind: bans.has(toHex(p.link)) ? BAN : KICK, body });
-    }
+  if (op === "code") {
+    const body = ownerListBody(state.name, await newSecret());
+    return await write(circle, [{ kind: LIST, parent: state.list?.link, body }]);
   }
-  items.unshift({ kind: LIST, parent: state.lists ? state.lists.link : undefined, body: ownerListBody(state.name, admins.map(fromHex), secret) });
-  await write(circle, items);
+  if (!state.members.has(id) || id === me) throw new Error("circles: only a member is made an admin");
+  if (on === (state.rank(id) === ADMIN)) return;
+  await write(circle, on ? [change(state, MAKE, id)]
+    : [...takenOver(state, id), change(state, UNMAKE, id)]);
 }
 
 // ---- the view ------------------------------------------------------------------------------
@@ -688,16 +726,17 @@ async function snapshot() {
     const requests = [];
     if (rank >= 0) {
       for (const { from, k } of await heldKnocks(h, state)) {
-        requests.push({ knock: toHex(k.id), id: toHex(k.joiner), key: toHex(from), banned: state.banned.has(toHex(k.joiner)) });
+        requests.push({ knock: toHex(k.id), id: toHex(k.joiner), key: toHex(from), banned: state.is(toHex(k.joiner)) === "banned" });
       }
     }
     out.circles.push({
       id: h, owner: toHex(state.owner), name: state.name, rank, in: rank >= 0,
       code: state.secret ? h + toHex(state.secret) : null,
-      banned: state.banned.has(mine), waiting: !!(await waiting(h)),
+      banned: state.is(mine) === "banned", waiting: !!(await waiting(h)),
       members: members.map(({ id, role, keys, retired }) =>
         ({ id: toHex(id), role, rank: state.rank(toHex(id)), keys, retired })),
-      bans: [...state.banned].map(([id, link]) => ({ id, by: link.slice(0, 64) })),
+      bans: [...state.counts].filter((c) => c.kind === BAN && state.ends(c.about).includes(c))
+        .map((c) => ({ id: c.about, by: c.by })),
       requests,
     });
   }
@@ -732,7 +771,7 @@ async function act(ask) {
   } else if (ask.op === "accept") await accept(await known(), String(ask.knock));
   else if (ask.op === "code") await ownerEdit(await known(), { op: "code" });
   else if (ask.op === "kick" || ask.op === "ban") {
-    await remove(await known(), who(), ask.op === "ban");
+    await remove(await known(), who(), ask.op === "ban" ? BAN : KICK);
   } else if (ask.op === "unban") await unban(await known(), who());
   else if (ask.op === "admin") {
     await ownerEdit(await known(), { op: "admin", id: who(), on: !!ask.on });

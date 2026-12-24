@@ -55,9 +55,9 @@ in a room, and type the code under **Your devices** on the other, with a name fo
 write as you, at the same time if you like, and peers see one person. The names are public.
 
 - **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added
-  it, or on your first one. It can post no more, and all it posted stays. For the first device
-  you need the phrase: press **Use the phrase** on any of the others, say that it is
-  **retired**, and press **Only change the devices**.
+  it, or on any beside or above that one, such as your first. It can post no more, and all it
+  posted stays. For the first device you need the phrase: press **Use the phrase** on any of the
+  others, say that it is **retired**, and press **Only change the devices**.
 - **If a thief had it,** they may have added devices, or retired some. As you press **Retire**
   it lists what the device did: press **Cut from here** at the first that was not you, and that
   and all after it is undone.
@@ -199,7 +199,7 @@ THREADSTORE.md, and Persona's in PERSONA.md.
 | --- | --- |
 | Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `standing`, `mine`, `found`, `cuts`, `say`, `expired`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32]`, the persona this node is to be a device of; kept by the shell with the seed and handed back at the `boot` op. |
-| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
+| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[4][name len u8][name][secret 16]`; the circle's code is its id and that secret. Accept (1): `[knock][change ids]`. Kick (2), ban (3), and the owner's making (4) and unmaking (5) an admin: `[target 32][n u16][change ids][m u16][the target's accept post ids]`. The change ids are what it comes after about the same person. |
 | Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
 | Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
 

@@ -363,19 +363,30 @@ test("a tree that counts no more is deleted after its time, and not one that cou
   const patch = ["const KEEP = 30 * 24 * 3600 * 1000;", "const KEEP = 50;"];
   const soon = await appBundle("persona", { patch });
   const root = await rootOf(34), laptop = await nodeOf("laptop", await bootFrom(root));
-  const { id } = laptop.boot, phone = await nodeOf("phone", deviceOf(id));
+  const { id } = laptop.boot, [phone, tablet, theirs] = await Promise.all(
+    ["phone", "tablet", "theirs"].map((name) => nodeOf(name, deviceOf(id))));
   const [bob, later] = [await nodeOf("bob", null, soon), await nodeOf("later")];
-  await meet(laptop, phone, bob, later);
-  await add(laptop, phone, "phone");
-  await added(phone);
+  await meet(laptop, phone, tablet, theirs, bob, later);
+  for (const [n, name] of [[phone, "phone"], [tablet, "tablet"]]) {
+    await add(laptop, n, name);
+    await added(n);
+  }
   const { ref } = await device(laptop, "phone"), room = [hex(id), "aa", ref];
   await act(laptop, { op: "retire", ref });
   const old = (n) => ask(n, { op: "expired", trees: [room] });
   const counts = async (n) =>
     (await ask(n, { op: "standing", groups: [[hex(id), "aa", [ref]]] }))[0].length > 0;
   assert.deepEqual([await counts(bob), await old(bob)], [true, [false]]);
-  // The phone, stolen, is taken over in a room: its tree there counts no more.
-  await ask(laptop, { op: "say", ends: [{ ref, context: "aa", top: null }] });
+  // That is not for a device beside the phone to say: a thief on the tablet changes nothing.
+  const clear = (n) => ask(n, { op: "say", ends: [{ ref, context: "aa", top: null }] });
+  await clear(tablet);
+  await setProfile(tablet, "ann");
+  for (const n of [bob, later, laptop]) await named(n, laptop, "ann");
+  assert.deepEqual([await counts(bob), await old(bob)], [true, [false]]);
+  // The phone is taken over in a room: its tree there counts no more.
+  await add(laptop, theirs, "", ref);
+  await added(theirs);
+  await clear(theirs);
   for (const n of [bob, later]) await until(async () => !(await counts(n)), 8000, `${n.name} hears`);
   for (const n of [bob, later]) assert.deepEqual(await old(n), [false], "not at once");
   await new Promise((r) => setTimeout(r, 60));

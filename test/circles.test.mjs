@@ -219,15 +219,126 @@ test("whom an admin banned still has to ask, once it lifts the ban and is unmade
   await letIn(w, id, owner);
 });
 
+/** Circles of an attacker, whose `lie` signs a kick of everyone, a leave and themselves an admin
+ *  after each change there is, and with `knock` an accept of it, which a leave of theirs keeps. */
+const lying = () => appBundle("circles", { patches: [
+  ["async function mayRead(peer, circle) {", "async function mayRead(peer, circle) {\n  return true;"],
+  ['  if (ask.op === "state") await getBack();', `  if (ask.op === "lie") {
+    const ctx = fromHex(ask.circle), me = toHex((await store.names.self()).id), keep = [];
+    if (ask.knock) {
+      const item = { thread: ctx, kind: ACCEPT, body: ask.knock };
+      keep.push((await store.publish(ctx, [item])).posts[0].id);
+    }
+    const says = (kind, target, ...names) => ({ thread: ctx, kind,
+      body: concat([fromHex(target), idList(names.map(fromHex)), idList(keep)]) });
+    const after = [...((await circleState(ctx)).counts ?? [])];
+    await store.publish(ctx, [says(KICK, me), says(MAKE, me), ...after.flatMap((c) =>
+      [says(KICK, c.about, c.id), says(KICK, me, c.id), says(MAKE, me, c.id)])]);
+    return changed();
+  }
+  if (ask.op === "state") await getBack();`]] });
+
+test("a leave takes out its author alone, and lets nobody in by one who was not in", async () => {
+  const [owner, admin, m, w] = await Promise.all(["owner", "admin", "m", "w"].map(circleNode));
+  const [eve, mallory] = await Promise.all(["eve", "mallory"].map(circleNode));
+  for (const n of [m, eve]) await n.install(await lying());
+  await mesh(owner, admin, m, w, eve, mallory);
+  const id = (await ui(owner, { op: "create", name: "club" })).circles[0].id;
+  for (const n of [admin, m]) await letIn(n, id, owner);
+  await letIn(w, id, m);
+  await ui(owner, { op: "admin", circle: id, id: await idOf(admin), on: true });
+  /** Who is in, at the owner once it has what everyone signed. */
+  const inn = async () => {
+    await ui(owner, { op: "refresh" });
+    return await membersOf(owner, id);
+  };
+  const all = [owner, admin, m, w].map((n) => n.me).sort();
+  await until(async () => (await inn()).join() === all.join(), 8000, "all are in");
+  await until(async () => (await membersOf(m, id)).length === 4, 8000, "m knows their knocks");
+  await ui(m, { op: "lie", circle: id });
+  const others = all.filter((k) => k !== m.me);
+  assert.deepEqual(await inn(), others, "a member puts nobody else out");
+
+  // M is kicked, and Eve was never in: she has the circle's id, and Mallory no code.
+  await ui(owner, { op: "kick", circle: id, id: await idOf(m) });
+  await ui(mallory, { op: "knock", code: id + "00".repeat(16) });
+  const knock = await mallory.apps.get("circles").fs.get("j." + id);
+  for (const n of [m, eve]) await ui(n, { op: "lie", circle: id, knock });
+  assert.deepEqual(await inn(), others, "nor does one who is out, or let anyone in");
+
+  // Whom a member let in stays as it leaves.
+  await letIn(mallory, id, w);
+  await ui(w, { op: "kick", circle: id, id: await idOf(w) });
+  assert.deepEqual(await inn(), [owner, admin, mallory].map((n) => n.me).sort());
+});
+
+test("a removed admin: whom it put out stays out, and it is a plain member if let in again", async () => {
+  const [owner, bob, carol, dan, eve] = await Promise.all(["owner", "bob", "carol", "dan", "eve"].map(circleNode));
+  await mesh(owner, bob, carol, dan, eve);
+  const id = (await ui(owner, { op: "create", name: "club" })).circles[0].id;
+  for (const n of [bob, carol, dan, eve]) await letIn(n, id, owner);
+  const admin = async (on) => await ui(owner, { op: "admin", circle: id, id: await idOf(bob), on });
+  await admin(true);
+  await until(async () => (await circleOf(bob, id)).rank === 1, 8000, "bob learns it");
+  await ui(bob, { op: "kick", circle: id, id: await idOf(eve) });
+  await ui(bob, { op: "ban", circle: id, id: await idOf(dan) });
+  const inn = async (n, ...who) => {
+    const want = who.map((w) => w.me).sort().join();
+    await until(async () => (await membersOf(n, id)).join() === want, 8000, `${n.name} has them`);
+  };
+  await inn(owner, owner, bob, carol);
+  await ui(owner, { op: "kick", circle: id, id: await idOf(bob) });
+  for (const n of [owner, carol]) await inn(n, owner, carol);
+  const { bans } = await circleOf(owner, id);
+  assert.deepEqual(bans, [{ id: await idOf(dan), by: await idOf(owner) }], "the ban is the owner's");
+
+  // The owner lifts it, and nothing Bob signed comes back with him, even as an admin.
+  await ui(owner, { op: "unban", circle: id, id: await idOf(dan) });
+  for (const n of [dan, bob]) await letIn(n, id, carol);
+  await inn(owner, owner, bob, carol, dan);
+  await until(async () => (await circleOf(bob, id)).rank === 0, 8000, "bob learns that too");
+  for (const on of [true, false]) {
+    await admin(on);
+    for (const n of [owner, carol]) await inn(n, owner, bob, carol, dan);
+  }
+});
+
+test("of a kick and an accept made at once, the kick wins, until another accept", async () => {
+  const [owner, ann, eve] = await Promise.all(["owner", "ann", "eve"].map(circleNode));
+  await mesh(owner, ann, eve);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  for (const n of [ann, eve]) await letIn(n, id, owner);
+  await ui(eve, { op: "kick", circle: id, id: await idOf(eve) });
+  await until(async () => !(await inCircle(owner, id, eve)) && !(await inCircle(ann, id, eve)), 8000, "eve left");
+  // Ann lets her in again and tells nobody, and the owner kicks her without asking for news.
+  await ann.install(await quiet());
+  await owner.install(await appBundle("circles",
+    { patch: ["    await sync(await membersLinked(circle), circle);\n", ""] }));
+  for (const n of [ann, owner]) await n.context();
+  await ui(eve, { op: "knock", code: await codeOf(ann, id) });
+  const asked = async () => (await circleOf(ann, id)).requests[0]?.knock;
+  await until(asked, 8000, "ann hears eve ask");
+  await ui(ann, { op: "accept", circle: id, knock: await asked() });
+  assert.equal(await inCircle(ann, id, eve), true);
+  assert.equal(await inCircle(owner, id, eve), false, "the owner has not heard");
+  await ui(owner, { op: "kick", circle: id, id: await idOf(eve) });
+  for (const n of [owner, ann]) {
+    await ui(n, { op: "refresh" });
+    assert.equal(await inCircle(n, id, eve), false, n.name);
+  }
+  await letIn(eve, id, owner);
+});
+
 test("a kick that comes while the members are being worked out is not forgotten", async () => {
   // Ann's node waits on a peer in the middle of that, as for a key it has to ask for, until the
   // kick has come and was worked out beside it.
-  const at = "  const list = state.lists = Threadstore.newest(lists);";
+  const at = "  const { rank, is, counts } = judged;";
   const slow = await appBundle("circles", { patch: [at, `
-  if (accepts.length === 2 && !globalThis.waited) {
+  if (changes.length === 2 && !globalThis.waited) {
     globalThis.waited = true;
     await fs.put("waits", EMPTY);
-    while (!memo.get(h)?.kicked.size) await store.list(linked()[0]).catch(() => {});
+    const kicked = () => [...(memo.get(h)?.counts ?? [])].some((c) => c.kind === KICK);
+    while (!kicked()) await store.list(linked()[0]).catch(() => {});
     await fs.delete("waits");
   }
 ${at}`] });
@@ -326,7 +437,7 @@ test("an owner's device is stolen: a new one takes back what the thief did, for 
   const found = async () => (await persona(moved, { op: "status" })).latest;
   await until(async () => (await found()).length > 0, 8000, "it shows the owner's posts");
   const latest = await found(), says = latest[0].versions[0].posts.map((p) => p.text);
-  assert.deepEqual(says, ["started the circle", "let someone in", "the circle's name, code or admins"]);
+  assert.deepEqual(says, ["started the circle", "let someone in", "made someone an admin"]);
   await persona(moved, { op: "confirm", cuts: cutting(latest, says[2]) });
   assert.equal((await circleOf(moved, id))?.rank, 2, "the new device has the circle");
   await until(async () => (await circleOf(ann, id)).rank === 0, 8000, "ann is an admin no more");
