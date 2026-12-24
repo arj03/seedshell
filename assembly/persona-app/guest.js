@@ -1,7 +1,7 @@
 // Persona's guest: names that outlive keys (PERSONA.md, which has the formats, frames and
 // calls). A persona is the hash of its top key, and posts about keys say which others it has:
-// a key adds another, retires it, or puts a new one in its place. They are threadstore posts,
-// with the persona's nick and picture beside them, and sync as any are. This keeps them, works
+// a key adds another, or retires it. They are threadstore posts, with the persona's nick and
+// picture beside them, and sync as any are. This keeps them, works
 // out which keys count, signs this node's own, and answers other apps which key an id had and
 // which id a peer key belongs to (onApp).
 //
@@ -19,7 +19,7 @@ const DOMAIN_DEVICE = utf8Encode("persona-device-v2\0");
 const DOMAIN_END = utf8Encode("persona-end-v1\0");
 /** The threadstore context of a persona's posts about itself, and their kinds. */
 const ABOUT = utf8Encode("persona");
-const PROFILE = 0, DEVICE = 1, ENDS = 2;
+const PROFILE = 0, DEVICE = 1, ENDS = 2, RETIRE = 3;
 /** A `ref`, 16 hex digits, names a key: a device's is the start of the id of the post that
  *  added it, with the top bit set, so the first is 8 or more. The top key's name its trees: the
  *  number of each and 4 random bytes, and OWN where the top key is a node's own. */
@@ -28,28 +28,31 @@ const isDevice = (ref) => ref >= "8";
 /** The number of the tree that closes a persona: no other comes after it. */
 const CLOSING = 0x7fffffff;
 const numberOf = (ref) => parseInt(ref.slice(0, 8), 16);
+/** How long a tree is kept that counts no more, in ms. */
+const KEEP = 30 * 24 * 3600 * 1000;
 /** The most keys a persona has, retired ones too. */
 const MAX_KEYS = 64;
 /** A nick's most characters, and a picture's most bytes: a small JPEG, as the view makes it. */
 const MAX_NICK = 32, MAX_PICTURE = 16 * 1024;
 
 // ---- what this node knows -------------------------------------------------------------------
-//   kept   what the user confirmed under this node's key, in JSON: `said`, below
+//   cuts   what the user answered under this node's key, in JSON: `said`, below
+//   gone.  since when a tree some app keeps counts no more (`expired`)
 // and threadstore's (t., d.) and blobstore's (x., xc., xu.) for the posts and top keys.
 
 // persona id hex -> { id, top: its top key, tree: the ref of the top key's tree that counts, or
-// null, and what the posts say (`judge`): places, keys, ends, endPosts }
+// null, and what the posts say (`judge`): keys, ends }
 const personas = new Map();
 let named = new Map();        // peer key hex -> [{ id, own, live }], the personas that have it
 // Moves whenever the keys of a persona do. It starts anywhere, so that an app holding the count
 // from before this one restarted does not meet it again.
 let version = Math.floor(Math.random() * 0x100000000);
 let self = null;              // the persona this node is, or is to be a device of
-// What the user answered, or null: { by, lost, kept }, `by` this node's key, `lost` the
-// context's as they did, and `kept` by "<app>.<context>": { ids, trees }, the posts they kept
-// and the trees they were shown.
+// What the user answered, or null: { by, lost, cuts }, `by` this node's key, `lost` the
+// context's as they did, and `cuts` by "<app>.<context>" and ref, as
+// guest-lib/persona-restore.js has them.
 let said = null;
-// What waits for the user's answer in each app, as threadstore/restore.js asks it.
+// What each app has of retired keys, and of this one while held, as persona-restore.js says it.
 const latest = new Map();
 let myKey = null;
 let ready = null;
@@ -62,20 +65,22 @@ const refOf = (id) => toHex(concat([[id[0] | 0x80], id.subarray(1, 8)]));
 function load() {
   ready ??= (async () => {
     myKey = await host.call("identity/hybrid-key", EMPTY);
-    const kept = await fs.get("kept");
-    if (kept) said = fromJson(kept);
+    const cuts = await fs.get("cuts");
+    if (cuts) said = fromJson(cuts);
     if (said?.by !== toHex(myKey.subarray(0, ED))) said = null;
     for (const id of await store.authors(ABOUT)) await walk(id);
   })();
   return ready;
 }
 
-// ---- posts about keys -----------------------------------------------------------------------
-// A post of kind DEVICE is about the key of the post it names as its parent, whose place it
-// takes, or adds one where it names none. Its body: [by 8][n u8][name, UTF-8][request, or
-// nothing to retire a key], `by` the ref of the key that answers for one added. A request is a
-// key's own word that it is to be a device of the persona, so nobody adds a key whose holder did
-// not ask: [persona id 32][node key 1984], and the key's signature of those.
+// ---- posts about keys
+// ----------------------------------------------------------------------- A post of kind
+// DEVICE adds a key: [over 8][n u8][name, UTF-8][request], `over` the ref of one it takes over
+// from, or zeros. A request is a key's own word that it is to be a device of the persona, so
+// nobody adds a key whose holder did not ask: [persona id 32][node key 1984], and the key's
+// signature of those. One of kind RETIRE says that a key signs no more, and how much of its
+// tree here counts: [ref 8][count u32][top 32][last 32], `last` the top of all there is of it,
+// by which who has none of it takes it.
 
 const REQUEST = 32 + KEY;
 const requestBody = (id) => concat([DOMAIN_DEVICE, id, myKey]);
@@ -89,21 +94,21 @@ async function requested(id, raw) {
 }
 const nameText = (name) =>
   [...String(name ?? "").trim()].slice(0, MAX_NICK).join("") || "device";
-function deviceBody(by, name = "", request = EMPTY) {
+function deviceBody(over, name, request) {
   const n = utf8Encode(name);
-  return concat([fromHex(by), u8(n.length), n, request]);
+  return concat([fromHex(over ?? OWN), u8(n.length), n, request]);
 }
 
 const read = new Map();       // persona id and body hash, hex -> what that says there, checked
-/** What `body`, by its `hash`, says of a key of `id`: { by, name, key }, `key` null where it
+/** What `body`, by its `hash`, says of a key of `id`: { over, name, key }, `key` null where it
  *  names none that counts. */
 async function readDevice(id, hash, body) {
   const h = toHex(id) + toHex(hash);
   if (!read.has(h)) {
-    const says = { by: null, name: "", key: null };
+    const says = { over: null, name: "", key: null };
     try {
       const r = new Reader(body);
-      says.by = toHex(r.bytes(8));
+      says.over = toHex(r.bytes(8));
       says.name = nameText(utf8Decode(r.bytes(r.u8())));
       says.key = await requested(id, r.rest());
     } catch {}
@@ -112,73 +117,64 @@ async function readDevice(id, hash, body) {
   return read.get(h);
 }
 
-/** The posts about `id`'s keys held here, each with what its body says; one that takes a place
- *  and whose body is not here yet names no key. */
+/** The posts of persona `id` about itself that count, each tree's in the order they were signed:
+ *  of a retired key, those up to where it was retired. */
+async function about(id) {
+  const out = [], keys = personaOf(id)?.keys;
+  for (const h of await store.heads(ABOUT, id)) {
+    const end = keys?.get(h.ref)?.end, { posts } = await store.signedPosts(h);
+    const leads = !end || h.end < end.count || (await store.topAt(h, end.count)) === end.top;
+    const counts = (p) => leads && (!end || p.count <= end.count);
+    out.push(...posts.filter(counts).map((p) => ({ ...p, id: fromHex(p.id) })));
+  }
+  return out;
+}
+/** What those say of keys, by the ref of who signs it, OWN for the top key. */
 async function aboutKeys(id) {
-  const out = [];
-  for (const p of await store.posts(id, ABOUT)) {
-    if (p.kind === PROFILE) continue;
-    const body = await blobs.get(ABOUT, p.bodyHash);
-    if (p.kind === ENDS && body) out.push({ ...p, body });
-    if (p.kind !== DEVICE) continue;
-    const says = body ? await readDevice(id, p.bodyHash, body) : { key: null };
-    const over = zero(p.parent.id) ? null : refOf(p.parent.id);
-    out.push({ ...p, ...says, over, signer: isDevice(p.ref) ? p.ref : OWN, ref: refOf(p.id) });
+  const out = new Map();
+  for (const p of await about(id)) {
+    const body = p.kind === PROFILE ? null : await blobs.get(ABOUT, p.bodyHash);
+    if (!body) continue;
+    const by = isDevice(p.ref) ? p.ref : OWN, says = { kind: p.kind, body, ref: refOf(p.id) };
+    if (p.kind === DEVICE) Object.assign(says, await readDevice(id, p.bodyHash, body));
+    out.set(by, [...(out.get(by) ?? []), says]);
   }
   return out;
 }
 
-/** What `posts` (`aboutKeys`) say of a persona whose top key's tree is `tree` (PERSONA.md, Which
- *  keys count), from the top down, so that a key is believed only once it counts itself:
- *    places     each place there is, { keys, end, above }: the keys that have held it, in order;
- *               the post that retired the last, or null; and the keys that answer for it, the
- *               highest first, OWN for the top key
- *    keys       each key by its ref, { ref, key, name, place, at, live, link }, `at` its number
- *               in its place
- *    ends       how far retired keys go (`endOf`), as keys in use say, and `endPosts`, theirs */
-function judge(tree, posts) {
-  const about = new Map(), places = [], keys = new Map();
-  for (const p of posts.filter((x) => x.kind === DEVICE)) {
-    const same = about.get(p.ref) ?? { ...p, signers: new Set() };
-    same.signers.add(p.signer);
-    about.set(p.ref, same);
-  }
-  const all = [...about.values()], live = new Set(tree ? [OWN] : []);
-  let level = tree ? [{ refs: [OWN], above: [OWN] }] : [];
-  while (level.length) {
-    const next = [];
-    for (const { refs, above } of level) {
-      const isSaid = (p) => above.some((s) => p.signers.has(s));
-      const adds = (p) => !p.over && p.key && refs.includes(p.by) && isSaid(p);
-      for (const first of all.filter(adds)) {
-        const place = { keys: [], end: null, above };
-        for (let k = first; k;) {
-          place.keys.push(k);
-          const over = all.filter((p) => p.over === k.ref && isSaid(p));
-          const takers = above.map((s) => over.filter((p) => p.key && p.signers.has(s)).at(-1));
-          k = takers.find(Boolean);
-          if (!k) place.end = over[0] ?? null;
-        }
-        if (keys.size + place.keys.length > MAX_KEYS) continue;
-        places.push(place);
-        const last = place.keys.at(-1), counts = !place.end && numberOf(tree) !== CLOSING;
-        if (counts) live.add(last.ref);
-        for (const [at, { ref, key, name, link }] of place.keys.entries()) {
-          keys.set(ref, { ref, key, name, place, at, live: counts && ref === last.ref, link });
-        }
-        const here = place.keys.map((k) => k.ref);
-        next.push({ refs: here, above: counts ? [...above, last.ref] : above });
+/** What a persona whose top key's tree is `tree` has said of its keys, `said` (`aboutKeys`),
+ *  from the top down (PERSONA.md, Which keys count):
+ *    keys       each key by its ref, { ref, key, name, over, level, live, end }: one more than
+ *               the level of the key that added it; whether it is in use; and how much of its
+ *               tree here counts, { count, top, last }, once it is retired. That is for a key of
+ *               a lower level to say: the lowest counts, and of one key the last word.
+ *    ends       how far retired keys go elsewhere (`endOf`) */
+function judge(tree, said) {
+  const keys = new Map(), ends = new Set(), retired = new Map();
+  const from = tree ? [{ ref: OWN, level: 0 }] : [];
+  for (const k of from) {
+    if (k.ref !== OWN) {
+      if (keys.has(k.ref) || keys.size >= MAX_KEYS) continue;
+      const word = retired.get(k.ref);
+      k.end = word?.level < k.level ? word : null;
+      k.live = !k.end && numberOf(tree) !== CLOSING;
+      keys.set(k.ref, k);
+    }
+    const { level } = k;
+    for (const { kind, body, ref, key, name, over } of said.get(k.ref) ?? []) {
+      if (kind === DEVICE && key) {
+        from.push({ ref, key, name, over, level: level + 1 });
+      } else if (kind === RETIRE && body.length === 76) {
+        const whom = toHex(body.subarray(0, 8)), was = retired.get(whom);
+        const count = readU32(body, 8);
+        const [top, last] = [12, 44].map((at) => toHex(body.subarray(at, at + 32)));
+        if (!was || was.by === k.ref) retired.set(whom, { by: k.ref, level, count, top, last });
+      } else if (kind === ENDS) {
+        for (let i = 0; i < body.length; i += 32) ends.add(toHex(body.subarray(i, i + 32)));
       }
     }
-    level = next;
   }
-  const endPosts = posts.filter((p) =>
-    p.kind === ENDS && live.has(isDevice(p.ref) ? p.ref : OWN));
-  const ends = new Set();
-  for (const { body } of endPosts) {
-    for (let i = 0; i < body.length; i += 32) ends.add(toHex(body.subarray(i, i + 32)));
-  }
-  return { tree, places, keys, ends, endPosts };
+  return { tree, keys, ends };
 }
 
 /** Work out again which keys `id` has, by the posts held. Which trees count goes by the keys, so
@@ -189,10 +185,10 @@ const walk = (id) => (walking = walking.catch(() => {}).then(() => walkNow(id)))
 async function walkNow(id) {
   const top = personaOf(id)?.top ?? (await blobs.get(ABOUT, id));
   if (top?.length !== KEY) return false;
-  const p = personaOf(id) ?? { id: id.slice(), top, ...judge(null, []) };
+  const p = personaOf(id) ?? { id: id.slice(), top, ...judge(null, new Map()) };
   personas.set(toHex(id), p);
-  const mark = () =>
-    JSON.stringify([p.tree, [...p.keys.values()].map((k) => [k.ref, k.live]), [...p.ends]]);
+  const mark = () => JSON.stringify(
+    [p.tree, [...p.keys.values()].map((k) => [k.ref, k.live, k.end]), [...p.ends]]);
   const was = mark();
   for (let before = null; before !== mark();) {
     before = mark();
@@ -228,7 +224,8 @@ function keyOf(id, ref) {
   return k ? { ref: k.ref, key: k.key } : null;
 }
 
-/** What names how far the key `ref` goes in `context`: a hash with the top of its log there. */
+/** What names how far the key `ref` goes in `context`: a hash with the top of its log there, or
+ *  zeros where its tree counts no more. */
 const endOf = async (ref, context, top) =>
   toHex(await sha256([DOMAIN_END, fromHex(ref), u8(context.length), context, top]));
 
@@ -238,19 +235,26 @@ const endOf = async (ref, context, top) =>
 async function admit(id, ref, context = null, top = null) {
   const p = personaOf(id), k = keysOf(p).find((x) => x.ref === ref);
   if (!k) return null;
-  return k.live || (!!top && p.ends.has(await endOf(ref, context, top)));
+  if (k.live || !top) return k.live;
+  if (equal(context, ABOUT)) return k.end?.last === toHex(top);
+  return p.ends.has(await endOf(ref, context, top));
 }
 
-/** Of `id`'s keys `refs`, those that are its still and whose place no other of them took. Of the
- *  top key's trees that is the last. Of a persona not known here nothing can be said. */
-function standing(id, refs) {
-  const p = personaOf(id), last = refs.filter((ref) => !isDevice(ref)).sort().at(-1);
+/** Of `id`'s keys `refs`, those whose trees in `context` count: they are its still, and of one
+ *  retired nobody said that its tree counts no more. Of the top key's trees the last counts.
+ *  Of a persona not known here nothing can be said. */
+async function standing(id, context, refs) {
+  const p = personaOf(id), last = refs.filter((ref) => !isDevice(ref)).sort().at(-1), out = [];
   if (!p) return refs;
-  const took = (a, b) => a && a.place === b.place && a.at > b.at;
-  return refs.filter((ref) => {
+  for (const ref of refs) {
     const k = p.keys.get(ref);
-    return isDevice(ref) ? k && !refs.some((x) => took(p.keys.get(x), k)) : ref === last;
-  });
+    let counts = isDevice(ref) ? !!k : ref === last;
+    if (k && !k.live && !equal(context, ABOUT)) {
+      counts = !p.ends.has(await endOf(ref, context, ZERO32));
+    }
+    if (counts) out.push(ref);
+  }
+  return out;
 }
 
 /** The persona that has this Ed25519 half as a key in use: only when exactly one known here has
@@ -271,33 +275,42 @@ function signer() {
 }
 
 const HELD = "confirm your latest posts in the Persona app first";
-/** What this node answers for, as threadstore/restore.js has it, or null. It may sign nothing
- *  while `held`: its key took the place of an earlier one, or the browser lost posts signed with
- *  it; and the user has not said since that what is here is their latest. */
+/** What this node answers for, as guest-lib/persona-restore.js has it, or null. It may sign
+ *  nothing while `held`: the browser lost posts signed with its key, and the user has not said
+ *  since that what is here is their latest. */
 function mine() {
   const me = signer();
   if (!me) return null;
-  const { id, ref } = me, { keys } = personaOf(id), all = [...keys.values()], k = keys.get(ref);
-  const before = all.filter((x) => x.place === k?.place && x.at < k.at);
-  const held = (before.length > 0 && !said) || context.lost !== (said?.lost ?? 0);
-  const retired = all.filter((x) => !x.live && !before.includes(x)).map((x) => x.ref);
-  return { id, ref, after: before.map((x) => x.ref), held, why: HELD, retired };
-}
-const keptAt = (key) => said?.kept[key] ?? null;
-/** What waits for the user's answer in `app`, but for what they answered as it was said: a tree
- *  they were shown, or while no longer held, any of this key's own. */
-function noteFound(app, questions) {
-  const now = mine(), due = questions.filter(({ context, tree }) => now?.held ||
-    (tree !== now?.ref && !keptAt(`${app}.${context}`)?.trees.includes(tree)));
-  if (due.length) latest.set(app, due);
-  else latest.delete(app);
+  const { id, ref } = me, { keys } = personaOf(id), over = [];
+  const retired = [...keys.values()].filter((k) => !k.live).map((k) => k.ref);
+  for (let k = keys.get(ref); keys.has(k?.over) && !over.includes(k.over); k = keys.get(k.over)) {
+    over.push(k.over);
+  }
+  return { id, ref, held: context.lost !== (said?.lost ?? 0), why: HELD, retired, over };
 }
 
-/** Say how far retired keys of this node's persona go, { ref, context, top } each. */
+/** Of `trees`, [author, context, ref] each, in hex, which have not counted for KEEP, by when
+ *  this was first asked of each since it does not. A thief may be who said that it counts no
+ *  more, so until then nothing is lost. */
+async function expired(trees) {
+  const out = [], since = new Set(await fs.list("gone.")), now = Date.now();
+  for (const [id, ctx, ref] of trees.map((t) => t.map(fromHex))) {
+    const key = `gone.${toHex(await sha256([id, ref, ctx]))}`, noted = since.has(key);
+    const counts = (await standing(id, ctx, [toHex(ref)])).length > 0;
+    const old = !counts && noted && now - fromJson(await fs.get(key)) > KEEP;
+    out.push(old);
+    if (!counts && !noted) await fs.put(key, toJson(now));
+    else if (noted && (counts || old)) await fs.delete(key);
+  }
+  return out;
+}
+
+/** Say how far retired keys of this node's persona go: { ref, context, top } each, `top` null
+ *  for one whose tree counts no more. */
 async function sayEnds(list) {
   const p = personaOf(self), out = [];
   for (const { ref, context, top } of list) {
-    const end = await endOf(ref, fromHex(context), fromHex(top));
+    const end = await endOf(ref, fromHex(context), top ? fromHex(top) : ZERO32);
     if (p.keys.has(ref) && !p.ends.has(end)) out.push(fromHex(end));
   }
   if (out.length) await publish([{ kind: ENDS, body: concat(out) }]);
@@ -339,14 +352,15 @@ const store = Restore.open({
     async admit(id, ref, peer, ctx, top) {
       return isDevice(ref) ? await admit(id, ref, ctx, top) : true;
     },
-    async standing(groups) { return groups.map(([id, refs]) => standing(id, refs)); },
-    async mine() { return mine(); },
-    async kept(ctx) { return keptAt(`${PERSONA}.${ctx}`); },
-    async found(questions) { noteFound(PERSONA, questions); },
-    ends: (list) => sayEnds(list),
+    standing: (groups) =>
+      Promise.all(groups.map(([id, ctx, refs]) => standing(id, ctx, refs))),
+    // Of retired keys the posts here say all there is to say.
+    async mine() { return mine() && { ...mine(), retired: [], over: [] }; },
+    async found(trees) { latest.set(PERSONA, trees); },
+    async expired() { return []; },
   },
   describe({ kind }, body) {
-    if (kind !== PROFILE) return undefined;         // whoever retired the key said these again
+    if (kind !== PROFILE) return undefined;
     return body && `nick: ${readProfile(body)?.nick || "none"}`;
   },
   accepts: (author) => wanted.has(toHex(author)) || !!personaOf(author),
@@ -367,8 +381,8 @@ function readProfile(body) {
 }
 
 /** Persona `id`'s profile post that counts: each names the one it takes the place of. */
-const newestProfile = async (id) =>
-  Threadstore.newest((await store.posts(id, ABOUT)).filter((p) => p.kind === PROFILE));
+const newestProfile = async (id) => Threadstore.newest((await about(id))
+  .filter((p) => p.kind === PROFILE).sort((a, b) => a.time - b.time));
 
 /** A persona's profile, `{ nick, picture, ref, at }`, or null while none is held. */
 async function profileOf(id) {
@@ -376,13 +390,13 @@ async function profileOf(id) {
   return read && { ...read, ref: p.ref, at: Math.floor(p.time / 1000), hash: p.bodyHash };
 }
 
-/** Post `items`, each { kind, body, parent }, under this node's key, after `again`, posts of its
- *  persona's as they are, in the thread of its posts or a new one, and tell the peers linked. */
-async function publish(items, again = []) {
+/** Post `items`, each { kind, body, parent }, under this node's key, in the thread of its
+ *  persona's posts or a new one, and tell the peers linked. */
+async function publish(items) {
   const { id } = await store.names.self();
   const thread = (await store.posts(id, ABOUT))[0]?.thread ?? null;
   const made = items.map((item, i) => ({ thread: thread ?? (i ? "previous" : null), ...item }));
-  await store.publish(ABOUT, made, again);
+  await store.publish(ABOUT, made);
   await walk(id);
   await tell();
 }
@@ -414,7 +428,7 @@ async function syncAll(peers) {
     const started = await store.review(peers);
     for (const { id } of personas.values()) {
       const profile = await newestProfile(id);
-      const rest = (await store.posts(id, ABOUT)).filter((p) => p.kind !== PROFILE);
+      const rest = (await about(id)).filter((p) => p.kind !== PROFILE);
       for (const p of [...rest, ...(profile ? [profile] : [])]) {
         if (!(await blobs.get(ABOUT, p.bodyHash))) missing.push(p.bodyHash);
       }
@@ -455,35 +469,28 @@ const profileJson = (p) => (p ? { nick: p.nick, picture: p.picture.length ? p.pi
 
 // ---- devices ------------------------------------------------------------------------------
 
-/** The place in persona `p` whose last key is `ref`. */
-function placeOf(p, ref) {
-  const place = p?.places.find(({ keys }) => keys.at(-1).ref === ref);
-  if (!place) throw new Error("that device is not one of the persona's any more");
-  return place;
+/** The key `ref` of persona `p`, a device's. */
+function deviceOf(p, ref) {
+  const k = p?.keys.get(ref);
+  if (!k) throw new Error("that device is not one of the persona's any more");
+  return k;
 }
-/** The post that retires `key`. */
-const retiring = (key) => ({ kind: DEVICE, body: deviceBody(OWN), parent: key.link });
-
-/** What says again what the user `says` of the keys in `places`, by ref: "use", "retired", or
- *  nothing of one never theirs. Of a place it is the last key said that has it, so the one a
- *  thief put after it is gone. { again, items }, the posts there are, and those to make. */
-function sayAgain(places, says) {
-  const again = [], items = [];
-  for (const { keys, end } of places) {
-    const at = keys.findLastIndex((k) => says[k.ref]), last = keys[at];
-    again.push(...keys.slice(0, at + 1));
-    if (says[last?.ref] !== "retired") continue;
-    if (end && last === keys.at(-1)) again.push(end);
-    else items.push(retiring(last));
-  }
-  return { again: again.map(({ thread, post }) => ({ thread, post })), items };
+/** The post that retires the key `ref` of persona `p` after `count` updates of its tree here, by
+ *  default all that is held. */
+async function retiring(p, ref, count = null) {
+  deviceOf(p, ref);
+  const h = (await store.heads(ABOUT, p.id)).find((x) => x.ref === ref);
+  const n = count ?? h?.end ?? 0;
+  const top = h ? await store.topAt(h, n) : toHex(ZERO32);
+  if (!top) throw new Error("what it did up to there is not all here");
+  return { kind: RETIRE, body: concat([fromHex(ref), u32(n), fromHex(top), h?.top ?? ZERO32]) };
 }
 
-/** Add the linked peer that asks with `code`: as a new device called `name`, or in the place of
- *  the one whose last key is `over`, retired or not. */
-async function addDevice(code, name, over) {
+/** Add the linked peer that asks with `code` as a device called `name`; or to take over from the
+ *  one whose key is `over`, which is retired then. */
+async function addDevice(code, name, over = null) {
   await syncAll(linked());
-  const { id, ref } = await store.names.self(), p = personaOf(id);
+  const { id } = await store.names.self(), p = personaOf(id);
   const asks = await Promise.all(context.linked.map(async (peer) => {
     const got = await sendJoin(fromHex(peer), id, true).catch(() => null);
     return got?.[0] === 1 ? got.subarray(1) : EMPTY;
@@ -494,48 +501,46 @@ async function addDevice(code, name, over) {
   if (!key) throw new Error("no peer linked now shows that code");
   if (named.has(toHex(key.subarray(0, ED)))) throw new Error("it has a persona already");
   if (p.keys.size >= MAX_KEYS) throw new Error("a persona has at most 64 keys");
-  const last = over && above(p, over).keys.at(-1), called = last?.name ?? nameText(name);
-  const body = deviceBody(ref, called, request);
-  await publish([{ kind: DEVICE, body, parent: last?.link }]);
+  const old = over && deviceOf(p, over), items = [];
+  if (old && !isBelow(old)) throw new Error("only a device above it can do that");
+  if (old?.live) items.push(await retiring(p, over));
+  const body = deviceBody(over, old?.name ?? nameText(name), request);
+  await publish([...items, { kind: DEVICE, body }]);
 }
 /** The code of a request: the start of its hash. */
 const codeOf = async (request) =>
   toHex((await sha256([DOMAIN_DEVICE, request])).subarray(0, 8));
 
-/** The place whose last key is `ref`, where this node's key answers for it. */
-function above(p, ref) {
-  const place = placeOf(p, ref), me = signer()?.ref;
-  if (!place.above.includes(me)) throw new Error("only a device above it can do that");
-  return place;
-}
+/** Whether this node may retire the device `k` of its persona's: the phrase is at level 0, and a
+ *  device one below the key that added it. */
+const isBelow = (k) => (personaOf(self)?.keys.get(signer()?.ref)?.level ?? Infinity) < k.level;
 
-/** Retire the device whose last key is `ref`: it adds nothing more, for everyone who hears of
- *  it, and what it wrote stays. Of the devices it added, those go on that the user `says` are
- *  theirs (`sayAgain`). */
-async function retireDevice(ref, says = {}) {
+/** Retire the device whose key is `ref`, for everyone who hears of it: it adds nothing more.
+ *  What it wrote stays, but for what it did to the persona after `count` updates. */
+async function retireDevice(ref, count) {
   await syncAll(linked());
-  const p = personaOf(self), place = above(p, ref);
-  const { again, items } = sayAgain(p.places.filter((x) => x.above.includes(ref)), says);
-  await publish([retiring(place.keys.at(-1)), ...items], again);
+  const p = personaOf(self);
+  if (!isBelow(deviceOf(p, ref))) throw new Error("only a device above it can do that");
+  await publish([await retiring(p, ref, count)]);
 }
 
 // ---- the phrase -----------------------------------------------------------------------------
 // The top key of a phrase signs a whole new tree each time, with all it has to say, under the
 // next number: the last counts. It is signed in the view, which alone sees the phrase.
 
-/** What the top key `top` signs so that its persona has the keys the user `says` it has
- *  (`sayAgain`), and with a `request` that one too, called `name` or in the place of the one
- *  whose last key is `over`; or with `close`, none. `salt` is 4 random bytes. Answers what `say`
- *  takes, but for the signature, which is of `message`. */
-async function draft({ top, salt, says = {}, request = null, name, over = null, close }) {
-  const id = await sha256([top]), p = personaOf(id);
-  const last = over && placeOf(p, over).keys.at(-1);
-  const keeps = over ? { ...says, [over]: "use" } : says;
-  const { again, items } = sayAgain(p?.places ?? [], keeps);
-  again.push(...(p?.endPosts ?? []).map(({ thread, post }) => ({ thread, post })));
+/** What the top key `top` signs: all it has said, then that the devices in `retire` are
+ *  retired, { ref, count } each (`retiring`), and with a `request` that one is added, called
+ *  `name` or to take over from the one whose key is `over`; or with `close`, that the persona
+ *  is closed. `salt` is 4 random bytes. Answers what `say` takes, but for the signature, which
+ *  is of `message`. */
+async function draft({ top, salt, retire = [], request = null, name, over = null, close }) {
+  const id = await sha256([top]), p = personaOf(id), items = [];
+  const again = (await about(id)).filter((x) => !isDevice(x.ref))
+    .map(({ thread, post }) => ({ thread, post }));
+  for (const { ref, count } of retire) items.push(await retiring(p, ref, count));
   if (request) {
-    const body = deviceBody(OWN, last?.name ?? nameText(name), request);
-    items.push({ kind: DEVICE, body, parent: last?.link });
+    const called = over ? deviceOf(p, over).name : nameText(name);
+    items.push({ kind: DEVICE, body: deviceBody(over, called, request) });
   }
   const thread = again[0]?.thread ?? null;
   const made = items.map((item, i) => ({ thread: thread ?? (i ? "previous" : null), ...item }));
@@ -673,55 +678,73 @@ async function copies() {
   return { holders };
 }
 
-// ---- the cutover to this node's key ---------------------------------------------------------
+// ---- the posts of retired devices -----------------------------------------------------------
 //
-// A node whose key took another's place has only what the peers it meets hold, and any of them
-// may be behind; and so has one whose browser lost what it kept. So no app signs (`mine`) until
-// the user, shown what was found and who has the same, says which version is theirs and which
-// posts they keep. A new key then starts over in each context shown, with those posts and no
-// other. One found later waits, and is asked of again. The asking is threadstore/restore.js's,
-// in each app; the answers are kept here.
+// Each app says how far a retired key's posts go, by what it holds. On a device that takes
+// over from one, it also says what those posts are, by what is here or else what the linked
+// peers have; and so it does of this node's own where the browser lost what it kept. The user
+// says which copy is their latest, and may cut them from some post on. The asking and the
+// cutting are guest-lib/persona-restore.js's, in each app; the answers are kept here.
 
-/** What waits for an answer, the newest first: { app, key, tree, device, versions }, `key` what
- *  the answer goes by, and `device` the name of the one that signed it. */
+/** What the apps found, the newest first: { app, key, tree, own, device, versions }, `key` and
+ *  `tree` what the answer goes by, and `device` the name of the one that signed it. What the user
+ *  has answered is not asked of again. */
 async function latestFound() {
-  const out = [], { keys } = personaOf(self);
-  for (const [app, questions] of latest) {
-    for (const { context, tree, versions } of questions) {
+  const out = [], me = signer(), { keys } = personaOf(self), held = mine().held;
+  for (const [app, trees] of latest) {
+    for (const { context: ctx, tree, versions } of trees) {
+      const own = tree === me.ref, key = `${app}.${ctx}`;
+      if (own ? !held : said?.cuts[key]?.[tree] || !keys.has(tree)) continue;
       for (const p of versions.flatMap((v) => v.peers)) p.nick = await nickOf(p.peer);
-      const device = keys.get(tree)?.name ?? null, own = tree === signer().ref;
-      out.push({ app, key: `${app}.${context}`, tree, own, device, versions });
+      out.push({ app, key, tree, own, device: keys.get(tree)?.name ?? null, versions });
     }
   }
   const at = ({ versions: [v] }) => Math.max(0, ...v.posts.map((p) => p.time));
   return out.sort((a, b) => at(b) - at(a));
 }
 
-/** The user says what is shown is their latest, and by each question's key which posts they
- *  keep, and which trees they were shown: { ids, trees }. The apps may write, and this node's
- *  key starts over in each as the app next opens or hears of a peer. */
-async function confirmLatest(kept = {}) {
-  const by = toHex(myKey.subarray(0, ED));
-  said = { by, lost: context.lost, kept: { ...said?.kept, ...kept } };
-  await fs.put("kept", toJson(said));
-  latest.clear();
+/** The user has seen what is here of this node's own posts, and says of those taken over where
+ *  to cut them, by `key` and `tree`: { top, end, count }. Each app does so as it is next
+ *  opened or hears of a peer. */
+async function confirmLatest(cuts = {}) {
+  const by = toHex(myKey.subarray(0, ED)), all = { ...said?.cuts };
+  for (const [key, trees] of Object.entries(cuts)) all[key] = { ...all[key], ...trees };
+  said = { by, lost: context.lost, cuts: all };
+  await fs.put("cuts", toJson(said));
   await syncAll(linked());
-  await tell();                                   // a profile left out is gone there too
+  await tell();
 }
 
-/** The devices of persona `p` as the view draws them, each by its last key, with those `before`
- *  it, and the refs of the keys `above` that answer for it. */
-const keyJson = ({ name, ref, key }) => ({ name, ref, key: toHex(key.subarray(0, ED)) });
-const devicesJson = (p) => (p?.places ?? []).map(({ keys, end, above }) => ({
-  ...keyJson(keys.at(-1)), retired: !!end, above, before: keys.slice(0, -1).map(keyJson) }));
+/** The devices of persona `p` as the view draws them: whether each is retired, and may be from
+ *  here (`below`); and what it did to the persona, { count, time, text }, `count` the updates of
+ *  its tree up to that, of the `counts` that count. */
+async function devicesJson(p) {
+  const out = [], heads = p ? await store.heads(ABOUT, p.id) : [];
+  const nameOf = (ref) => p.keys.get(ref)?.name ?? "a device";
+  for (const k of p?.keys.values() ?? []) {
+    const h = heads.find((x) => x.ref === k.ref), acts = [];
+    const { posts } = h ? await store.signedPosts(h) : { posts: [] };
+    for (const { kind, bodyHash, count, time } of posts) {
+      const body = kind === ENDS ? null : await blobs.get(ABOUT, bodyHash);
+      if (!body) continue;
+      const text = kind === DEVICE ? `added ${(await readDevice(p.id, bodyHash, body)).name}`
+        : kind === RETIRE ? `retired ${nameOf(toHex(body.subarray(0, 8)))}`
+          : `nick: ${readProfile(body)?.nick || "none"}`;
+      acts.push({ count, time, text });
+    }
+    out.push({ name: k.name, ref: k.ref, key: toHex(k.key.subarray(0, ED)), retired: !k.live,
+      first: k.level === 1, below: isBelow(k), counts: k.end?.count ?? h?.end ?? 0, acts });
+  }
+  return out;
+}
 
 async function status() {
   const me = signer(), held = !!mine()?.held;
   return {
     ...(await stand()), self: me ? toHex(me.id) : null, ref: me?.ref ?? null,
     profile: me ? profileJson(await profileOf(me.id)) : null,
-    devices: devicesJson(self && personaOf(self)), held,
-    latest: me && (held || latest.size) ? await latestFound() : null,
+    devices: await devicesJson(self && personaOf(self)), held,
+    latest: me ? await latestFound() : [],
   };
 }
 
@@ -732,7 +755,7 @@ async function find({ id }) {
   wanted.add(id);
   await syncAll(linked());
   const p = personas.get(id);
-  return { id, known: !!p?.tree, closed: closed(p), devices: devicesJson(p) };
+  return { id, known: !!p?.tree, closed: closed(p), devices: await devicesJson(p) };
 }
 
 /** Fetch and keep the personas `ids`, in hex, to serve to whoever restores one on a new device. */
@@ -747,20 +770,20 @@ async function keep(ids) {
 
 const idsIn = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isId))];
 
-/** The view's calls: `status`; `confirm`, that the posts shown are the latest, and those `kept`;
- *  `profile`, which signs this node's persona's profile: `nick`, and `picture`, a small JPEG's
- *  bytes, or none; `add`, which adds the device that shows `code`, as a new one called `name` or
- *  in the place of the one `over` names; `retire`, which retires the one `ref` names, and
- *  `says` what the user does of those it added; `find`, which asks the linked peers for persona
- *  `id`; and `draft` and `say`, for what its phrase signs. And a keeper's (node/keeper.mjs):
- *  `keep`, which asks them for every persona in `ids`. */
+/** The view's calls: `status`; `confirm`, that the posts shown are the latest, and where to
+ *  cut those of retired devices, `cuts`; `profile`, which signs this node's persona's profile:
+ *  `nick`, and `picture`, a small JPEG's bytes, or none; `add`, which adds the device that
+ *  shows `code`, called `name` or to take over from the one `over` names; `retire`, which
+ *  retires the one `ref` names after `count` updates; `find`, which asks the linked peers for
+ *  persona `id`; and `draft` and `say`, for what its phrase signs. And a keeper's
+ *  (node/keeper.mjs): `keep`, which asks them for every persona in `ids`. */
 const calls = {
   status, copies, draft, say, find,
-  confirm: ({ kept }) => confirmLatest(kept),
+  confirm: ({ cuts }) => confirmLatest(cuts),
   profile: ({ nick, picture }) =>
     signProfile(nick, picture instanceof Uint8Array ? picture : EMPTY),
-  add: ({ code, name, over }) => addDevice(code, name, over ?? null),
-  retire: ({ ref, says }) => retireDevice(ref, says),
+  add: ({ code, name, over }) => addDevice(code, name, over),
+  retire: ({ ref, count }) => retireDevice(ref, count),
   keep: ({ ids }) => keep(idsIn(ids)),
 };
 /** Answers what the call does, or for one that changes something, where this node stands then. */
@@ -807,16 +830,18 @@ async function onApp(app, body) {
   if (ask.op === "keyOf") return toJson(keyOf(id, ask.ref ?? null));
   if (ask.op === "admit") return toJson(await admit(id, ask.ref, ask.context, ask.top));
   if (ask.op === "standing") {
-    return toJson(ask.groups.map(([of, refs]) => standing(fromHex(of), refs)));
+    return toJson(await Promise.all(ask.groups.map(([of, ctx, refs]) =>
+      standing(fromHex(of), fromHex(ctx), refs))));
   }
   if (ask.op === "mine") return toJson(mine());
-  if (ask.op === "kept") return toJson(keptAt(ask.key));
+  if (ask.op === "cuts") return toJson(said?.cuts[ask.key] ?? null);
   if (ask.op === "found") {
-    noteFound(ask.app, ask.questions);
+    latest.set(ask.app, ask.trees);
     return toJson(true);
   }
-  if (ask.op === "ends") {
-    await sayEnds(ask.list);
+  if (ask.op === "expired") return toJson(await expired(ask.trees));
+  if (ask.op === "say") {
+    await sayEnds(ask.ends);
     return toJson(true);
   }
   if (ask.op === "idOf") {

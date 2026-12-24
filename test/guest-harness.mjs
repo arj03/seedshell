@@ -20,7 +20,7 @@ import { MemoryFs } from "seedkernel-wasm/fs-memory";
 const source = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const BASE = source("../assembly/guest-lib/base.js");
 const THREADSTORE = source("../assembly/threadstore/threadstore.js");
-const RESTORE = source("../assembly/threadstore/restore.js");
+const RESTORE = source("../assembly/guest-lib/persona-restore.js");
 const BLOBS = source("../assembly/blobstore/blobs.js");
 export const sodium = await loadCrypto();
 export const hex = (b) => Buffer.from(b).toString("hex");
@@ -78,7 +78,7 @@ const ownKeys = (net) => (self) => {
     },
     keyOf,
     async admit(id, ref) { return ref === OWN && !!(await keyOf(id)); },
-    async standing(groups) { return groups.map(([, refs]) => refs); },
+    async standing(groups) { return groups.map(([, , refs]) => refs); },
   };
 };
 
@@ -86,7 +86,7 @@ const ownKeys = (net) => (self) => {
  *  so two nodes of one seed are one author's two devices. `mayRead(self, peer, context)`
  *  decides what peers may read of either store, `names` replaces the trivial names,
  *  `patch` ([from, to]) changes threadstore's source, `blobs` are Blobs.open's own options,
- *  `restores` opens its store with restore.js, and the rest are Threadstore.open's. */
+ *  `restores` opens its store with persona-restore.js, and the rest are Threadstore.open's. */
 export function node(net, { name, patch, app = "forum", seed = sha(new TextEncoder().encode(name)), mayRead, names, blobs = {}, restores = false, ...options } = {}) {
   const kp = sodium.crypto_sign_seed_keypair(seed);
   const store = new MemoryFs();

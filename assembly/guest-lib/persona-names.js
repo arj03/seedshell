@@ -29,18 +29,23 @@ function personaNames(service = "persona") {
      *  where its log's `top` is given: true, false, or null where the key is not known. */
     admit: (id, ref, from = null, context = null, top = null) =>
       known("admit", id, ref, from, { context, top }),
-    /** Of each `[id, refs]`, the refs that are the id's still and whose place no other of them
-     *  took. */
+    /** Of each `[id, context, refs]`, the refs of the id's keys whose trees count there. */
     async standing(groups) {
-      const all = groups.map(([id, refs]) => [toHex(id), refs]);
+      const all = groups.map(([id, context, refs]) => [toHex(id), toHex(context), refs]);
       return all.length ? await ask({ op: "standing", groups: all }) : [];
     },
-    /** What this node answers for in this app, what its user answered, what waits for that, and
-     *  how far retired keys of theirs go (threadstore/restore.js). */
+    /** What persona-restore.js asks and says: what this node answers for in this app, what there
+     *  is of the keys it took over from, where their user cuts those, how far retired ones go,
+     *  and which of `trees` have not counted for so long that they are to be deleted. */
     mine: () => ask({ op: "mine" }),
-    kept: (context) => ask({ op: "kept", key: `${app}.${context}` }),
-    found: (questions) => ask({ op: "found", app, questions }),
-    ends: (list) => ask({ op: "ends", list }),
+    found: (trees) => ask({ op: "found", app, trees }),
+    cuts: (context) => ask({ op: "cuts", key: `${app}.${context}` }),
+    say: (ends) => ask({ op: "say", ends }),
+    async expired(trees) {
+      const all = trees.map((t) => [toHex(t.author), toHex(t.context), t.ref]);
+      const old = all.length ? await ask({ op: "expired", trees: all }) : [];
+      return trees.filter((t, i) => old[i]);
+    },
     async idOf(peer, fetch = true) {
       let id = await ask({ op: "idOf", peer: toHex(peer) });
       if (!id && fetch) {

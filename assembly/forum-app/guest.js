@@ -55,7 +55,10 @@ const views = {
   },
   /** List the newest threads held: `count`, the threads the view shows, or a page. It waits
    *  on no peer, and nor does `thread`. */
-  async open({ space, count = 0 }) { return await listed(space, await spaceArg(space), count); },
+  async open({ space, count = 0 }) {
+    await getBack();
+    return await listed(space, await spaceArg(space), count);
+  },
   /** Take from one linked `peer`, if it is a member, what is new in the space, and in `thread`
    *  if one is named: `came`, whether anything did. A call for each, so one that never answers
    *  holds up no other. Bodies missing are asked for again only as the list shows them. */
@@ -63,7 +66,6 @@ const views = {
     const ctx = await spaceArg(space);
     const peers = (await linkedKeys(ctx)).filter((k) => toHex(k) === peer);
     if (!peers.length) return { came: false };
-    await getBack(peers);
     if (thread) return { came: await catchUp(ctx, { peers, wanted: [thread] }) };
     const came = await catchUp(ctx, { peers, bodies: [] });
     return { came: (await fetchListed(ctx, peers, count)) || came };
@@ -257,7 +259,6 @@ guest.defer = true;
 
 guest.view = (request) => answerView(request, async (ask) => {
   if (!views[ask.op]) throw new Error(`forum: no call ${ask.op}`);
-  await getBack();
   return await views[ask.op](ask);
 });
 

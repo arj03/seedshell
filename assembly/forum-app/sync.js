@@ -121,12 +121,17 @@ async function olderPosts(ctx, thread) {
 
 /** Fetch from `peers` the bodies missing of the posts held in `threads` (hex; null for every
  *  thread), every member's, and keep them for good: a body lasts as long as its post is held
- *  here. A post deleted, or an edit of one, is not asked for. Answers how many came. */
+ *  here, and is held again where a deletion counts no more. A post deleted, or an edit of one,
+ *  is not asked for. Answers how many came. */
 async function fetchBodies(ctx, peers, threads = null) {
   const missing = new Map();
   for (const posts of (await byThread(ctx, threads)).values()) {
     const dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
-    for (const p of posts) if (!p.body && !dead.has(toHex(p.link))) missing.set(toHex(p.bodyHash), p.bodyHash);
+    for (const p of posts) {
+      if (dead.has(toHex(p.link))) continue;
+      if (!p.body) missing.set(toHex(p.bodyHash), p.bodyHash);
+      else if (p.blen && !(await blobs.pinned(ctx, p.bodyHash))) await blobs.pin(ctx, p.bodyHash);
+    }
   }
   return missing.size ? (await blobs.fetch(peers, ctx, [...missing.values()], { pinned: true })).size : 0;
 }
@@ -242,8 +247,8 @@ async function taken(peer, ctx, threads) {
   return came ? { changed: toHex(ctx) } : null;
 }
 
-/** Get back this node's posts, from `peers` too (threadstore/restore.js): where its user has
- *  answered for them its key starts over, and the members are told. */
+/** Persona's part (guest-lib/persona-restore.js), with `peers` too. Where this node signed
+ *  posts of its user's again, the members are told. */
 async function getBack(peers = [], all = peers) {
   for (const ctx of await store.review(peers, all)) {
     const { id } = await store.names.self(), members = await linkedKeys(ctx);
@@ -254,8 +259,8 @@ async function getBack(peers = [], all = peers) {
   }
 }
 
-/** Peers newly linked: catch up on the spaces shared with them, the circles they just gave
- *  back among them, and get back this node's own posts. */
+/** Peers newly linked: do persona's part, and catch up on the spaces shared with them, the
+ *  circles they just gave back among them. */
 guest.context = async (_, peers) => {
   await getBack(peers, linked());
   if (peers.length === 0) return;

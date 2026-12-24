@@ -23,8 +23,8 @@
 //                                        key }, keyOf { key } or null, admit whether to take a
 //                                        new root of that key's, told its context and its log's
 //                                        top after `peer`, and standing, for each
-//                                        [author, refs], those of the refs that are still the
-//                                        author's and whose place no other of them took
+//                                        [author, context, refs], those of the refs whose
+//                                        trees count there
 //     at,                                what its keys in fs begin with (default: nothing)
 //     mayRead(peer, context),            whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
@@ -332,8 +332,7 @@ const Threadstore = (() => {
     }
 
     /** The trees held in `context`, or with null in any, and with `author` given of theirs
-     *  alone, that count: the key is its author's still, and none that took its place has a tree
-     *  there. What is kept of the others stays, unread. */
+     *  alone, that count. What is kept of the others stays, unread. */
     async function trees(context, author = null) {
       await ready();
       const groups = new Map();                     // author and context -> trees
@@ -345,8 +344,24 @@ const Threadstore = (() => {
         groups.get(k).push(t);
       }
       const all = [...groups.values()];
-      const stand = await names.standing(all.map((ts) => [ts[0].author, ts.map((t) => t.ref)]));
+      const stand = await names.standing(all.map((ts) =>
+        [ts[0].author, ts[0].context, ts.map((t) => t.ref)]));
       return all.flatMap((ts, i) => ts.filter((t) => stand[i].includes(t.ref)));
+    }
+
+    /** Every tree kept, whether it counts or not: { author, ref, context } each. */
+    async function kept() {
+      await ready();
+      return [...held.values()].map(({ author, ref, context }) => ({ author, ref, context }));
+    }
+
+    /** Delete the tree of `author` under the key `ref` in `context`. */
+    async function drop({ author, ref, context }) {
+      await locked(await treeOf(author, ref, context), async (t) => {
+        await fs.delete(`${at}t.${t.tag}`);
+        held.delete(t.tag);
+        for (const file of await fs.list(`${at}d.${t.tag}.`)) await fs.delete(file);
+      });
     }
 
     /** The hashes of the nodes `list` of `t`'s log. Of those before its start it has the peaks
@@ -523,12 +538,12 @@ const Threadstore = (() => {
     }
 
     /** Check a root newer than the one held: signed by its author's key, which may sign now.
-     *  Answers the trees whose place it takes, or null where another has taken its own. */
+     *  Answers whether its tree would count. */
     async function admitted({ bytes, author, ref, top }, { context, peer }) {
       const k = await names.keyOf(author, ref, peer), others = await trees(context, author);
       const refs = [...others.map((t) => t.ref), ref];
-      const [stand] = await names.standing([[author, refs]]);
-      if (k && !stand.includes(ref)) return null;
+      const [stand] = await names.standing([[author, context, refs]]);
+      if (k && !stand.includes(ref)) return false;
       const signs = [DOMAIN_ROOT, named(context), bytes.subarray(0, ROOT)];
       if (!k || !(await signedBy(k.key, bytes.subarray(ROOT), signs))) {
         fail("a bad root signature");
@@ -536,7 +551,7 @@ const Threadstore = (() => {
       if ((await names.admit(author, ref, peer, context, top)) !== true) {
         fail("a root from a retired key");
       }
-      return others.filter((t) => !stand.includes(t.ref));
+      return true;
     }
 
     /** Ask `peer` for up to `n` items before number `start` of the lane in `thread` of tree `t`,
@@ -590,8 +605,7 @@ const Threadstore = (() => {
       try {
         const t = await treeOf(author, ref, context), had = held.has(t.tag);
         const newer = root && (!had || root.count > t.end);
-        const gone = newer ? await admitted(root, ctx) : [];
-        if (!gone) return;
+        if (newer && !(await admitted(root, ctx))) return;
         if (newer && log.from + log.items.length !== root.count) {
           fail("updates that do not lead to the signed top");
         }
@@ -604,12 +618,12 @@ const Threadstore = (() => {
             if (end) l.run = await reach(peer, t, l.thread, l.run, end);
           }
         }
-        await locked(t, (now) => takeIn(now, root, log, lanes, gone, ctx));
+        await locked(t, (now) => takeIn(now, root, log, lanes, ctx));
       } catch (e) { ctx.faults.push({ peer, author, thread: null, why: e.message }); }
     }
 
     /** Add to tree `t`, held or empty, what `take` has of it. */
-    async function takeIn(t, root, log, lanes, gone, ctx) {
+    async function takeIn(t, root, log, lanes, ctx) {
       const has = held.has(t.tag), { author, ref } = t, { context, peer } = ctx;
       if (!has && !root) return;
       if (has && root?.count === t.end && !equal(root.top, t.top)) {
@@ -645,14 +659,7 @@ const Threadstore = (() => {
       await save(t, news ? root.bytes : null, { start, from, log: updates, posts, nodes });
       took += 1 + posts.length;
       if (!has && updates.length && !ctx.tail) ctx.back.push([t, null]);
-      const say = (th, of) => ctx.changed.push({ context, author, ref: of, thread: fromHex(th) });
-      for (const th of came.keys()) say(th, ref);
-      // The lanes of the trees whose place this one takes change too: they go.
-      for (const o of has ? [] : gone) {
-        for (const [th, l] of await lanesOf(o)) {
-          if (l.end) say(th, o.ref);
-        }
-      }
+      for (const th of came.keys()) ctx.changed.push({ context, author, ref, thread: fromHex(th) });
     }
 
     let took = 0;                                 // what was taken, by any sync
@@ -883,20 +890,24 @@ const Threadstore = (() => {
     }
 
     /** `author`'s posts held under `context`, or with null everyone's, in `threads`, any list
-     *  of thread ids, or with null in all, in each of the trees, oldest first. */
+     *  of thread ids, or with null in all, in each of the trees, oldest first. One that two
+     *  trees have, as another key signed it again, is there once. */
     async function posts(author, context = EMPTY, threads = null) {
-      const keys = threads && [...new Set(Array.from(threads, toHex))], out = [];
-      for (const t of await trees(context, author)) out.push(...(await postsIn(t, keys)));
-      return out.sort((a, b) => a.time - b.time || a.index - b.index);
+      const keys = threads && [...new Set(Array.from(threads, toHex))], out = new Map();
+      for (const t of await trees(context, author)) {
+        for (const p of await postsIn(t, keys)) out.set(toHex(p.id), p);
+      }
+      return [...out.values()].sort((a, b) => a.time - b.time || a.index - b.index);
     }
 
     /** The posts of tree `t` in the order they were signed, as a post's time is only its
      *  writer's word, and with `more`, what this answered of other copies of the same history:
-     *  { posts, whole }, each post as `posts` has it but its id in hex, and `whole` whether they
-     *  are all the tree has. */
+     *  { posts, whole }, each post as `posts` has it but its id in hex, with the `count` of
+     *  updates up to it, 0 where the log held does not say; and `whole` whether they are all the
+     *  tree has. */
     async function signedPosts(t, more = []) {
       const lanes = await lanesOf(t), left = new Map([...lanes.keys()].map((th) => [th, []]));
-      const own = (await postsIn(t)).map((p) => ({ ...p, id: toHex(p.id) })), met = [];
+      const met = [], own = (await postsIn(t)).map((p) => ({ ...p, id: toHex(p.id), count: 0 }));
       for (const p of new Map([...more, ...own].map((p) => [p.id, p])).values()) {
         const th = toHex(p.thread);
         if (!left.has(th)) left.set(th, []);
@@ -904,9 +915,9 @@ const Threadstore = (() => {
       }
       const whole = !t.start && [...lanes].every(([th, l]) => left.get(th).length >= l.latest);
       for (const of of left.values()) of.sort((a, b) => b.index - a.index);
-      for (const update of await itemsOf(t, "log", range(t.start, t.end))) {
-        const of = left.get(toHex(threadIn(update))), count = readU32(update, 32);
-        while (of.at(-1)?.index < count) met.push(of.pop());
+      for (const [i, update] of (await itemsOf(t, "log", range(t.start, t.end))).entries()) {
+        const of = left.get(toHex(threadIn(update))), n = readU32(update, 32);
+        while (of.at(-1)?.index < n) met.push({ ...of.pop(), count: t.start + i + 1 });
       }
       return { posts: [...[...left.values()].flatMap((of) => of.reverse()), ...met], whole };
     }
@@ -943,8 +954,8 @@ const Threadstore = (() => {
     const authors = async (context = EMPTY) =>
       [...new Map((await trees(context)).map((t) => [toHex(t.author), t.author])).values()];
 
-    return { onFrame, sync, heads: trees, signedPosts, topAt, startOver, draft, older, list, push,
-      publish, create, posts, lanes, threads, logs, authors, names };
+    return { onFrame, sync, heads: trees, kept, drop, signedPosts, topAt, startOver, draft, older,
+      list, push, publish, create, posts, lanes, threads, logs, authors, names };
   }
 
   return { open, newest };

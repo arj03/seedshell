@@ -415,9 +415,9 @@ async function sync(peers, only = null) {
   return moved;
 }
 
-/** Get back this node's posts, from `peers` too (threadstore/restore.js): where its user has
- *  answered for them its key starts over, a circle of its own is known again by them, and the
- *  members are told. */
+/** Persona's part (guest-lib/persona-restore.js), with `peers` too. Where this node signed
+ *  posts of its user's again, a circle of theirs is known by them, and the members are told.
+ *  */
 async function getBack(peers = [], all = peers) {
   for (const circle of await store.review(peers, all)) {
     changed();
@@ -714,7 +714,7 @@ const render = async () => ({ type: "state", ...(await snapshot()) });
 /** A change the view asks for, or a catch-up; `state` is neither. */
 async function act(ask) {
   await loadIndex();
-  await getBack();
+  if (ask.op === "state") await getBack();
   /** The circle to change, once the members were asked for what is new there: a change goes by
    *  what is held, and this node may have lost posts, or its user's other devices made some. */
   const known = async () => {
@@ -759,9 +759,8 @@ guest.view = async (request) => (request.op === "profiles"
 guest.defer = true;
 
 /** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
- *  node is in and it does not know, catch up on every circle from them, get back this node's own
- *  posts, and ask them for the knocks they hold. A key no peer knew is asked again, of them
- *  too. */
+ *  node is in and it does not know, catch up on every circle from them, do persona's part, and
+ *  ask them for the knocks they hold. A key no peer knew is asked again, of them too. */
 async function catchUp(met) {
   await loadIndex();
   if (met.length === 0) return await getBack([], linked());
@@ -803,7 +802,6 @@ async function onApp(app, body) {
     await namesChecked();
     return toJson(version);
   }
-  if (ask.op === "circles" || ask.op === "members") await getBack();
   const me = toHex((await store.names.self()).id);
   if (ask.op === "circles") {
     if (ask.caughtUp) await catchingUp;

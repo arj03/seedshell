@@ -1,5 +1,5 @@
 // The three together, in real seedkernel hosts: forum threads in a room and in a circle,
-// written under personas, and read across a persona's move to a new device.
+// written under personas, and read across the loss of a persona's device.
 //
 //   node --test test/forum.test.mjs
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
-import { PersonaPhrase as P, bootFrom, deviceOf, keeping } from "./persona-seed.mjs";
+import { PersonaPhrase as P, bootFrom, deviceOf, cutting } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -19,7 +19,7 @@ const ROOM = "aa".repeat(32);
  *  the phrase typed on node `on`; or with no root, a key of its own. `booted` is the persona
  *  app's answer to `boot`. */
 const full = async (name, root = null, on = null, options = {}) => await fullOf(name,
-  root ? await bootFrom(root, on ? { on, inPlace: "laptop" } : {}) : null, options);
+  root ? await bootFrom(root, on ? { on, after: "laptop" } : {}) : null, options);
 async function fullOf(name, boot, options = {}) {
   const n = await standUp(name, { ...options, ...(boot ? { identity: boot.identity } : {}) });
   const answer = await n.install(bundles.persona, { note: boot?.note, from: boot?.from });
@@ -406,7 +406,7 @@ test("a thread in a circle is read only by its members", async () => {
   await assert.rejects(forum(outsider, { op: "thread", space, thread }).then((a) => { if (a.posts.length === 0) throw new Error("nothing held"); }), /nothing held/);
 });
 
-test("under a persona: posts follow it to a new device, and keep their author", async () => {
+test("under a persona: a stolen device's posts follow it to a new one, up to the thief's", async () => {
   const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(8)), 1000);
   const ann = await full("ann", root), bob = await full("bob");
   await together([ann, bob]);
@@ -415,12 +415,10 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Moving", text: "New laptop soon." });
   await until(async () => (await titles(bob, roomSpace)).includes("Moving"), 8000, "bob reads ann");
 
-  // Ann's laptop is stolen, and the thief writes as her. Her phrase puts a new one in its place,
-  // which gets her forum tree back from Bob before it writes.
+  // Ann's laptop is stolen, and the thief writes as her. The thief deletes her first post too:
+  // Bob lets its body go, into the cache.
   await forum(ann, { op: "reply", space: roomSpace, thread, text: "Send money." });
   await forum(ann, { op: "start", space: roomSpace, title: "Spam", text: "Buy." });
-  await until(async () => (await titles(bob, roomSpace)).includes("Spam"), 8000, "bob reads the thief");
-  // The thief deletes her first post too. Bob lets its body go, into the cache.
   const [moving] = (await forum(ann, { op: "thread", space: roomSpace, thread })).posts;
   await forum(ann, { op: "delete", space: roomSpace, thread, link: moving.link });
   const body = "Moving\nNew laptop soon.";
@@ -430,134 +428,25 @@ test("under a persona: posts follow it to a new device, and keep their author", 
   const room = { id: ROOM, name: "town", members: [fresh.me, bob.me] };
   await bob.context({ rooms: [room] });
   await fresh.context({ rooms: [room] });
-  assert.equal(fresh.booted.state, "current");
-  await new Promise((r) => setTimeout(r, 300));
-  const again = await forum(fresh, { op: "spaces" });
-  assert.equal(again.me, annId);
-  // It writes once its user confirms what was found, that Bob has too: the post, and the
-  // thief's three, which they leave out. Until then none of it shows.
-  const reply = () =>
-    forum(fresh, { op: "reply", space: roomSpace, thread, text: "Got it. Same me." });
-  await assert.rejects(reply(), /confirm your latest posts in the Persona app/);
-  const { latest } = dec(await fresh.ui("persona", enc({ op: "status" })));
-  const { versions: [found] } = latest.find((l) => l.app === "forum");
-  const says = ["Moving New laptop soon.", "Send money.", "Spam Buy.", "deleted a post"];
-  assert.deepEqual(found.posts.map((p) => p.text), says);
-  assert.deepEqual(found.peers.map((p) => [p.peer, p.same]), [[bob.me, true]]);
-  assert.deepEqual((await forum(fresh, { op: "thread", space: roomSpace, thread })).posts, []);
-  const kept = keeping(latest, found.posts.slice(1).map((p) => p.id));
-  await fresh.ui("persona", enc({ op: "confirm", kept }));
-  await reply();
-  const read = async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts;
-  await until(async () => (await read()).at(-1).text === "Got it. Same me.", 8000, "bob gets the new device's post");
-  const posts = await read();
-  assert.deepEqual(await titles(bob, roomSpace), ["Moving"], "and the thief's thread is gone");
-  assert.deepEqual(posts.map((p) => p.author), [annId, annId], "both posts are the persona's");
-  // Her first post counts again: Bob holds its body for good again, and her new device gets
-  // it from his cache.
-  assert.deepEqual([posts[0].text, await holds(bob, body)], [body, "pinned"]);
-  const [first] = (await forum(fresh, { op: "thread", space: roomSpace, thread })).posts;
-  assert.deepEqual([first.text, await holds(fresh, body)], [body, "pinned"]);
-});
-
-test("a key used on two devices: its user takes one version or the other, and confirms it", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(12)), 1000);
-  const [bob, cat] = [await full("bob"), await full("cat")];
-  // Two browsers with Ann's key write apart: Bob reads the one, and Cat the other.
-  const boot = await bootFrom(root);
-  for (const [device, reader, title] of [["laptop", bob, "Blue"], ["phone", cat, "Red"]]) {
-    const ann = await fullOf(device, boot);
-    await together([ann, reader]);
-    await forum(ann, { op: "start", space: roomSpace, title, text: `Paint it ${title}.` });
-    await until(async () => (await titles(reader, roomSpace)).includes(title), 8000, title);
-  }
-  const fresh = await full("ann-new", root, bob);
-  const rooms = [{ id: ROOM, name: "town", members: [fresh.me, bob.me, cat.me] }];
-  for (const n of [bob, cat]) {
-    await link(fresh, n);
-    await n.context({ rooms });
-  }
-  await fresh.context({ rooms });
+  // Her new one writes at once. It shows her what Bob has, and she cuts it where the thief began.
+  const reply = (text) => forum(fresh, { op: "reply", space: roomSpace, thread, text });
+  await reply("Got it. Same me.");
   const persona = async (request) => dec(await fresh.ui("persona", enc(request)));
-  const found = async () =>
-    (await persona({ op: "status" })).latest?.find((l) => l.app === "forum")?.versions ?? [];
-  await until(async () => (await found()).length === 2, 8000, "both versions are here");
-  const texts = (await found()).map((v) => [v.peers.map((p) => p.peer), v.posts.map((p) => p.text)]);
-  const each = [[[bob.me], ["Blue Paint it Blue."]], [[cat.me], ["Red Paint it Red."]]];
-  const byText = (a, b) => (a[1][0] < b[1][0] ? -1 : 1);
-  assert.deepEqual(texts.sort(byText), each, "with who has which, and what they say");
-
-  // She picks Cat's, and once she confirms everyone has that one, with its text.
-  const { latest } = await persona({ op: "status" }), title = "Red";
-  const cats = (versions) => versions.find((v) => v.peers.some((p) => p.peer === cat.me)) ?? versions[0];
-  await persona({ op: "confirm", kept: keeping(latest, [], cats) });
+  const found = async () => (await persona({ op: "status" })).latest.find((l) => l.app === "forum");
+  await until(found, 8000, "it shows her posts");
+  const { versions: [{ posts, peers }] } = await found();
+  const says = ["Moving New laptop soon.", "Send money.", "Spam Buy.", "deleted a post"];
+  assert.deepEqual([posts.map((p) => p.text), peers.map((p) => [p.peer, p.same])], [says, [[bob.me, true]]]);
+  await persona({ op: "confirm", cuts: cutting([await found()], "Send money.") });
   await forum(fresh, { op: "open", space: roomSpace });
-  for (const n of [bob, cat]) {
-    await until(async () => (await titles(n, roomSpace)).join() === title, 8000, n.name);
-    const { threads } = await forum(n, { op: "open", space: roomSpace });
-    const { posts } = await forum(n, { op: "thread", space: roomSpace, thread: threads[0].thread });
-    assert.deepEqual(posts.map((p) => p.text), [`${title}\nPaint it ${title}.`], n.name);
+  for (const n of [fresh, bob]) {
+    const read = async () => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
+    const want = [body, "Got it. Same me."];
+    await until(async () => (await read()).map((p) => p.text).join() === want.join(), 8000, `${n.name} has it`);
+    assert.deepEqual((await read()).map((p) => p.author), [annId, annId], "both posts are the persona's");
+    assert.deepEqual(await titles(n, roomSpace), ["Moving"], "and the thief's thread is gone");
+    assert.equal(await holds(n, body), "pinned", "her first post is held for good again");
   }
-});
-
-test("a retired device's posts stay, and reach newcomers from whoever has them", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(24)), 1000);
-  const [laptop, bob] = [await full("laptop", root), await full("bob")], id = laptop.boot.id;
-  const phone = await fullOf("phone", deviceOf(id));
-  const persona = async (n, request) => {
-    const a = dec(await n.ui("persona", enc(request)));
-    if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
-    return a;
-  };
-  const inRoom = async (...nodes) => {
-    const room = { id: ROOM, name: "town", members: nodes.map((n) => n.me) };
-    for (const n of nodes) await n.context({ rooms: [room] });
-  };
-  for (const [a, b] of [[laptop, bob], [laptop, phone], [phone, bob]]) await link(a, b);
-  await inRoom(laptop, phone, bob);
-  const { code } = await persona(phone, { op: "status" });
-  const { devices: [, { ref }] } = await persona(laptop, { op: "add", code, name: "phone" });
-  const stands = async () => (await persona(phone, { op: "status" })).state;
-  await until(async () => (await stands()) === "current", 8000, "the phone is added");
-  await inRoom(laptop, phone, bob);
-  const start = (n, title) => forum(n, { op: "start", space: roomSpace, title, text: "" });
-  await start(laptop, "Laptop's");
-  await start(phone, "Phone's");
-  const has = async (n, ...want) => {
-    const got = async () => (await titles(n, roomSpace)).sort().join();
-    await until(async () => (await got()) === want.sort().join(), 8000, `${n.name} to have ${want}`)
-      .catch(async (e) => { throw new Error(`${e.message}, not ${await got()}`); });
-  };
-  for (const n of [laptop, bob]) await has(n, "Laptop's", "Phone's");
-
-  // Retired, it asks nothing, and the laptop's forum says how far it goes as it is next opened.
-  const { latest } = await persona(laptop, { op: "retire", ref });
-  assert.equal(latest, null);
-  const heard = async (n) =>
-    (await persona(n, { op: "find", id: hex(id) })).devices.find((d) => d.ref === ref).retired;
-  for (const n of [bob, phone]) await until(() => heard(n), 8000, `${n.name} hears`);
-  await assert.rejects(start(phone, "Late"), /key/);
-  await forum(laptop, { op: "open", space: roomSpace });
-  for (const n of [laptop, bob]) await has(n, "Laptop's", "Phone's");
-  // Dan is new, and meets Bob alone, who was sent each device's first thread as it was started:
-  // he gets both.
-  const dan = await full("dan");
-  await link(dan, bob);
-  await inRoom(dan, bob);
-  await has(dan, "Laptop's", "Phone's");
-
-  // The phrase puts a new laptop in the place of the first. It is asked of that one's posts
-  // alone: the phone's are here already, as they are for anyone.
-  const fresh = await full("fresh", root, bob);
-  await link(fresh, bob);
-  await inRoom(fresh, bob);
-  await forum(fresh, { op: "open", space: roomSpace });
-  const asked = async () => (await persona(fresh, { op: "status" })).latest
-    .filter((l) => l.app === "forum").map((l) => [l.device, l.versions[0].posts.map((p) => p.text)]);
-  await until(async () => (await asked()).length > 0, 8000, "it is asked");
-  assert.deepEqual(await asked(), [["laptop", ["Laptop's"]]]);
-  await persona(fresh, { op: "confirm", kept: keeping((await persona(fresh, { op: "status" })).latest) });
-  for (const n of [fresh, bob]) await has(n, "Laptop's", "Phone's");
 });
 
 test("a member whose forum never answers holds up neither reading nor writing", async () => {
@@ -585,69 +474,4 @@ function onHost() { return new Uint8Array(0); }`,
   const thread = opened.threads[0].thread;
   await forum(ann, { op: "reply", space: roomSpace, thread, text: "anyone?" });
   await until(async () => (await forum(bob, { op: "thread", space: roomSpace, thread })).posts.length === 2, 8000, "bob gets the reply");
-});
-
-test("a persona on two devices: both write, and a stolen one's place is taken", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(22)), 1000);
-  const laptop = await full("laptop", root), bob = await full("bob"), id = laptop.boot.id;
-  const device = (name) => fullOf(name, deviceOf(id));
-  const persona = async (n, request) => {
-    const a = dec(await n.ui("persona", enc(request)));
-    if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
-    return a;
-  };
-  const inRoom = async (...nodes) => {
-    const room = { id: ROOM, name: "town", members: nodes.map((n) => n.me) };
-    for (const n of nodes) await n.context({ rooms: [room] });
-  };
-  /** Link `n` to `others`, and have the laptop add it: in the place of `over`, or as new. */
-  const joins = async (n, others, over) => {
-    for (const o of others) await link(n, o);
-    await inRoom(n, ...others);
-    const { code } = await persona(n, { op: "status" });
-    const { devices } = await persona(laptop, { op: "add", code, name: n.name, over });
-    const stands = async () => (await persona(n, { op: "status" })).state;
-    await until(async () => (await stands()) === "current", 8000, `${n.name} to be added`);
-    await inRoom(n, ...others);
-    return devices.at(-1).ref;
-  };
-  await link(laptop, bob);
-  const phone = await device("phone"), was = await joins(phone, [laptop, bob]);
-  const trip = { op: "start", space: roomSpace, title: "Trip", text: "When?" };
-  const { thread } = await forum(laptop, trip);
-  const say = (n, text) => forum(n, { op: "reply", space: roomSpace, thread, text });
-  const read = async (n) => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
-  const saysAll = async (n, texts) => {
-    const got = async () => (await read(n)).map((p) => p.text).sort().join();
-    const want = [...texts].sort().join();
-    await until(async () => (await got()) === want, 8000, `${n.name} to have ${want}`)
-      .catch(async (e) => { throw new Error(`${e.message}, not ${await got()}`); });
-  };
-  const has = async () => (await titles(phone, roomSpace)).includes("Trip");
-  await until(has, 8000, "the phone has it");
-  await Promise.all([say(laptop, "From the laptop"), say(phone, "From the phone")]);
-  const both = ["Trip\nWhen?", "From the laptop", "From the phone"];
-  for (const n of [bob, laptop, phone]) await saysAll(n, both);
-  assert.ok((await read(bob)).every((p) => p.author === hex(id)), "all are hers");
-
-  // The phone is stolen, and the thief writes. The one bought in its place takes over.
-  await say(phone, "Send money");
-  await saysAll(bob, [...both, "Send money"]);
-  const next = await device("next");
-  await joins(next, [laptop, bob], was);
-  await assert.rejects(say(next, "Too soon"), /confirm your latest posts/);
-  await say(laptop, "Still here");
-  const found = async () => (await persona(next, { op: "status" })).latest
-    .find((l) => l.app === "forum");
-  await until(async () => (await found())?.versions[0].posts.length === 2, 8000, "the phone's two posts");
-  const { latest } = await persona(next, { op: "status" });
-  await persona(next, { op: "confirm", kept: keeping(latest, [(await found()).versions[0].posts[1].id]) });
-  await say(next, "New phone");
-  for (const n of [bob, laptop, next]) await saysAll(n, [...both, "Still here", "New phone"]);
-  // The thief's key adds nothing more, on her own laptop least of all.
-  await say(phone, "More money").catch(() => {});
-  for (const n of [bob, laptop]) await saysAll(n, [...both, "Still here", "New phone"]);
-  // Bob, with his forum cleared, gets it all from her two devices, under the keys they have.
-  await cleared(bob, [bob, laptop, next]);
-  await saysAll(bob, [...both, "Still here", "New phone"]);
 });

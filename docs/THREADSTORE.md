@@ -100,24 +100,22 @@ with u4 the top, which Ann signed. So the four he was sent are the two **peaks**
 
 ## Keys and trees
 
-Where keys come from, and how and why they change, is not threadstore's. An author may write from
-several devices at once, each with a key and so a tree of its own, and a new key may take the place
-of an old one. A root names its key with `ref`, 8 bytes that mean nothing here, and threadstore
-asks the application's `names`:
+Where keys come from, and how and why they change, is not threadstore's. An author may write
+from several devices at once, each with a key and so a tree of its own. A root names its key
+with `ref`, 8 bytes that mean nothing here, and threadstore asks the application's `names`:
 
 - `self()`: this node's author, and the `ref` and public key it signs with;
 - `keyOf(author, ref, peer)`: that public key, or none;
 - `admit(author, ref, peer, context, top)`: whether to take a new root of the key `ref`, whose log
   has that top in that context;
-- `standing(groups)`: for each `[author, refs]`, those of the refs that are still the author's
-  and whose place no other of them took.
+- `standing(groups)`: for each `[author, context, refs]`, those of the refs whose trees count
+  there.
 
 `peer` is the one that sent the root, in case the author's keys have to be asked of it.
 
-**From a key's first root in a context on, no tree of a key whose place it took counts there.** The
-two never count side by side. A reader that takes the new tree reads, takes and serves the earlier
-ones no more. What it kept of them stays on disk, and counts again if the new key turns out never to
-have been the author's.
+**A tree that does not count** is not read, taken or served. It stays on disk, and counts again
+if the application says so, until the application has it deleted (`drop`). A post that two
+trees of an author's have, as another key signed it again, is there once.
 
 **A retired key makes no new state.** Once a reader knows that a key signs no more, `admit`
 refuses a new root of it, whoever sent it. The application may say how far such a key goes, and
@@ -127,24 +125,6 @@ then admits the root with that top, for a reader that has less.
 posts replace one another, as a circle's list or a profile does, names the one replaced as the
 parent. `Threadstore.newest` then gives the one no other names. A post's time is its writer's word,
 and decides only between two written at once.
-
-### Getting one's own posts back
-
-`restore.js` is for an application whose author can move to another key, or lose what is here
-(PERSONA.md, The cutover). `Restore.open` gives a threadstore that also keeps the bodies of what
-the author writes, and that refuses to publish where they have yet to say which posts they keep.
-
-1. **Each peer's copy goes in a store of its own,** its keys under `old.<peer>.`, never served or
-   read by the application. What this node still has is one more copy.
-2. **Copies are compared by their logs' tops,** where the shorter ends. The same top is one
-   history, and the posts of its copies add up; another is a second version.
-3. **The author picks** a version and the posts to keep. One they were not shown is left out.
-4. **`startOver` begins the tree of their key** with those posts as they are, and the copies go. A
-   post's id has the author in it and not the key, so replies, edits and bodies still go by it. A
-   reader takes the author's posts there once more, 109 bytes each, without their bodies.
-
-Posts of the old key that no peer here had are lost then. Nothing proves when that key signed, so
-one that turns up later may be a thief's. A planned move, synced from the old device, loses none.
 
 ## Threat model
 
@@ -158,9 +138,10 @@ ends, as the author's and a keeper's do.
 **A thief with a key** signs as the author, until each reader hears that the key is retired. Which of
 those posts then count is the application's to say (PERSONA.md, Threat model).
 
-**An author who signs two histories under one key** makes a **fork**, as when two copies of a browser
-write while apart. A reader keeps the one it took first and refuses the other, and they are never
-merged. The author picks one as they start over under a new key.
+**An author who signs two histories under one key** makes a **fork**, as when two copies of a
+browser write while apart. A reader keeps the one it took first and refuses the other, and they
+are never merged. The author picks one, and signs that again under another key (PERSONA.md, Two
+versions of the posts).
 
 ## Formats
 
@@ -211,7 +192,7 @@ with OLDER.
 | Longer | taken if its log extends the one held, else it is a **rewrite**, refused |
 | Same count | the tops match, or it is a fork, refused |
 | Shorter | brings nothing |
-| Of a key whose place that of a tree held took | brings nothing |
+| Of a tree that does not count | brings nothing |
 
 A lane is **behind** where the log held shows a later update of its thread. The reader knows the
 count to reach, and any holder may bring it there.
@@ -336,7 +317,8 @@ A context, an author and a thread are bytes, a `ref` is hex, and what is optiona
 | `threads(context)` | `[{ author, ref, thread, count, held }]`, each tree's newest first |
 | `logs(context)`, `authors(context)` | `[{ author, ref, start, end }]`, each tree's log, which has older threads to page back to where `start` is past 0; and who has a tree there |
 | `heads(context, [author])` | the trees that count |
-| `signedPosts(head, [more])`, `topAt(head, n)` | a tree's posts in the order they were signed, with another copy's; and its log's top at n updates |
+| `kept()`, `drop(tree)` | every tree kept, `{ author, ref, context }` each, whether it counts or not; and to delete one |
+| `signedPosts(head, [more])`, `topAt(head, n)` | a tree's posts in the order they were signed, with another copy's, each with the count of updates up to it; and its log's top at n updates |
 | `Threadstore.newest(posts)` | of posts that name the one they replace, the one that counts |
 
 ## Open questions

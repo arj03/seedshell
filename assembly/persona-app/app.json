@@ -8,7 +8,7 @@
   "services": ["persona", "names"],
   "requires": ["_net", "identity", "fs"],
   "guest": [
-    "../threadstore/threadstore.js", "../threadstore/restore.js", "../blobstore/blobs.js", "guest.js"
+    "../threadstore/threadstore.js", "../guest-lib/persona-restore.js", "../blobstore/blobs.js", "guest.js"
   ],
   "ui": "ui.html"
 }

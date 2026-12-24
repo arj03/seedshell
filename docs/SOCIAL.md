@@ -11,11 +11,11 @@ seedkernel's.
 which works like any other, nick and all, and lasts as long as the browser keeps its key, but
 nothing restores it anywhere else. For one that can be restored from a recovery phrase, open
 the Persona app: **Create persona** shows a 12-word recovery phrase; write it down, then **I
-wrote them down: use this persona**. Each browser has a key of its own, which it can only
-take by restarting: the view makes a new one, has the phrase sign that it is the persona's first
-device, and asks the shell to restart with it. The shell asks you, keeps the key's seed (never the
-phrase) on the device, and reloads, with what the apps kept. Apps reading names through Persona
-know you by the persona id.
+wrote them down: use this persona**. Each browser has a key of its own, which it can only take
+by restarting: the view makes a new one, has the phrase sign that it is the persona's first
+device, and asks the shell to restart with it. The shell asks you, keeps the key's seed (never
+the phrase) on the device, and reloads, with what the apps kept. Apps reading names through
+Persona know you by the persona id.
 
 **The phrase is not a backup on its own.** It gives the persona's id and the right to add and
 retire its devices. It does not hold your posts, or say which devices the persona has now.
@@ -33,34 +33,39 @@ meet keeps it, so the shell and every app, chat and jam among them, call you by 
 comes back on a new device from a peer that kept it, for a persona from a phrase. Creating a
 persona from a phrase makes a new persona, which gets a nick of its own.
 
-**When a browser loses its state**, or the device is lost: link a browser first, in a room, to a
-peer or keeper that holds the persona. Then **Use a phrase I have**, type the words and
-**Continue**, which asks the linked peers for the persona. It lists your devices, and you say of
-each whether it is **in use**, **retired** or **never mine**. Say which one this browser takes the
-place of, and press **Use it here**. It restarts with a new key, and the old one counts no more.
-The forum gets your own posts back from the members who hold them, thread by thread. The Persona
-app then asks **Is this your latest?**: it shows your posts in each app, what they say and when,
-and which peers have the same. You can read meanwhile, but write nothing until you say yes, and
-your own old posts and circles appear in the apps only then, but for those this browser had. If a
-newer post is missing, link to a peer that has it first: what you wrote after the ones shown may
-otherwise be lost.
+**When you lose your only device,** link a browser first, in a room, to a peer or keeper that
+holds the persona. Then **Use a phrase I have**, type the words and **Continue**, which asks
+the linked peers for the persona. It lists your devices. Choose the lost one under **This
+browser is taking over from**, and press **Use it here**. The browser restarts with a new key,
+the old one is retired, and you can write at once.
+
+The Persona app then asks **Is this your latest?** It shows the old device's posts in each app,
+what they say and when, and which peers have the same. Your old posts and circles appear in the
+apps once you say yes, but for those this browser had. If a newer post is missing, link to a peer
+that has it first, or it is lost. Each app does its part as you next open it.
+
+**When a browser lost your posts and kept its key,** as after you cleared an app, it asks the
+same. There you can write nothing until you say yes, as what you wrote could belie what was
+lost.
 
 **To use a persona on several devices,** do not type the phrase on each. On the new one press
-**Add to a persona I have** and paste the persona id, which **Copy persona id** gives on a device
-that has it. The browser restarts with a key of its own and shows a code. Link the two, in a room,
-and type the code under **Your devices** on the other, with a name for it. Both then write as you,
-at the same time if you like, and peers see one person. The names are public.
+**Add to a persona I have** and paste the persona id, which **Copy persona id** gives on a
+device that has it. The browser restarts with a key of its own and shows a code. Link the two,
+in a room, and type the code under **Your devices** on the other, with a name for it. Both then
+write as you, at the same time if you like, and peers see one person. The names are public.
 
-- **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added it.
-  It can post no more, and all it posted stays. For the first device you need the phrase: press
-  **Use the phrase** on any of the others, and **Only change the devices**.
-- **To remove what a thief posted,** add a new device **in place of** the stolen one, retired or
-  not. **Is this your latest?** there lists what the old one posted. Untick what you did not write:
-  it is gone for everyone who learns of the new key. With no new device at hand, a second browser
-  profile will do, and you can retire it after.
-- **If a thief had a device that added others,** they may have added some of theirs. As you retire
-  or replace it you say of each whether it is yours: one that was **never mine** goes with all it
-  wrote.
+- **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added
+  it, or on your first one. It can post no more, and all it posted stays. For the first device
+  you need the phrase: press **Use the phrase** on any of the others, say that it is
+  **retired**, and press **Only change the devices**.
+- **If a thief had it,** they may have added devices, or retired some. As you press **Retire**
+  it lists what the device did: press **Cut from here** at the first that was not you, and that
+  and all after it is undone.
+- **To remove what a thief posted,** add a new device, and choose **taking over from** the
+  stolen one as you type its code. On the new device the Persona app asks **Is this your
+  latest?** Press **Cut from here** at the first post that is not yours, and say yes: that and
+  all after it is gone for everyone who learns of it. With no new device at hand, a second
+  browser profile will do, and you can retire it after.
 
 **When someone else may have your words,** they can take the persona over at any time, and only
 closing it stops that. Type the phrase, **Continue**, and press **Close it for good** twice. The
@@ -68,9 +73,8 @@ persona then counts for nothing for everyone who hears of it. Create another, an
 know you.
 
 **When two browsers used the same key,** as after a copied browser profile, there may be two
-versions of your posts. Put a new key in its place, and **Is this your latest?** lists both, with
-what each says and who has it. Pick one, and everyone gets that one. Your posts come from the peers
-linked, and from the browser if it had the persona already.
+versions of your posts. Add a device that takes over from that one, and **Is this your latest?**
+lists both, with what each says and who has it. Pick one, and everyone gets that one.
 
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under
@@ -100,8 +104,8 @@ Network tab says how much each app keeps here, and each app says who else keeps 
   map under it shows whose posts each member keeps, and a row in red is kept nowhere but its
   author's device. **Keep** beside a member holds their posts in that space here, images and
   all, for whenever they need them back: a keeper for one person.
-- **Persona, Who keeps your persona** asks the peers linked whether they hold your persona's
-  history to its newest step, and your profile: those are the peers a new device restored
+- **Persona, Who keeps your persona** asks the peers linked whether they hold the newest posts
+  about your persona's keys, and your profile: those are the peers a new device restored
   from your phrase can get them back from, once it is linked to them.
 - **Images** are kept whole by their poster, by keepers and by whoever keeps the poster's
   posts. Anyone else keeps the ones they looked at in a cache of at most 20 MB, the oldest
@@ -120,7 +124,7 @@ them signs the same bytes:
 
 ```json
 "guest": [
-  "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../threadstore/restore.js",
+  "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../guest-lib/persona-restore.js",
   "../blobstore/blobs.js",
   "guest.js"
 ]
@@ -131,15 +135,20 @@ are the prelude's: `browser/bytes.js` (`toHex`, `fromHex`, `concat`) and guest-l
 (integers as bytes, a reader, the app's fs, SHA-256), behind seedkernel's op-frame
 (`utf8Encode`). [THREADSTORE](THREADSTORE.md) has threadstore's rules, formats, storage and
 interface, and [BLOBSTORE](BLOBSTORE.md) blobstore's. Their tests run them in-process
-(`test/guest-harness.mjs`), beside each in `assembly/`.
-An app hands each the peers' frames that name it (The wire).
+(`test/guest-harness.mjs`), beside each in `assembly/`. An app hands each the peers' frames that
+name it (The wire).
+
+`persona-restore.js` is persona's part in each of these apps. Persona decides what becomes of a
+retired device's posts, and only the app can sign and delete what is its own (PERSONA.md, A
+retired device's posts). An app opens its store through it (`Restore.open`), calls `review` as
+it meets a peer and as its view opens, and knows no more of keys that change.
 
 `names` answers who signs: `personaNames()` (`guest-lib/persona-names.js`) asks the persona app
 in JSON, so persona must be installed beside an app on threadstore. A root names its key by
-`ref`: the start of the id of the post that added the key (PERSONA.md, Posts about keys). Its `idOf`, `keys`, `version` and `profiles` are for the apps;
-threadstore asks `self`, `keyOf`, `admit` and `standing`, and restore.js `mine`, `kept`, `found`
-and `ends`. Every node is one of a persona's devices, or else a persona of its own key (The
-bundles).
+`ref`: the start of the id of the post that added the key (PERSONA.md, Posts about keys). Its
+`idOf`, `keys`, `version` and `profiles` are for the apps; threadstore asks `self`, `keyOf`,
+`admit` and `standing`, and persona-restore.js `mine`, `found`, `cuts`, `say` and `expired`.
+Every node is one of a persona's devices, or else a persona of its own key (The bundles).
 
 ## The wire
 
@@ -176,10 +185,10 @@ alike (BLOBSTORE.md). Each app routes them in its `guest.peer`, and the drivers 
   peers that may read it: a circle's code is its id and a secret.
 - **Peers newly linked are caught up with.** `guest-lib/context.js` hands an app the peers
   each new context links (`guest.context`'s `met`): persona asks them whose they are and what
-  is new of the personas it holds, circles hands them its knocks still waiting, asks them which circle
-  lanes it may read and for the fresh knocks they hold for shared circles, syncs the circles
-  where they differ, and takes any circle it did not know that it is in; forum catches up on
-  the spaces it shares with them.
+  is new of the personas it holds; circles hands them its knocks still waiting, asks them which
+  circle lanes it may read and for the fresh knocks they hold for shared circles, syncs the
+  circles where they differ, and takes any circle it did not know that it is in; forum catches up
+  on the spaces it shares with them.
 
 ## Encodings
 
@@ -188,7 +197,7 @@ THREADSTORE.md, and Persona's in PERSONA.md.
 
 | What | Encoding |
 | --- | --- |
-| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `standing`, `mine`, `kept`, `found`, `ends`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
+| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `standing`, `mine`, `found`, `cuts`, `say`, `expired`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32]`, the persona this node is to be a device of; kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[3][name len u8][name][admins u16][ids][secret 16]`; the circle's code is its id and that secret. Accept (1): the knock. Kick (2) and ban (3): `[target 32][n u16][knock ids][m u16][the target's accept post ids]`. Unban (4): `[n u16][the target's knock ids]`, its parent the ban's link. |
 | Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
@@ -199,68 +208,68 @@ host's crypto has no Argon2.
 
 ## The bundles
 
-**Persona** (`persona-app/guest.js`) keeps the posts about each persona's keys, and works out from
-the id which of them count (`judge`), again whenever something of that persona's comes. It indexes
-which personas have which peer key. Its service (`onApp`) is as PERSONA.md has it.
-The shell hands it the note its view kept with the boot seed at `onHost` (`boot`), once after
-install and before the context, and it answers where the node stands: current, asking to be a
-device, retired or replaced, or closed. What the phrase signed is in the store already, so a
-device the phrase added knows that it counts before it meets anyone. The note is empty when the
-node's key is its own, and the guest then signs the first tree of a persona of that key. Every
-entrypoint defers, so two nodes asking each other at once do not each hold their realm and wait
-out the deadline.
+**Persona** (`persona-app/guest.js`) keeps the posts about each persona's keys, and works out
+from the id which of them count (`judge`), again whenever something of that persona's comes. It
+indexes which personas have which peer key. Its service (`onApp`) is as PERSONA.md has it. The
+shell hands it the note its view kept with the boot seed at `onHost` (`boot`), once after
+install and before the context, and it answers where the node stands: a persona of its own key,
+a device in use, asking to be one, retired, or closed. What the phrase signed is in the store
+already, so a device the phrase added knows that it counts before it meets anyone. The note is
+empty when the node's key is its own, and the guest then signs the first tree of a persona of
+that key. Every entrypoint defers, so two nodes asking each other at once do not each hold
+their realm and wait out the deadline.
 
-A persona's **profile**, its nick and picture, is a post beside those, its body a blob; the last
-counts (PERSONA.md, The profile). A node takes the trees of its own persona, of one a linked peer
-says it is, of those an app or a keeper asked for, and of those it holds already (`accepts`); any
-other a peer offers is refused, so a peer cannot fill a node with personas it minted. A profile signed here is pushed to the linked peers, one asked for and not held is
-synced from them, and this node's own persona's is signed again by a new key as every post is
-(PERSONA.md, The cutover). The guest claims the shell's `names` service too: the shell asks it
-at `onHost` `names`, and it answers each persona's current keys with its nick, which the shell
-puts in every app's context. Circles and forum ask the `profiles` call for their views' names
-and pictures.
+A persona's **profile**, its nick and picture, is a post beside those, its body a blob; the
+last counts (PERSONA.md, The profile). A node takes the trees of its own persona, of one a
+linked peer says it is, of those an app or a keeper asked for, and of those it holds already
+(`accepts`); any other a peer offers is refused, so a peer cannot fill a node with personas it
+minted. A profile signed here is pushed to the linked peers, and one asked for and not held is
+synced from them. The guest claims the shell's `names` service too: the shell asks it at
+`onHost` `names`, and it answers each persona's keys in use with its nick, which the shell puts
+in every app's context. Circles and forum ask the `profiles` call for their views' names and
+pictures.
 
-**Circles** (`circles-app/guest.js`) keeps the circles it is in under `c.<circle>`, its own knock
-while it waits under `j.<circle>`, and knocks peers sent it under `k.<circle>.<knock id>`. It
-computes a circle's members from every post in every writer's lane, by CIRCLES.md's rule:
-first the admins, judging the owner's own kicks and bans alone, then everyone, with ranks;
-then local exclusions (`e.<id>`). Each knock is checked once against the key of its joiner's it
-names, which the names fetch from a linked peer if need be, and the result kept until the
-names move. A circle's context is its id, and its lanes and the bodies they name (blobs, kept for
-good) are served only to a member's current keys. Who is in depends on every post, so every
-node keeps its circles whole (threadstore's "all": every log and lane from its start), and
-fetches the bodies missing after each sync, never while it answers a peer. A circle it does not know is taken only if, with the lanes a peer lets it read, the rule
-puts this node in it, which only its own knock can. Before it writes in a circle, a node syncs
-it with the members linked, so that a node that lost its own posts writes after them. A fresh
-knock is kept by a member of its circle, from its joiner or a member, for the view to show,
-and handed to a member that asks on linking; one expired is dropped. Member keys the names do not have yet are asked of linked
-members once per change, and every caller meanwhile waits on the one ask.
+**Circles** (`circles-app/guest.js`) keeps the circles it is in under `c.<circle>`, its own
+knock while it waits under `j.<circle>`, and knocks peers sent it under `k.<circle>.<knock
+id>`. It computes a circle's members from every post in every writer's lane, by CIRCLES.md's
+rule: first the admins, judging the owner's own kicks and bans alone, then everyone, with
+ranks; then local exclusions (`e.<id>`). Each knock is checked once against the key of its
+joiner's it names, which the names fetch from a linked peer if need be, and the result kept
+until the names move. A circle's context is its id, and its lanes and the bodies they name
+(blobs, kept for good) are served only to a member's current keys. Who is in depends on every
+post, so every node keeps its circles whole (threadstore's "all": every log and lane from its
+start), and fetches the bodies missing after each sync, never while it answers a peer. A circle
+it does not know is taken only if, with the lanes a peer lets it read, the rule puts this node
+in it, which only its own knock can. Before it writes in a circle, a node syncs it with the
+members linked, so that it goes by what its persona's other devices posted. A fresh knock is
+kept by a member of its circle, from its joiner or a member, for the view to show, and handed
+to a member that asks on linking; one expired is dropped. Member keys the names do not have yet
+are asked of linked members once per change, and every caller meanwhile waits on the one ask.
 
-**Forum** (`forum-app/`, its guest's files listed in `app.json`) takes a space by thread. Catching
-up, it reads the end of every member's log from the members linked (the last 256 updates),
-which names their newest threads, and syncs the threads it holds, each member's ten newest,
-those named by a view, and every thread of an author it keeps, itself among them, whose log it
-reads back to its start (`older`), so that a node that lost its posts gets them back. Then
-it fetches the bodies those posts name that it lacks, as blobs, and keeps them for good while
-it holds the post. A thread is
-read from the newest posts of each member's lane, with its start, and paged back from there; it is
-synced when opened, and again before this node writes in it. A post pushed to a member online
-brings its thread, whichever it is, and a thread once held stays held. Asked to show all, or
-on a keeper's circle spaces, the whole space is synced: every log and every lane, each from
-its start. In a circle, only members' lanes are
-taken (`accepts`). A thread is drawn from every member's lane of it, in time order, with what
-each post answers. The bodies and images a deletion takes away are dropped as it arrives, not
-when the thread is read, unless a post still shown names the same bytes. A post shows an image by reference, its hash and size, so reading a
-thread brings no image: the view asks for one only when it scrolls into view, and the guest
-fetches it then from the members linked, its author first, checks it against the hash the
-signed post names, and keeps it to serve to the space: for good when it keeps the poster's
-posts (its own, a keeper's circles, a member it keeps, `kw.<context>.<author>`), and otherwise
-in blobstore's cache of the 20 MB fetched last, which counts as no copy; a member's images
-go into that cache once this node stops keeping its posts. The post carries a thumbnail of a
-few KB, so every holder of the post shows it before the image comes, or when nobody who has
-the image is online. The forum takes whole lanes: it does not yet ask for only a lane's
-newest posts, which threadstore can. A keeper fetches every image of the spaces it keeps. The view cuts an
-image to a JPEG as chat does, and draws a thread as a tree of replies.
+**Forum** (`forum-app/`, its guest's files listed in `app.json`) takes a space by thread.
+Catching up, it reads the end of every member's log from the members linked (the last 256
+updates), which names their newest threads, and syncs the threads it holds, each member's ten
+newest, those named by a view, and every thread of an author it keeps, itself among them, whose
+log it reads back to its start (`older`), so that a node that lost its posts gets them back.
+Then it fetches the bodies those posts name that it lacks, as blobs, and keeps them for good
+while it holds the post. A thread is read from the newest posts of each member's lane, with its
+start, and paged back from there; it is synced when opened, and again before this node writes
+in it. A post pushed to a member online brings its thread, whichever it is, and a thread once
+held stays held. Asked to show all, or on a keeper's circle spaces, the whole space is synced:
+every log and every lane, each from its start. In a circle, only members' lanes are taken
+(`accepts`). A thread is drawn from every member's lane of it, in time order, with what each
+post answers. The bodies and images a deletion takes away go to blobstore's cache as it
+arrives, not when the thread is read, unless a post still shown names the same bytes. A post
+shows an image by reference, its hash and size, so reading a thread brings no image: the view
+asks for one only when it scrolls into view, and the guest fetches it then from the members
+linked, its author first, checks it against the hash the signed post names, and keeps it to
+serve to the space: for good when it keeps the poster's posts (its own, a keeper's circles, a
+member it keeps, `kw.<context>.<author>`), and otherwise in blobstore's cache of the 20 MB
+fetched last, which counts as no copy; a member's images go into that cache once this node
+stops keeping its posts. The post carries a thumbnail of a few KB, so every holder of the post
+shows it before the image comes, or when nobody who has the image is online. A keeper fetches
+every image of the spaces it keeps. The view cuts an image to a JPEG as chat does, and draws a
+thread as a tree of replies.
 
 **Who keeps what is asked, not tracked.** Forum's `copies` asks each linked member of a space
 which lanes of it they hold (`LIST`), and keeps each answer as a receipt with its time
@@ -291,8 +300,7 @@ The phrase and the top key's seed live in the view alone, while the phrase is sh
 A keeper (`npm run keeper`, `node/keeper.mjs`) is a storage box for circles: an
 always-on node with no page that joins circles like any member and keeps every member's data
 whole. It has the history to serve, and once it knows that a key is retired it refuses anything
-new that key signs. It runs
-the three bundles as they are, in the headless shell
+new that key signs. It runs the three bundles as they are, in the headless shell
 (`node/shell.mjs`, `hostNode`): several apps with no head, each told the context as it
 changes, and driven by the script through their `ui` op. Its store is seedkernel's `NodeFs`
 on a directory (`--dir`, `keeper-data`). Its key is in a file (`--key`, `keeper.key`),
@@ -330,7 +338,7 @@ it holds when that changes:
 | App | `keep` |
 | --- | --- |
 | Circles | Syncs every circle a linked peer lets it read where a lane differs from what it holds (`LIST`), asks peers for fresh knocks they hold for shared circles, and takes a circle it was let into, as every node does on meeting a peer. Answers the state the view draws, whose members the script hands on. |
-| Persona | `{ op: "keep", ids }`: asks every linked peer for the newer records of each persona in `ids`, every member of every circle, and for what is new of their profiles, so the keeper can serve both to a member recovering on a new device. |
+| Persona | `{ op: "keep", ids }`: asks every linked peer for what is new of each persona in `ids`, every member of every circle: the posts about its keys, and its profile. So the keeper can serve both to a member recovering on a new device. |
 | Forum | Marks the node a keeper, syncs the whole of every circle space from then on (not ten newest threads), and catches up on each. Room spaces are skipped, on `keep`, on a push and on meeting a peer: a room is only where the keeper meets members. Answers what it holds of each space: the members' trees, one per author and key, the posts in them, and the images. |
 
 **Joining** is the keeper's own, as anyone's: its operator starts it with a circle's code
@@ -373,9 +381,11 @@ how far the others have got.
   that has it; link to the member, or to whoever let them in.
 - **Persona says nobody linked knows the persona.** A new device needs it from a peer that holds
   it: join a room with someone who has met the persona.
-- **Persona says this key no longer counts.** It was retired, or another took its place. Press
+- **My old posts do not show on a new device.** Say yes in the Persona app (**Is this your
+  latest?**), then open the app they are in, linked to a peer that has them.
+- **Persona says this key no longer counts.** It was retired. Press
   **Give this browser a new key** and add it on another of your devices, or use the phrase,
-  linked to a peer that holds the persona; or forget it on this device.
+  linked to a peer that holds the persona; or **Stop using it in this browser**.
 - **A device does not find the code.** Link the two first: the one that shows the code answers
   only a peer linked to it.
 - **Using a persona does not restart the browser.** The shell asks before it restarts:

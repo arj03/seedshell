@@ -44,15 +44,15 @@ When peers know you only by your key, losing it means starting over, a thief who
 and using it on two devices at once can split your history in two. With
 [Persona](docs/PERSONA.md) you can replace the key and keep your name.
 
-Your 12-word recovery phrase adds your first device, and only the phrase can put a new key in its
-place. It is kept on no device, so a thief who has a device's key, current or old, cannot take
-your name or stop you. A new key signs your posts again, and nothing the key before it signed
-counts any more. That one step handles three problems:
+Your 12-word recovery phrase adds your first device, and only the phrase can retire it. It is
+kept on no device, so a thief who has a device's key, current or old, cannot take your name or
+stop you. A new device takes over from the old one, with a key of its own. That handles three
+problems:
 
 - **You lost your key.** Your posts come back from the peers that have them, and the new key
   signs them.
-- **Someone stole it.** You leave out the posts you did not write, and they are gone for
-  everyone who learns of your new key.
+- **Someone stole it.** You cut the old device's posts from the first you did not write, and that
+  and all after it is gone for everyone who learns of it.
 - **Your history forked,** because two devices used the same key while apart. You look at each
   version, choose one, and it becomes everybody's.
 
@@ -61,13 +61,13 @@ If someone else gets the phrase, you can close the persona with it, so that nobo
 and start a new one.
 
 This works because you may rewrite your own history here, once with each new key. That is a
-trade-off: a post you signed is not there for good, since you can leave it out when you move.
+trade-off: a post you signed is not there for good, since you can cut it when you move.
 
-You can be the same persona on several devices. Each has a key of its own, which another of your
-devices added, so they can write at the same time, and peers see one person. If your phone is
-stolen, you retire it on the device that added it: the thief can no longer write as you, and what
-you posted stays. To remove what the thief wrote, you put a new key in the phone's place. You need
-the phrase only for the first device.
+You can be the same persona on several devices. Each has a key of its own, which another of
+your devices added, so they can write at the same time, and peers see one person. If your phone
+is stolen, you retire it on the device that added it: the thief can no longer write as you, and
+what you posted stays. To remove what the thief wrote, a new phone takes over from the old one.
+You need the phrase only for the first device.
 
 Other systems choose differently. In Scuttlebutt a feed can only be added to, so nobody can
 change what was said. But then a lost or stolen key means

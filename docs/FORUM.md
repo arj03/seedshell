@@ -97,7 +97,7 @@ to the members linked.
 **Deleting** lets go of the body of the post and of its edits, and the images they show,
 here and on every holder as the deletion arrives, unless a post still shown names the same
 bytes. They go to the blobstore's cache, not away: a deletion may be a thief's, and the
-author's next key can leave it out (PERSONA.md, Keeping what a removal drops). The post then
+author's next device can cut it (PERSONA.md, Keeping what a removal drops). The post then
 counts again, and its body is held for good again.
 
 ## Images

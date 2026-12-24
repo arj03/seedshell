@@ -18,7 +18,7 @@
 // keeps the circle's posts, a reload that keeps everything, a forum cleared that gets its
 // posts back from the other tab, both tabs clearing their circles and forum at once,
 // which get the circle's thread back from the keeper alone, and the persona restored from its
-// phrase in the other tab, which writes once it is confirmed. Run it after a change to the
+// phrase in the other tab, which writes at once and cuts a thread. Run it after a change to the
 // shell or a view:
 //
 //   npm run e2e            (after `npm run build`)
@@ -1397,9 +1397,8 @@ try {
     await waitFor(`${tab.name}: with its text`, async () => (await postsShown(tab)) === "Just us.");
   }
 
-  // 38. E takes D's place in its persona, with the phrase. E's Persona app shows when
-  //     the newest posts found were and who has the same, and no app writes until E says they
-  //     are the latest
+  // 38. E takes over from D's device in its persona, with the phrase. E's Persona app shows when
+  //     the newest posts found were and who has the same, and E writes at once
   await openApp(E, "Persona");
   await persona(E, `${click("restore")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
   await waitFor("E: finds D's persona by its phrase, and offers to take its device's place", async () =>
@@ -1417,11 +1416,11 @@ try {
   await waitFor("E: and the circle it was in, which it kept", async () =>
     (await spaceNames(E)).includes("◯ friends"), 30000);
   await pickSpace(E, "#forum");
-  await startThread(E, "Too soon", "Not yet.");
-  await waitFor("E: the forum writes nothing, and says why", async () =>
-    (await forum(E, "document.body.textContent")).includes("confirm your latest posts in the Persona app first"));
-  //     The post that started the circle's thread is left out.
-  await persona(E, "[...document.querySelectorAll('#latest-list label')].find((l) => l.textContent.includes('Circle only')).click()");
+  await startThread(E, "At once", "Already.");
+  await waitFor("E: the forum writes before it is answered", async () => (await postsShown(E)) === "Already.", 30000);
+  //     The post that started the circle's thread is cut.
+  await persona(E, "[...document.querySelectorAll('#latest-list li')].find((l) => l.textContent.includes('Circle only') && l.querySelector('button')).querySelector('button').click()");
+  check(/Circle only.*Keep/.test(await persona(E, "document.querySelector('#latest-list li.gone')?.textContent")), "E: cuts the thread, and may still keep it");
   check(!(await persona(E, shown("latest-two"))), "E: and says nothing of another version, as there is none");
   await persona(E, click("confirm"));
   await waitFor("E: confirmed, it asks no more", async () => persona(E, `!${shown("latest")}`));
@@ -1436,7 +1435,7 @@ try {
   await waitFor("E: and the forum writes", async () => (await postsShown(E)) === "Same me.", 30000);
   await back(E);
   await pickSpace(E, "◯ friends");
-  await waitFor("E: without the thread left out", async () => (await threadTitles(E)) === "Moved", 30000);
+  await waitFor("E: without the thread it cut", async () => (await threadTitles(E)) === "Moved", 30000);
   //     D, whose key counts no more, goes on as another device of the persona's: it restarts
   //     with a new key and shows a code, which E adds it by. It is in the circle with no
   //     request of its own, and writes there as the same persona
@@ -1467,9 +1466,9 @@ try {
     (await threadTitles(E)).includes("Two devices"), 30000);
   // 39. where two devices wrote apart on one key, as the view is told here, one version of the
   //     posts is picked, and what it says is what is shown
-  const version = (nick, id) => ({ here: false, whole: true,
+  const version = (nick, id) => ({ top: id.repeat(64), end: 1, whole: true,
     peers: [{ peer: id.repeat(64), nick, same: true }],
-    posts: [{ id: id.repeat(64), time: 1, text: `written by ${nick}` }] });
+    posts: [{ id: id.repeat(64), time: 1, count: 1, text: `written by ${nick}` }] });
   const question = { app: "forum", key: "forum.00", tree: "8000000000000001", own: false,
     device: "laptop", versions: [version("bob", "a"), version("cat", "b")] };
   const told = { type: "status", state: "current", id: personaId, held: true, latest: [question] };

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
-import { PersonaPhrase as P, bootFrom, deviceOf, keeping } from "./persona-seed.mjs";
+import { PersonaPhrase as P, bootFrom, deviceOf, cutting } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -23,7 +23,7 @@ const probe = probeOf("circles");
 /** A node with persona, circles and the probe: booted as `boot` says, or as the first device of
  *  the phrase of `root`, or as the one after it, with the phrase typed on node `on`. */
 async function circleNode(name, { root = null, on = null, boot = null } = {}) {
-  boot ??= root ? await bootFrom(root, on ? { on, inPlace: "laptop" } : {}) : null;
+  boot ??= root ? await bootFrom(root, on ? { on, after: "laptop" } : {}) : null;
   const n = await standUp(name, boot ? { identity: boot.identity } : {});
   await n.install(personaBlob, { note: boot?.note, from: boot?.from });
   await n.install(circlesBlob);
@@ -68,19 +68,6 @@ async function letIn(n, circle, by) {
   await ui(by, { op: "accept", circle, knock: (await request()).knock });
   await until(async () => (await circleOf(n, circle))?.in, 8000, `${n.name} is let in`);
 }
-/** `n`'s user confirms what Persona shows, but for the posts `leftOut` picks of the circles'. */
-async function confirm(n, leftOut = () => []) {
-  const { latest } = dec(await n.ui("persona", enc({ op: "status" })));
-  const posts = latest?.find((l) => l.app === "circles")?.versions[0].posts ?? [];
-  const kept = keeping(latest, leftOut(posts).map((p) => p.id));
-  await n.ui("persona", enc({ op: "confirm", kept }));
-  return posts;
-}
-/** `n`'s circles has found posts of its user's to ask about. */
-const asked = (n) => until(async () => {
-  const { latest } = dec(await n.ui("persona", enc({ op: "status" })));
-  return latest?.some((l) => l.app === "circles");
-}, 8000, `${n.name} is asked`);
 const idOf = async (n) => (await ui(n, { op: "state" })).me;
 const inCircle = async (n, circle, who) => (await membersOf(n, circle)).includes(who.me);
 const persona = async (n, request) => dec(await n.ui("persona", enc(request)));
@@ -288,8 +275,8 @@ test("a member's new device: the service's version moves, and it hands out the n
   await until(async () => (await keysIn(owner, id)).current.includes(ann.me), 8000, "ann's key");
   const before = await service(owner, { op: "version" });
 
-  // Ann's phrase puts a new device in the place of hers. Nothing in the circle changes, but the
-  // key an app holds for her does.
+  // Ann's phrase adds a new device, and retires hers. Nothing in the circle changes, but the key
+  // an app holds for her does.
   const fresh = await circleNode("ann-new", { root, on: owner });
   await mesh(owner, fresh);
   await until(async () => (await keysIn(owner, id)).current.includes(fresh.me), 8000, "her new key");
@@ -321,109 +308,35 @@ function onHost() { return Uint8Array.of(lost); }`,
   await until(async () => (await requests())[0] === joiner.me, 8000, "the owner hears it");
 });
 
-test("an owner's new device takes back what a thief did, and a newcomer reads the circle", async () => {
+test("an owner's device is stolen: a new one takes back what the thief did, for newcomers too", async () => {
   const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(11)), 1000);
   const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
   await mesh(owner, ann);
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
   await letIn(ann, id, owner);
-
   // Whoever has the owner's device makes Ann an admin.
   await ui(owner, { op: "admin", circle: id, id: await idOf(ann), on: true });
   await until(async () => (await circleOf(ann, id)).rank === 1, 8000, "ann is told she is an admin");
 
-  // The owner's phrase puts a new device in its place, which takes the circle back from Ann and,
-  // once confirmed, signs what the owner wrote again, without the thief's.
+  // The owner's new device has another circle at once, and this one from Ann once its user has
+  // said from where on it was the thief.
   const moved = await circleNode("owner-new", { root, on: ann });
   await mesh(ann, moved);
-  await asked(moved);
-  assert.equal(await circleOf(moved, id), undefined, "a circle of one's own waits with one's posts");
-  await assert.rejects(ui(moved, { op: "create", name: "other" }), /confirm your latest posts/);
-  const said = await confirm(moved, (posts) => posts.slice(-1));
-  assert.deepEqual(said.map((p) => p.text),
-    ["started the circle", "let someone in", "the circle's name, code or admins"]);
-  // Told the context, as when Persona has news, circles starts over, and tells the members.
-  await moved.context();
+  await ui(moved, { op: "create", name: "other" });
+  const found = async () => (await persona(moved, { op: "status" })).latest;
+  await until(async () => (await found()).length > 0, 8000, "it shows the owner's posts");
+  const latest = await found(), says = latest[0].versions[0].posts.map((p) => p.text);
+  assert.deepEqual(says, ["started the circle", "let someone in", "the circle's name, code or admins"]);
+  await persona(moved, { op: "confirm", cuts: cutting(latest, says[2]) });
   assert.equal((await circleOf(moved, id))?.rank, 2, "the new device has the circle");
   await until(async () => (await circleOf(ann, id)).rank === 0, 8000, "ann is an admin no more");
 
-  // Bob, new to both, meets only Ann, who lets him in. He takes what the owner signed again.
+  // Bob, new to both, meets only Ann, who lets him in.
   const bob = await circleNode("bob");
   await mesh(ann, bob);
   await letIn(bob, id, ann);
   assert.equal((await circleOf(bob, id)).name, "friends");
   await until(async () => (await membersOf(bob, id)).join() === [moved.me, ann.me, bob.me].sort().join(), 8000, "bob sees the owner by its new key");
-});
-
-test("a new key signs nothing the old one adds, and a post held back counts for nothing", async () => {
-  const [annRoot, ownerRoot] = await Promise.all([13, 14].map(async (n) =>
-    await P.root(await P.newPhrase(new Uint8Array(16).fill(n)), 1000)));
-  const [owner, ann] = [await circleNode("owner", { root: ownerRoot }), await circleNode("ann", { root: annRoot })];
-  const bob = await circleNode("bob");
-  await mesh(owner, ann, bob);
-  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
-  for (const n of [ann, bob]) await letIn(n, id, owner);
-
-  // Ann moves to her next key, having written nothing in the circle. A thief has her old
-  // device, which hears of no move.
-  const names = "return isDevice(ref) ? keyOf(id, ref) :";
-  const deaf = await appBundle("persona", { patch: [names,
-    `if (!isDevice(ref) && numberOf(ref) > 1) return null;\n${names}`] });
-  await ann.install(deaf, { note: ann.boot.note });
-  const annNew = await circleNode("ann-new", { root: annRoot, on: owner });
-  await mesh(owner, annNew);
-  await until(async () => (await circleOf(annNew, id))?.in, 8000, "ann is back");
-  await confirm(annNew);
-  // The thief lets Mallory in, who tells Ann's new device. It asks of the post, and counts and
-  // signs it for nobody.
-  const mallory = await circleNode("mallory");
-  await mesh(ann, mallory);
-  await letIn(mallory, id, ann);
-  await mesh(mallory, annNew);
-  await asked(annNew);
-  for (const n of [annNew, owner]) await ui(n, { op: "refresh" });
-  for (const n of [annNew, owner]) assert.ok(!(await inCircle(n, id, mallory)), n.name);
-  await confirm(annNew, (posts) => posts);
-  for (const n of [annNew, owner]) await ui(n, { op: "refresh" });
-  for (const n of [annNew, owner]) assert.ok(!(await inCircle(n, id, mallory)), n.name);
-
-  // A thief with the owner's key makes Bob an admin from the future, and serves the log that
-  // says so without the post, until the owner has confirmed.
-  const thiefs = await appBundle("circles", { patches: [
-    ["now = () => Date.now(), maxAnswer", "now = () => Date.now() + 3e11, maxAnswer"],
-    [".filter(({ l, had }) => l.end > had", ".filter(({ l, had }) => false && l.end > had"]] });
-  const bobId = await idOf(bob);
-  await owner.install(thiefs);
-  await owner.context();
-  await ui(owner, { op: "admin", circle: id, id: bobId, on: true });
-  const moved = await circleNode("owner-new", { root: ownerRoot, on: annNew });
-  await mesh(annNew, moved);
-  await asked(moved);
-  await confirm(moved);
-  await moved.context();
-  assert.equal((await circleOf(moved, id))?.rank, 2, "the owner is back");
-  await owner.install(circlesBlob);
-  await owner.context();
-  for (const n of [annNew, bob, moved]) await ui(n, { op: "refresh" });
-  assert.equal((await circleOf(annNew, id)).members.find((m) => m.id === bobId).rank, 0);
-});
-
-test("a circle comes back though Circles heard of the peer before the persona had its key", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(12)), 1000);
-  const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
-  await mesh(owner, ann);
-  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
-  await letIn(ann, id, owner);
-
-  // Circles is told of Ann first, and cannot ask her yet; told again, it does.
-  const moved = await circleNode("owner-new", { root, on: ann });
-  moved.apps = new Map([...moved.apps].reverse());
-  await mesh(ann, moved);
-  assert.equal(await circleOf(moved, id), undefined);
-  await moved.context();
-  await asked(moved);
-  await confirm(moved);
-  assert.equal((await circleOf(moved, id))?.rank, 2);
 });
 
 test("a new code voids the old one and the requests made with it; a joiner has one request", async () => {
@@ -493,7 +406,7 @@ test("knocks expire: an expired knock is dropped, while an accepted member stays
   assert.ok(await inCircle(ann, id, ann), "ann still sees herself in");
 });
 
-test("a retired key's knock is refused, and that of the one in its place accepted", async () => {
+test("a retired key's knock is refused, and that of a new one accepted", async () => {
   const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(13)), 1000);
   const [owner, ann] = [await circleNode("owner"), await circleNode("ann", { root })];
   await mesh(owner, ann);
@@ -548,25 +461,6 @@ test("a member's other device is in its circles too, and asks to join as the mem
   const may = (peer, circle) => service(owner, { op: "isMember", circle, peer: peer.me });
   await until(async () => !(await may(phone, id)), 8000, "the phone is out");
   assert.deepEqual([await may(ann, family), await may(ann, id)], [true, true]);
-});
-
-test("a device added after the first one was replaced gets its circles, as the context changes", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(23)), 1000);
-  const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
-  await mesh(owner, ann);
-  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
-  await letIn(ann, id, owner);
-
-  // Confirmed, the moved owner's circles has not been opened since, or heard of a peer.
-  const moved = await circleNode("owner-new", { root, on: ann });
-  await mesh(ann, moved);
-  await asked(moved);
-  await confirm(moved);
-  const phone = await circleNode("phone", { boot: deviceOf(moved.boot.id) });
-  await mesh(phone, moved);
-  await addPhone(phone, moved);
-  await phone.context();
-  assert.equal((await circleOf(phone, id))?.rank, 2, "with no refresh asked for");
 });
 
 test("what one of the owner's devices changes, the other does not undo unheard", async () => {

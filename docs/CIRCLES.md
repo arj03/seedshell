@@ -154,10 +154,9 @@ because it travels in another writer's lane, and between members.
 
 ## When a writer's key changes
 
-**A new key posts nothing until its user confirms what was found** (PERSONA.md, The cutover).
-Then its new node starts a tree in the circle under the new key, with the posts they kept signed
-again, and tells the members. What they leave out, a thief's, no longer counts: someone let in by it
-is out. An owner's new node knows its circle again only then.
+**A new device takes over an old one's posts** as its user says from where on to cut them
+(PERSONA.md, A retired device's posts). What is cut, a thief's, no longer counts: someone let
+in by it is out. An owner whose only device was lost has the circle again only then.
 
 **Before it changes anything in a circle, a node syncs it.** So a device that lost its lane gets it
 back first, and a change goes by what the writer's other devices posted, and does not undo it.
@@ -175,7 +174,7 @@ owner makes a new code.
 too.
 
 **A thief with a member's key,** or the owner's, can post as them until the key is retired and each
-node learns of it. What it signed before stays until a new key takes its place and leaves that out.
+node learns of it. What it signed before stays until a new device takes over and cuts it.
 
 **A peer** can withhold what it has, and nothing else: a shorter lane or an older root replaces
 nothing. But a node cannot tell whether it has the newest of everyone's ([Open
