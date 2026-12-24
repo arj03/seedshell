@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle, probeOf } from "./nodes.mjs";
-import { PersonaPhrase as P, bootFrom, deviceOf, cutting } from "./persona-seed.mjs";
+import { PersonaPhrase as P, bootFrom, deviceOf, retire } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -388,13 +388,14 @@ test("a member's new device: the service's version moves, and it hands out the n
   await until(async () => (await keysIn(owner, id)).current.includes(ann.me), 8000, "ann's key");
   const before = await service(owner, { op: "version" });
 
-  // Ann's phrase adds a new device, and retires hers. Nothing in the circle changes, but the key
-  // an app holds for her does.
+  // Ann's phrase adds a new device in place of hers, which retires that. Nothing in the circle
+  // changes, but the keys an app holds for her do.
   const fresh = await circleNode("ann-new", { root, on: owner });
   await mesh(owner, fresh);
   await until(async () => (await keysIn(owner, id)).current.includes(fresh.me), 8000, "her new key");
   assert.notEqual(await service(owner, { op: "version" }), before, "an app holding the keys is told to take them again");
-  assert.ok((await keysIn(owner, id)).retired.includes(ann.me), "the old key is retired");
+  await retire(fresh, "laptop");
+  await until(async () => (await keysIn(owner, id)).retired.includes(ann.me), 8000, "the old key is retired");
 });
 
 test("a request to join that was lost is heard once the joiner refreshes", async () => {
@@ -419,37 +420,6 @@ function onHost() { return Uint8Array.of(lost); }`,
   await ui(joiner, { op: "refresh" });
   const requests = async () => (await circleOf(owner, id)).requests.map((r) => r.key);
   await until(async () => (await requests())[0] === joiner.me, 8000, "the owner hears it");
-});
-
-test("an owner's device is stolen: a new one takes back what the thief did, for newcomers too", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(11)), 1000);
-  const [owner, ann] = [await circleNode("owner", { root }), await circleNode("ann")];
-  await mesh(owner, ann);
-  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
-  await letIn(ann, id, owner);
-  // Whoever has the owner's device makes Ann an admin.
-  await ui(owner, { op: "admin", circle: id, id: await idOf(ann), on: true });
-  await until(async () => (await circleOf(ann, id)).rank === 1, 8000, "ann is told she is an admin");
-
-  // The owner's new device has another circle at once, and this one from Ann once its user has
-  // said from where on it was the thief.
-  const moved = await circleNode("owner-new", { root, on: ann });
-  await mesh(ann, moved);
-  await ui(moved, { op: "create", name: "other" });
-  const found = async () => (await persona(moved, { op: "status" })).latest;
-  await until(async () => (await found()).length > 0, 8000, "it shows the owner's posts");
-  const latest = await found(), says = latest[0].versions[0].posts.map((p) => p.text);
-  assert.deepEqual(says, ["started the circle", "let someone in", "made someone an admin"]);
-  await persona(moved, { op: "confirm", cuts: cutting(latest, says[2]) });
-  assert.equal((await circleOf(moved, id))?.rank, 2, "the new device has the circle");
-  await until(async () => (await circleOf(ann, id)).rank === 0, 8000, "ann is an admin no more");
-
-  // Bob, new to both, meets only Ann, who lets him in.
-  const bob = await circleNode("bob");
-  await mesh(ann, bob);
-  await letIn(bob, id, ann);
-  assert.equal((await circleOf(bob, id)).name, "friends");
-  await until(async () => (await membersOf(bob, id)).join() === [moved.me, ann.me, bob.me].sort().join(), 8000, "bob sees the owner by its new key");
 });
 
 test("a new code voids the old one and the requests made with it; a joiner has one request", async () => {
@@ -532,6 +502,7 @@ test("a retired key's knock is refused, and that of a new one accepted", async (
   // Ann moves: her old key's waiting knock no longer counts, and her new key's does.
   const fresh = await circleNode("ann-new", { root, on: owner });
   await mesh(owner, fresh);
+  await retire(fresh, "laptop");
   await until(async () => ((await circleOf(owner, id))?.requests ?? []).every((r) => r.knock !== oldKnock), 8000, "the owner drops the old key's knock");
   await assert.rejects(ui(owner, { op: "accept", circle: id, knock: oldKnock }), /no such request|does not check/);
   await letIn(fresh, id, owner);

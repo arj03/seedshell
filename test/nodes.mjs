@@ -163,10 +163,15 @@ export async function standUp(name, { identity, requestMs = REQUEST_MS } = {}) {
   return node;
 }
 
-/** Link two nodes, and wait until each counts the other as a peer. */
+/** Link two nodes, and wait until each counts the other as a peer. Answers what parts them again. */
 export async function link(a, b) {
   const [ca, cb] = wirePair();
   b.channels.give(cb);
   await a.channels.dial(a.shell, b.me, ca);
-  await until(async () => (await a.peers()).includes(b.me) && (await b.peers()).includes(a.me), 8000, `${a.name} ⇄ ${b.name}`);
+  const linked = async () => [(await a.peers()).includes(b.me), (await b.peers()).includes(a.me)];
+  await until(async () => (await linked()).every(Boolean), 8000, `${a.name} ⇄ ${b.name}`);
+  return async () => {
+    for (const end of [ca, cb]) end.close();
+    await until(async () => !(await linked()).some(Boolean), 8000, `${a.name} and ${b.name} apart`);
+  };
 }

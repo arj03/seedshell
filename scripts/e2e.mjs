@@ -1397,34 +1397,44 @@ try {
     await waitFor(`${tab.name}: with its text`, async () => (await postsShown(tab)) === "Just us.");
   }
 
-  // 38. E takes over from D's device in its persona, with the phrase. E's Persona app shows when
-  //     the newest posts found were and who has the same, and E writes at once
+  // 38. E takes the place of D's device in its persona, with the phrase. It writes at once, and has
+  //     D's posts and the circle from the keeper. It retires D's device, and cuts a thread
   await openApp(E, "Persona");
   await persona(E, `${click("restore")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
   await waitFor("E: finds D's persona by its phrase, and offers to take its device's place", async () =>
     persona(E, `${shown("found")} && ${shown("close")} && !!document.getElementById('found-place').value`), 60000);
   await persona(E, click("found-start"), true);
-  await waitFor("E: comes back as D's persona, and asks whether its posts are its latest", async () =>
-    (await persona(E, "status?.id")) === personaId && persona(E, shown("latest")), 60000);
-  await waitFor("E: the circle's thread is found, with no app opened, and the keeper has the same", async () => {
-    await persona(E, click("latest-again"));
-    return /Forum from device · [^·]+ · \S+ has the same/.test(await persona(E, text("latest-list")));
-  }, 30000);
-  check(/Circle only/.test(await persona(E, text("latest-list"))), "E: by what the thread says");
+  await waitFor("E: comes back as D's persona, with nothing to answer", async () =>
+    (await persona(E, "status?.state === 'current' && status.id")) === personaId && persona(E, `!${shown("latest")}`), 60000);
   await openApp(E, "Forum");
   await waitFor("E: the forum offers the room", async () => (await spaceNames(E)).includes("#forum"), 30000);
   await waitFor("E: and the circle it was in, which it kept", async () =>
     (await spaceNames(E)).includes("◯ friends"), 30000);
   await pickSpace(E, "#forum");
   await startThread(E, "At once", "Already.");
-  await waitFor("E: the forum writes before it is answered", async () => (await postsShown(E)) === "Already.", 30000);
-  //     The post that started the circle's thread is cut.
-  await persona(E, "[...document.querySelectorAll('#latest-list li')].find((l) => l.textContent.includes('Circle only') && l.querySelector('button')).querySelector('button').click()");
-  check(/Circle only.*Keep/.test(await persona(E, "document.querySelector('#latest-list li.gone')?.textContent")), "E: cuts the thread, and may still keep it");
-  check(!(await persona(E, shown("latest-two"))), "E: and says nothing of another version, as there is none");
-  await persona(E, click("confirm"));
-  await waitFor("E: confirmed, it asks no more", async () => persona(E, `!${shown("latest")}`));
+  await waitFor("E: the forum writes at once", async () => (await postsShown(E)) === "Already.", 30000);
   await back(E);
+  await pickSpace(E, "◯ friends");
+  await waitFor("E: and has the circle's thread, as D's device still counts", async () =>
+    (await threadTitles(E)) === "Circle only", 30000);
+  await back(E);
+  const press = (label) => `[...document.querySelectorAll('#devices-list button')]
+    .find((b) => b.textContent === '${label}').click()`;
+  await openApp(E, "Persona");
+  await persona(E, press("Retire"));
+  await persona(E, press("Sure? Retire"));
+  await waitFor("E: retires D's device, and may see what it posted", async () =>
+    / · retired .*What it posted/.test(await persona(E, text("devices-list"))), 30000);
+  await openApp(E, "Forum");
+  await openApp(E, "Persona");
+  await persona(E, press("What it posted"));
+  await waitFor("E: the circle's thread is there, by what it says", async () =>
+    /Forum · .*Circle only/.test(await persona(E, text("devices-list"))), 30000);
+  await persona(E, "[...document.querySelectorAll('#devices-list li')].find((l) => l.textContent.includes('Circle only') && l.querySelector('button')).querySelector('button').click()");
+  check(/Circle only.*Keep/.test(await persona(E, "document.querySelector('#devices-list li.gone')?.textContent")), "E: cuts the thread, and may still keep it");
+  await persona(E, click("cut-save"));
+  await waitFor("E: saved, it asks no more", async () => persona(E, "!document.getElementById('cut-save')"), 30000);
+  await openApp(E, "Forum");
   await waitFor("E: the forum offers the circle", async () => {
     if ((await spaceNames(E)).includes("◯ friends")) return true;
     await back(E);
@@ -1465,35 +1475,37 @@ try {
   await waitFor("E: has what D wrote, as its own persona's", async () =>
     (await threadTitles(E)).includes("Two devices"), 30000);
   // 39. where two devices wrote apart on one key, as the view is told here, one version of the
-  //     posts is picked, and what it says is what is shown
-  const version = (nick, id) => ({ top: id.repeat(64), end: 1, whole: true,
-    peers: [{ peer: id.repeat(64), nick, same: true }],
-    posts: [{ id: id.repeat(64), time: 1, count: 1, text: `written by ${nick}` }] });
-  const question = { app: "forum", key: "forum.00", tree: "8000000000000001", own: false,
-    device: "laptop", versions: [version("bob", "a"), version("cat", "b")] };
-  const told = { type: "status", state: "current", id: personaId, held: true, latest: [question] };
-  const list = text("latest-list");
-  await waitFor("E: is shown one of two versions, and picks the other", async () => {
+  //     posts is picked in place of the other
+  const version = (nick, id) => ({ top: id.repeat(64), end: 1, whole: true, peers: [],
+    posts: [{ id: id.repeat(64), time: 1, count: 1, before: "0".repeat(64), text: `written by ${nick}` }] });
+  const ref = "8000000000000001", device = { name: "laptop", ref, key: "c".repeat(64), retired: true, below: true };
+  const found = [{ app: "forum", log: "00", ref, own: false, device: "laptop", count: 1,
+    versions: [version("bob", "a"), version("cat", "b")] }];
+  const told = { type: "status", state: "current", id: personaId, self: personaId, held: false, devices: [device], found };
+  const list = text("devices-list");
+  await openApp(E, "Persona");
+  await waitFor("E: is shown two versions, and takes the other", async () => {
     await page(E, `document.querySelector('.app-frame[title="Persona UI"]').contentWindow
       .postMessage({ type: 'render',
         payload: new TextEncoder().encode(${JSON.stringify(JSON.stringify(told))}) }, '*')`);
-    const one = `${shown("latest-two")} && ${list}.includes('written by bob')`;
-    if (!(await persona(E, `${one} && !${list}.includes('written by cat')`))) return false;
-    await persona(E, "document.querySelectorAll('#latest-list input[type=radio]')[1].click()");
-    return persona(E, `${list}.includes('written by cat') && !${list}.includes('written by bob')`);
+    if (!(await persona(E, `opened === '${ref}'`))) await persona(E, press("What it posted")).catch(() => {});
+    if (!(await persona(E, `${list}.includes('written by bob') && ${list}.includes('another version')`))) return false;
+    await persona(E, press("Take this one instead"));
+    return persona(E, `kept.get('00').top === '${"b".repeat(64)}' && !!document.getElementById('cut-save')`);
   });
+  await persona(E, "kept.clear(); opened = null; run(refresh)");
   //     With its words the browser takes a new key, and what the apps kept comes along
   const booted = async () => JSON.parse(await page(E, "localStorage.getItem('shell.seed')"));
   const before = await booted();
   await persona(E, `${click("move-on")}; document.getElementById('words').value = '${phrase}'; ${click("find")}`);
-  await waitFor("E: is asked of D's device, and may change just that", async () =>
+  await waitFor("E: finds D's device, and may change just that", async () =>
     persona(E, `${shown("found")} && ${shown("only-say")}
       && ${text("found-devices")}.includes('laptop')`), 60000);
   await persona(E, click("found-start"), true);
-  await waitFor("E: takes a new key, and is asked of the posts it had", async () => {
+  await waitFor("E: takes a new key, in place of the one it had, which it may retire", async () => {
     const { seed, dir } = await booted();
     return seed !== before.seed && /^[0-9a-f]{64}$/.test(dir)
-      && persona(E, `${shown("latest")} && ${list}.includes('Moved')`);
+      && persona(E, `status?.state === 'current' && ${list}.includes('this browser is in its place')`);
   }, 60000);
   check(threwIn(D, E).length === 0, "D, E: no page or view threw");
 

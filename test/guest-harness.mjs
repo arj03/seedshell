@@ -16,6 +16,7 @@ import { loadCrypto } from "seedkernel-wasm";
 import { identityService, appSignScope } from "seedkernel-wasm/identity";
 import { fsService, scopedFs, validatedFs } from "seedkernel-wasm/fs";
 import { MemoryFs } from "seedkernel-wasm/fs-memory";
+import { toJson, fromJson } from "../browser/bytes.js";
 
 const source = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 const BASE = source("../assembly/guest-lib/base.js");
@@ -38,13 +39,13 @@ function drivers(patch) {
     if (store.split(patch[0]).length !== 2) throw new Error("patch: " + patch[0]);
     store = store.replace(patch[0], () => patch[1]);
   }
-  return new Function("host", "utf8Encode", "utf8Decode", "toHex", "fromHex", "concat", "EMPTY", "netSend",
+  return new Function("host", "utf8Encode", "utf8Decode", "toHex", "fromHex", "concat", "EMPTY", "toJson", "fromJson", "netSend",
     `${BASE}\n${store}\n${RESTORE}\n${BLOBS}\nreturn { Threadstore, Restore, Blobs };`);
 }
 const plain = drivers();
 const later = () => new Promise((r) => setImmediate(r));
 const prelude = [(s) => new TextEncoder().encode(s), (b) => new TextDecoder().decode(b), hex,
-  (h) => new Uint8Array(Buffer.from(h, "hex")), flat, new Uint8Array(0)];
+  (h) => new Uint8Array(Buffer.from(h, "hex")), flat, new Uint8Array(0), toJson, fromJson];
 
 /** A world of nodes that can send each other frames. `stats` counts the frames that crossed and
  *  their bytes, and `received` the bytes of replies. When set, `tamper(frame, to)` may change
@@ -159,7 +160,7 @@ export function crashAt(n, dies) {
   for (const op of ["put", "append", "delete"]) {
     const real = n.fs[op].bind(n.fs);
     n.fs[op] = (key, value) => {
-      if (/^forum\.(old\.\w+\.)?(t|tl|d)\./.test(key) && ++writes >= dies) {
+      if (/^forum\.(side\.)?(t|tl|d)\./.test(key) && ++writes >= dies) {
         n.died = true;
         throw new Error("crash");
       }

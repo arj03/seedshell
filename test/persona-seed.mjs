@@ -59,39 +59,38 @@ export async function signed(root, ask = {}, on = null) {
 /** What booting a new device of the phrase of `root` takes, as the view does it: the node's
  *  identity, from a random seed, the note kept with that, and the node `from` whose Persona it
  *  goes on with: `on`, where the phrase is typed, by default where nobody knows the persona
- *  yet. The new device is called `name`, or takes over from the one named `after`, which is
- *  retired as it is, or from what it did first of `cut` on. */
-export async function bootFrom(root, options = {}) {
-  const { on = null, name = "laptop", after = null, cut = null } = options;
+ *  yet. The new device is called `name`, or is in place of the one named `after`. */
+export async function bootFrom(root, { on = null, name = "laptop", after = null } = {}) {
   const { id } = await PersonaPhrase.topOf(root, keysOf), seed = new Uint8Array(randomBytes(32));
   const found = on ? (await act(on, { op: "find", id: hex(id) })).devices : [];
-  const old = after && found.findLast((d) => d.name === after);
+  const over = after && found.findLast((d) => d.name === after).ref;
   const request = await PersonaPhrase.request(id, seed, keysOf, sign);
-  const retire = old ? [{ ref: old.ref, count: before(old, cut) }] : [];
-  const ask = { name, over: old?.ref, request, retire };
   const from = on ?? (await firstDesk());
-  await act(from, { op: "say", ...(await signed(root, ask, from)) });
+  await act(from, { op: "say", ...(await signed(root, { name, over, request }, from)) });
   return { id, seed, identity: deriveNodeKey(sodium, seed), note: id, from };
 }
 const hex = (b) => Buffer.from(b).toString("hex");
-/** How many updates device `d` had made before it first did `text`, or with none, null for
- *  all. */
-export const before = (d, text) => (text ? d.acts.find((a) => a.text === text).count - 1 : null);
-
 /** What booting as a device that asks to be one of persona `id`'s takes. */
 export function deviceOf(id) {
   const seed = new Uint8Array(randomBytes(32));
   return { id, seed, identity: deriveNodeKey(sodium, seed), note: id };
 }
 
-/** What the view's `confirm` says of `latest`, the persona app's, where the user picks a
- *  version of each tree's posts, the first unless `pick` says, and cuts it from the first post
- *  that says `from` on, if any does. */
-export function cutting(latest, from = null, pick = (versions) => versions[0]) {
+/** Where the logs `found`, the persona app's, are cut so that all from the first post that says
+ *  `from` on is gone. */
+export function cutting(found, from) {
   const cuts = {};
-  for (const { key, tree, versions } of latest) {
-    const { top, end, posts } = pick(versions), first = posts.find((p) => p.text === from);
-    (cuts[key] ??= {})[tree] = { top, end, count: first ? first.count - 1 : end };
+  for (const { log, versions: [{ posts }] } of found) {
+    const first = posts.find((p) => p.text === from);
+    if (first) cuts[log] = { count: first.count - 1, top: first.before };
   }
   return cuts;
+}
+/** On `n`, retire the device below it called `name`, and then cut it from the first post that says
+ *  `from`. */
+export async function retire(n, name, from = null) {
+  const { devices } = await act(n, { op: "status" }), { ref } = devices.findLast((d) => d.below && d.name === name);
+  const { found } = await act(n, { op: "retire", ref });
+  if (from) await act(n, { op: "retire", ref, cuts: cutting(found.filter((f) => f.ref === ref), from) });
+  return ref;
 }

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
-import { PersonaPhrase as P, bootFrom, deviceOf, cutting } from "./persona-seed.mjs";
+import { PersonaPhrase as P, bootFrom, deviceOf } from "./persona-seed.mjs";
 
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
@@ -404,49 +404,6 @@ test("a thread in a circle is read only by its members", async () => {
   assert.ok(!(await forum(outsider, { op: "spaces" })).spaces.some((s) => s.context === space));
   await assert.rejects(forum(outsider, { op: "open", space }), /not a space this node is in/);
   await assert.rejects(forum(outsider, { op: "thread", space, thread }).then((a) => { if (a.posts.length === 0) throw new Error("nothing held"); }), /nothing held/);
-});
-
-test("under a persona: a stolen device's posts follow it to a new one, up to the thief's", async () => {
-  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(8)), 1000);
-  const ann = await full("ann", root), bob = await full("bob");
-  await together([ann, bob]);
-  const { me: annId } = await forum(ann, { op: "spaces" });
-  assert.equal(annId, hex(ann.boot.id), "the forum writes as the persona, not the node key");
-  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Moving", text: "New laptop soon." });
-  await until(async () => (await titles(bob, roomSpace)).includes("Moving"), 8000, "bob reads ann");
-
-  // Ann's laptop is stolen, and the thief writes as her. The thief deletes her first post too:
-  // Bob lets its body go, into the cache.
-  await forum(ann, { op: "reply", space: roomSpace, thread, text: "Send money." });
-  await forum(ann, { op: "start", space: roomSpace, title: "Spam", text: "Buy." });
-  const [moving] = (await forum(ann, { op: "thread", space: roomSpace, thread })).posts;
-  await forum(ann, { op: "delete", space: roomSpace, thread, link: moving.link });
-  const body = "Moving\nNew laptop soon.";
-  await until(async () => (await holds(bob, body)) === "cached", 8000, "bob lets it go");
-  const fresh = await full("ann-new", root, bob);
-  await link(fresh, bob);
-  const room = { id: ROOM, name: "town", members: [fresh.me, bob.me] };
-  await bob.context({ rooms: [room] });
-  await fresh.context({ rooms: [room] });
-  // Her new one writes at once. It shows her what Bob has, and she cuts it where the thief began.
-  const reply = (text) => forum(fresh, { op: "reply", space: roomSpace, thread, text });
-  await reply("Got it. Same me.");
-  const persona = async (request) => dec(await fresh.ui("persona", enc(request)));
-  const found = async () => (await persona({ op: "status" })).latest.find((l) => l.app === "forum");
-  await until(found, 8000, "it shows her posts");
-  const { versions: [{ posts, peers }] } = await found();
-  const says = ["Moving New laptop soon.", "Send money.", "Spam Buy.", "deleted a post"];
-  assert.deepEqual([posts.map((p) => p.text), peers.map((p) => [p.peer, p.same])], [says, [[bob.me, true]]]);
-  await persona({ op: "confirm", cuts: cutting([await found()], "Send money.") });
-  await forum(fresh, { op: "open", space: roomSpace });
-  for (const n of [fresh, bob]) {
-    const read = async () => (await forum(n, { op: "thread", space: roomSpace, thread })).posts;
-    const want = [body, "Got it. Same me."];
-    await until(async () => (await read()).map((p) => p.text).join() === want.join(), 8000, `${n.name} has it`);
-    assert.deepEqual((await read()).map((p) => p.author), [annId, annId], "both posts are the persona's");
-    assert.deepEqual(await titles(n, roomSpace), ["Moving"], "and the thief's thread is gone");
-    assert.equal(await holds(n, body), "pinned", "her first post is held for good again");
-  }
 });
 
 test("a member whose forum never answers holds up neither reading nor writing", async () => {

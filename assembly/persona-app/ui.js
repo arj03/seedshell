@@ -12,9 +12,9 @@
 // square JPEG of at most PICTURE_BYTES, which the guest signs with this node's key.
 //
 //   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
-//           { op: "confirm", cuts }, the posts shown are the latest, and where retired devices'
-//           are cut | { op: "add", code, name, over } and { op: "retire", ref, count }, the
-//           devices below this one | { op: "draft", ... } and { op: "say", ... }, what the phrase signs
+//           { op: "confirm" }, the posts shown are the latest | { op: "add", code, name } and
+//           { op: "retire", ref, cuts }, the devices below this one, with where some logs of a
+//           retired one are cut | { op: "draft", ... } and { op: "say", ... }, what the phrase signs
 //   render  { type: "status" }, after a boot; { type: "changed" }, something taken from a peer
 /** A persona id as this view shows it: its first 16 digits. */
 const long = (h) => (h ? short(h, 16) + "…" : "?");
@@ -37,11 +37,12 @@ const PROFILE_NOTE = "What peers and every app call you. Your persona's key sign
 
 let status = null;
 /** The phrase being shown or typed, once derived: { words, seed, top, id, created }, `seed` and
- *  `top` the top key's; and of a persona found, `found`, and what the user `says` of each of its
- *  devices, by its key's ref: "use" or "retired". */
+ * `top` the top key's; and of a persona found, `found`, and which of its devices the user
+ * `says` are retired, by its key's ref. */
 let chosen = null;
-/** The ref of the device the user is about to retire. */
-let retiring = null;
+/** The refs of the device the user is about to retire, and of the retired one whose posts show.
+ * */
+let retiring = null, opened = null;
 
 /** A profile picture's side in pixels, and its most bytes (the guest's MAX_PICTURE). */
 const PICTURE_SIDE = 96, PICTURE_BYTES = 16 * 1024;
@@ -73,64 +74,66 @@ function draw() {
   drawDevices(s);
 }
 
-/** Where the user cuts a device's posts, or what it did to the persona: by the list's name, how
- *  many updates are kept. How many of each list are shown. */
-const cuts = new Map();
+/** What the user keeps of the logs shown, by the log: { count, top }, where that is not as it
+ * is. How many posts of each are shown. */
+const kept = new Map();
 let shows = 10;
 const timeText = (ms) => new Date(ms).toLocaleString();
-/** The rows of `list`, each { count, time, text }, the last signed first, as whoever writes a
- *  post sets its time. From each on it can be cut, with all after it. `kept` is how many updates
- *  are now, where that is not all. */
-function cutRows(name, list, kept = Infinity) {
-  const keeps = cuts.get(name) ?? kept;
-  return list.slice(-shows).reverse().map(({ count, time, text }) => {
-    const gone = count > keeps, title = "This and all it signed after it goes, for everyone";
+/** The posts of the version `v` of the log `f`, the last signed first, as whoever writes a post
+ * sets its time. From each on a retired device's can be cut, with all after it. */
+function cutRows(f, v) {
+  const keeps = kept.get(f.log)?.count ?? f.count;
+  const older = el("button", { className: "small" }, "Show older");
+  older.addEventListener("click", () => {
+    shows += 50;
+    draw();
+  });
+  const rows = v.posts.slice(-shows).reverse().map((p) => {
+    const says = `${p.text ?? "a post whose text is not here"} · ${timeText(p.time)} `;
+    if (f.own || !p.before) return el("li", {}, says);
+    const gone = p.count > keeps, title = "This and all it signed after it goes, for everyone";
     const button = el("button", { className: "small", title }, gone ? "Keep" : "Cut from here");
     button.addEventListener("click", () => {
-      cuts.set(name, gone ? count : count - 1);
+      const from = gone ? v.posts.find((q) => q.count > p.count) : p;
+      const all = { count: v.end, top: v.top };
+      kept.set(f.log, from ? { count: from.count - 1, top: from.before } : all);
       draw();
     });
-    const says = `${text ?? "a post whose text is not here"} · ${timeText(time)} `;
-    return el("li", { className: gone ? "gone" : "" }, says, count ? button : "");
+    return el("li", { className: gone ? "gone" : "" }, says, button);
   });
+  return v.posts.length > shows ? [...rows, el("li", {}, older)] : rows;
 }
-const actsOf = (d) => cutRows(d.ref, d.acts, d.counts);
-/** The devices of `all` a new one may take over from, as `pick`'s choices: the one picked before
- *  stays so, or else `first` is. */
-function drawPlace(pick, all, first = "") {
-  const was = all.some((d) => d.ref === pick.value) ? pick.value : first;
-  pick.replaceChildren(el("option", { value: "" }, "a new device"), ...all.map((d) =>
-    el("option", { value: d.ref }, `taking over from ${d.name} ${short(d.key)}`)));
-  pick.value = was;
-}
-/** What the user says of device `d` as it is retired: how many updates of what it did are kept,
- *  or null where that is as it was. */
-const countOf = (d) => cuts.get(d.ref) ?? (d.retired ? null : d.counts);
 
 /** The persona's devices, and on one that is above others what changes those. */
 function drawDevices(s) {
-  const { devices = [] } = s;
+  const { devices = [], found = [] } = s, mine = devices.find((d) => d.ref === s.ref);
   $("devices").hidden = !!chosen || !s.self || !s.id;
   $("devices-add").hidden = s.held;
   $("devices-list").replaceChildren(...devices.flatMap((d) => {
-    const says = [d.name, short(d.key), d.key === me && "this one", d.retired && "retired"];
+    const says = [d.name, short(d.key), d.key === me && "this one", d.retired && "retired",
+      !d.retired && mine?.over === d.ref && "this browser is in its place"];
     const row = el("li", {}, says.filter(Boolean).join(" · "), " ");
-    if (!d.below || s.held || (d.retired && !d.acts.length)) return [row];
-    const sure = retiring === d.ref, what = d.retired ? "Cut what it did" : "Retire";
-    const title = d.retired ? "" : "It can post no more, and what it posted stays";
-    const button = el("button", { className: "small", title }, sure ? `Sure? ${what}` : what);
+    const logs = found.filter((f) => f.ref === d.ref), sure = retiring === d.ref;
+    if (!d.below || s.held || (d.retired && !logs.length)) return [row];
+    const button = el("button", { className: "small" },
+      d.retired ? "What it posted" : sure ? "Sure? Retire" : "Retire");
     button.addEventListener("click", () => run(async () => {
-      if (sure) await change({ op: "retire", ref: d.ref, count: countOf(d) });
-      retiring = sure ? null : d.ref;
+      if (d.retired) opened = opened === d.ref ? null : d.ref;
+      else if (sure) await change({ op: "retire", ref: d.ref });
+      retiring = d.retired || sure ? null : d.ref;
       draw();
     }));
     row.append(button);
-    if (!sure || !d.acts.length) return [row];
-    const asks = "What it did here. If someone else had it, cut from the first that is not yours:";
-    return [row, el("li", { className: "muted" }, asks), ...actsOf(d)];
+    if (opened !== d.ref) return [row];
+    const cuts = Object.fromEntries([...kept].filter(([log]) => logs.some((f) => f.log === log)));
+    const save = el("button", { className: "small primary", id: "cut-save" }, "Save what is kept");
+    save.addEventListener("click", () => run(async () => {
+      await change({ op: "retire", ref: d.ref, cuts });
+      kept.clear();
+      draw();
+    }));
+    return [row, ...foundRows(logs), ...(Object.keys(cuts).length ? [el("li", {}, save)] : [])];
   }));
-  drawPlace($("device-place"), devices.filter((d) => d.below));
-  $("device-name").hidden = $("device-place").value !== "";
 }
 /** Change the devices, and draw where that leaves them. */
 async function change(request) {
@@ -138,51 +141,40 @@ async function change(request) {
   draw();
 }
 
-const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your profile" };
+const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your persona" };
 const nameOf = (p) => p.nick ?? short(p.peer);
-/** The version picked of a tree of which there are two, by its key and tree: its top. */
-const picked = new Map();
-const versionOf = ({ key, tree, versions }) =>
-  versions.find((v) => v.top === picked.get(key + tree)) ?? versions[0];
 
-/** Who has version `v` of some posts, and when its last was signed. */
-function versionText(v) {
+/** Who has version `v` of the log `f`, when its last post was signed, and how many do not
+ * count. */
+function versionText(f, v) {
   const who = v.peers.map((p) => `${nameOf(p)} has ${p.same ? "the same" : "an older copy"}`);
-  const some = v.whole ? [] : ["some of your posts are not here yet"];
+  const out = f.own ? 0 : v.posts.filter((p) => p.count > f.count).length;
+  const some = [out && `${out} not counted`, !v.whole && "some posts are not here yet"];
   const when = v.posts.length ? timeText(v.posts.at(-1).time) : "no posts";
-  return [when, ...who, ...some].join(" · ");
+  return [when, ...who, ...some.filter(Boolean)].join(" · ");
 }
-/** A version of a tree's posts to pick, where it has more than one. */
-function versionRow(q, v) {
-  const box = el("input", { type: "radio", checked: v === versionOf(q) });
-  box.addEventListener("change", () => {
-    picked.set(q.key + q.tree, v.top);
+/** The posts of the logs `found`, each under its app. Of one with two versions the user picks
+ * one. */
+const foundRows = (found) => found.flatMap((f) => f.versions.flatMap((v, i) => {
+  const which = i ? ", another version" : "";
+  const name = `${APP_NAMES[f.app] ?? f.app}${which} · ${versionText(f, v)} `;
+  const head = el("li", { className: "latest-app" }, name);
+  if (!i) return [head, ...cutRows(f, v)];
+  const button = el("button", { className: "small" }, "Take this one instead");
+  button.addEventListener("click", () => {
+    kept.set(f.log, { count: v.end, top: v.top });
     draw();
   });
-  return el("li", {}, el("label", {}, box, ` ${versionText(v)}`));
-}
-/** The posts of the trees `found`, each under its app and device. This browser's own are only
- *  shown. */
-const foundRows = (found) => found.flatMap((q) => {
-  const v = versionOf(q), device = q.device ? ` from ${q.device}` : "";
-  const name = `${APP_NAMES[q.app] ?? q.app}${device}`, two = q.versions.length > 1 && !q.own;
-  const posts = q.own ? v.posts.map((p) => ({ ...p, count: 0 })) : v.posts;
-  return [el("li", { className: "latest-app" }, two ? name : `${name} · ${versionText(v)}`),
-    ...(two ? q.versions.map((x) => versionRow(q, x)) : []), ...cutRows(v.top, posts)];
-});
+  return [el("li", { className: "latest-app" }, name, button), ...cutRows({ ...f, own: true }, v)];
+}));
 
-/** The posts the user is asked of: of the device this one took over from, and this browser's own
- *  where it lost some. */
-function drawLatest({ latest = [], held }) {
-  const two = latest.filter((q) => q.versions.length > 1);
-  $("latest").hidden = !!chosen || !(held || latest.length);
-  $("latest-none").hidden = latest.length > 0;
-  $("latest-pick").hidden = latest.every((q) => q.own);
-  $("latest-two").hidden = !two.some((q) => !q.own);
-  $("latest-same-key").hidden = !two.some((q) => q.own);
-  $("latest-older").hidden = !latest.some((q) => versionOf(q).posts.length > shows);
-  $("latest-held").hidden = !held;
-  $("latest-list").replaceChildren(...foundRows(latest));
+/** This browser's own posts, where it lost some and the user has not said that these are the
+ *  latest. */
+function drawLatest({ found = [], held }) {
+  const own = found.filter((f) => f.own);
+  $("latest").hidden = !!chosen || !held;
+  $("latest-none").hidden = own.length > 0;
+  $("latest-list").replaceChildren(...foundRows(own));
 }
 
 /** On typing a phrase: what the linked peers know of its persona, and what the user says of its
@@ -197,28 +189,25 @@ function drawFound() {
       ? `Nobody linked knows persona ${long(chosen.id)} yet. If it was never used anywhere, ` +
         "use it here. If it was, join a room with someone who has met you on the Network tab, " +
         "then continue again."
-      : `Found persona ${long(chosen.id)}. Say of each device whether you still use it:`;
+      : `Found persona ${long(chosen.id)}. Its devices:`;
   $("found-use").hidden = f.closed;
-  // One the phrase itself added is what this browser most likely takes over from.
-  const place = $("found-place"), first = f.devices.findLast((d) => d.first)?.ref;
-  drawPlace(place, f.devices, chosen.placed ? "" : first);
+  // One the phrase itself added is what this browser most likely takes the place of.
+  const place = $("found-place"), first = f.devices.findLast((d) => d.first && !d.retired)?.ref;
+  const was = chosen.placed ? place.value : first ?? "";
+  place.replaceChildren(el("option", { value: "" }, "a new device"), ...f.devices.map((d) =>
+    el("option", { value: d.ref }, `in place of ${d.name} ${short(d.key)}`)));
+  place.value = was;
   chosen.placed = true;
   $("found-name").hidden = place.value !== "";
-  const asIs = (d) => (d.retired ? "retired" : "use");
-  $("found-devices").replaceChildren(...f.devices.flatMap((d) => {
-    const options = ["use", "retired"].map((value) =>
-      el("option", { value }, value === "use" ? "in use" : "retired"));
-    const over = d.ref === place.value;
-    const pick = el("select", { disabled: d.retired || over }, ...options);
-    pick.value = over ? "retired" : (chosen.says[d.ref] ??= asIs(d));
-    pick.addEventListener("change", () => {
-      chosen.says[d.ref] = pick.value;
-      draw();
-    });
-    const row = el("li", {}, `${d.name} · ${short(d.key)} `, pick);
-    return [row, ...(pick.value === "retired" ? actsOf(d) : [])];
+  // How far the logs of one retired had come is known where its posts are: on another device.
+  const here = chosen.id === status?.id && status.state === "current";
+  $("found-devices").replaceChildren(...f.devices.map((d) => {
+    const box = el("input", { type: "checkbox", checked: d.retired || !!chosen.says[d.ref],
+      disabled: d.retired || !here });
+    box.addEventListener("change", () => { chosen.says[d.ref] = box.checked; });
+    return el("li", {}, el("label", {}, box, ` ${d.name} · ${short(d.key)} · retired`));
   }));
-  $("only-say").hidden = chosen.id !== status?.id || status.state !== "current";
+  $("only-say").hidden = !here;
   $("close").hidden = !f.known;
   $("close").textContent = CLOSE;
 }
@@ -262,19 +251,7 @@ async function showCopies() {
 }
 $("copies-again").addEventListener("click", () => run(showCopies));
 $("latest-again").addEventListener("click", () => run(refresh));
-$("latest-older").addEventListener("click", () => {
-  shows += 50;
-  draw();
-});
-$("confirm").addEventListener("click", () => run(async () => {
-  const answer = {};
-  for (const q of status.latest) {
-    const { top, end } = versionOf(q);
-    if (!q.own) (answer[q.key] ??= {})[q.tree] = { top, end, count: cuts.get(top) ?? end };
-  }
-  status = await ask({ op: "confirm", cuts: answer });
-  draw();
-}));
+$("confirm").addEventListener("click", () => run(() => change({ op: "confirm" })));
 
 /** What the words give, derived once per change of them: the KDF is slow on purpose. */
 async function derive(words, created) {
@@ -288,20 +265,16 @@ async function derive(words, created) {
   return chosen;
 }
 
-/** What the phrase signs, for the guest's `say`: that the devices the user says so of are
- *  retired, and `more`, the rest of the guest's `draft`. */
+/** What the phrase signs, for the guest's `say`: `more`, the rest of the guest's `draft`. */
 async function signed(more) {
-  const { top, seed, says, found } = chosen, salt = crypto.getRandomValues(new Uint8Array(4));
-  const retire = (found?.devices ?? [])
-    .filter((d) => says[d.ref] === "retired" || d.ref === more.over)
-    .map((d) => ({ ref: d.ref, count: countOf(d) })).filter((d) => d.count !== null);
-  const { ref, posts, bodies, message } = await ask({ op: "draft", top, salt, retire, ...more });
+  const { top, seed } = chosen, salt = crypto.getRandomValues(new Uint8Array(4));
+  const { ref, posts, bodies, message } = await ask({ op: "draft", top, salt, ...more });
   return { top, ref, posts, bodies, sig: await app.sign(seed, message) };
 }
 
-/** Ask the shell to restart as a device the phrase adds, called `name`, or that takes over
- *  from the one whose key is `over`. Where the persona is this browser's already, what it
- *  keeps comes along. */
+/** Ask the shell to restart as a device the phrase adds, called `name`, or in place of the one
+ * whose key is `over`. Where the persona is this browser's already, what it keeps comes along.
+ * */
 async function start(name, over = null) {
   const id = fromHex(chosen.id);
   if (!chosen.next) {
@@ -345,7 +318,7 @@ $("join-use").addEventListener("click", () =>
 $("new-key").addEventListener("click", () => run(async () => startDevice(status.id)));
 $("device-add").addEventListener("click", () => run(async () => {
   const code = $("device-code").value, name = $("device-name").value;
-  await change({ op: "add", code, name, over: $("device-place").value || null });
+  await change({ op: "add", code, name });
   $("device-code").value = $("device-name").value = "";
   notice("It is one of your devices now.");
 }));
@@ -365,14 +338,13 @@ $("close").addEventListener("click", () => run(async () => {
     $("close").textContent = `Sure? ${CLOSE}`;
     return;
   }
-  const { says } = chosen;
-  for (const ref of Object.keys(says)) says[ref] = "retired";
   status = await ask({ op: "say", ...(await signed({ close: true })) });
   cancel();
   notice("The persona is closed. Create another, and tell those who know you.");
 }));
 $("only-say").addEventListener("click", () => run(async () => {
-  status = await ask({ op: "say", ...(await signed({})) });
+  const retire = Object.keys(chosen.says).filter((ref) => chosen.says[ref]).map((ref) => ({ ref }));
+  status = await ask({ op: "say", ...(await signed({ retire })) });
   cancel();
   notice("Your devices are as you said.");
 }));
@@ -384,7 +356,7 @@ $("words").addEventListener("input", () => {
 $("use").addEventListener("click", () => run(() => start($("use-name").value)));
 $("found-start").addEventListener("click", () =>
   run(() => start($("found-name").value, $("found-place").value || null)));
-for (const id of ["found-place", "device-place"]) $(id).addEventListener("change", draw);
+$("found-place").addEventListener("change", draw);
 $("copy").addEventListener("click", () => copyText(status.id));
 $("forget").addEventListener("click", () => {
   app.boot(null);

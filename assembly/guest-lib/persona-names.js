@@ -25,27 +25,17 @@ function personaNames(service = "persona") {
     },
     /** The key `ref` names of `id`'s (null: one in use), { ref, key }, or null. */
     keyOf: (id, ref = null, from = null) => known("keyOf", id, ref, from),
-    /** Whether to take something new the key `ref` of `id`'s signed, a tree's root in `context`
-     *  where its log's `top` is given: true, false, or null where the key is not known. */
-    admit: (id, ref, from = null, context = null, top = null) =>
-      known("admit", id, ref, from, { context, top }),
-    /** Of each `[id, context, refs]`, the refs of the id's keys whose trees count there. */
-    async standing(groups) {
-      const all = groups.map(([id, context, refs]) => [toHex(id), toHex(context), refs]);
-      return all.length ? await ask({ op: "standing", groups: all }) : [];
-    },
-    /** What persona-restore.js asks and says: what this node answers for in this app, what there
-     *  is of the keys it took over from, where their user cuts those, how far retired ones go,
-     *  and which of `trees` have not counted for so long that they are to be deleted. */
+    /** Whether to take something new the key `ref` of `id`'s signed: true, false, or null where
+     *  the key is not known. */
+    admit: (id, ref, from = null) => known("admit", id, ref, from),
+    /** What persona-restore.js asks and says: of each `[id, context, refs]`, where the logs of
+     *  those keys end; what this node answers for; how far the logs of its user's devices go in
+     *  this app; and what there is of the retired ones. */
+    ends: async (groups) => (groups.length
+      ? await ask({ op: "ends", groups: groups.map(([id, , refs]) => [toHex(id), refs]) }) : []),
     mine: () => ask({ op: "mine" }),
-    found: (trees) => ask({ op: "found", app, trees }),
-    cuts: (context) => ask({ op: "cuts", key: `${app}.${context}` }),
-    say: (ends) => ask({ op: "say", ends }),
-    async expired(trees) {
-      const all = trees.map((t) => [toHex(t.author), toHex(t.context), t.ref]);
-      const old = all.length ? await ask({ op: "expired", trees: all }) : [];
-      return trees.filter((t, i) => old[i]);
-    },
+    logs: (logs) => ask({ op: "logs", app, logs }),
+    found: (logs) => ask({ op: "found", app, logs }),
     async idOf(peer, fetch = true) {
       let id = await ask({ op: "idOf", peer: toHex(peer) });
       if (!id && fetch) {

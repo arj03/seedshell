@@ -165,11 +165,9 @@ because it travels in another writer's lane, and between members.
 
 ## When a writer's key changes
 
-**A new device takes over an old one's posts** as its user says from where on to cut them
-(PERSONA.md, A retired device's posts). What is cut, a thief's, no longer counts: someone let
-in by it is out. An owner whose only device was lost has the circle again only then. A post signed
-again is in its old place in the chain, so a ban that was lifted stays lifted. Where a cut takes a
-post out of the middle of a chain, a knock from before it can be accepted once more.
+**A retired device's posts count up to where its user says** (PERSONA.md, Several devices). What is
+cut, a thief's, no longer counts: someone let in by it is out. Where a cut takes a post out of the
+middle of a chain, a knock from before it can be accepted once more.
 
 **Before it changes anything in a circle, a node syncs it.** So a device that lost its lane gets it
 back first, and a change goes by what the writer's other devices posted, and does not undo it.
@@ -187,7 +185,7 @@ owner makes a new code.
 Those stay when it is removed, so each has to be removed too.
 
 **A thief with a member's key,** or the owner's, can post as them until the key is retired and each
-node learns of it. What it signed before stays until a new device takes over and cuts it.
+node learns of it. What it signed is undone as the key is retired from where it was stolen.
 
 **A peer** can withhold what it has, and nothing else: a shorter lane or an older root replaces
 nothing. But a node cannot tell whether it has the newest of everyone's ([Open

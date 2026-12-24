@@ -36,17 +36,13 @@ persona from a phrase makes a new persona, which gets a nick of its own.
 **When you lose your only device,** link a browser first, in a room, to a peer or keeper that
 holds the persona. Then **Use a phrase I have**, type the words and **Continue**, which asks
 the linked peers for the persona. It lists your devices. Choose the lost one under **This
-browser is taking over from**, and press **Use it here**. The browser restarts with a new key,
-the old one is retired, and you can write at once.
+browser is in place of**, and press **Use it here**. The browser restarts with a new key, and you
+can write at once. Your posts and circles come from the peers linked. Once they have, press
+**Retire** on the lost one, under **Your devices**.
 
-The Persona app then asks **Is this your latest?** It shows the old device's posts in each app,
-what they say and when, and which peers have the same. Your old posts and circles appear in the
-apps once you say yes, but for those this browser had. If a newer post is missing, link to a peer
-that has it first, or it is lost. Each app does its part as you next open it.
-
-**When a browser lost your posts and kept its key,** as after you cleared an app, it asks the
-same. There you can write nothing until you say yes, as what you wrote could belie what was
-lost.
+**When a browser lost your posts and kept its key,** as after you cleared an app, it asks **Is this
+your latest?** and shows what has come back. You can write nothing until you say yes, as what you
+wrote could contradict what was lost.
 
 **To use a persona on several devices,** do not type the phrase on each. On the new one press
 **Add to a persona I have** and paste the persona id, which **Copy persona id** gives on a
@@ -55,17 +51,15 @@ in a room, and type the code under **Your devices** on the other, with a name fo
 write as you, at the same time if you like, and peers see one person. The names are public.
 
 - **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added
-  it, or on any beside or above that one, such as your first. It can post no more, and all it
-  posted stays. For the first device you need the phrase: press **Use the phrase** on any of the
-  others, say that it is **retired**, and press **Only change the devices**.
-- **If a thief had it,** they may have added devices, or retired some. As you press **Retire**
-  it lists what the device did: press **Cut from here** at the first that was not you, and that
-  and all after it is undone.
-- **To remove what a thief posted,** add a new device, and choose **taking over from** the
-  stolen one as you type its code. On the new device the Persona app asks **Is this your
-  latest?** Press **Cut from here** at the first post that is not yours, and say yes: that and
-  all after it is gone for everyone who learns of it. With no new device at hand, a second
-  browser profile will do, and you can retire it after.
+  it, or on any beside or above that one, such as your first. It can post no more, and what it
+  posted stays, as far as this browser has it. For the first device you need the phrase: press
+  **Use the phrase** on any of the others, tick it as retired, and press **Only change the devices**.
+- **If a thief had it,** press **What it posted** on it after that. It lists what it posted in each
+  app, once you have opened that app, and what it did to your devices. Press **Cut from here** at
+  the first in each that was not you, and **Save what is kept**. That and all after it is gone for
+  everyone who learns of it: devices the thief added are out, and those they retired are in use.
+- **If a post is missing,** link to a peer that has it. It then shows there as **not counted**: press
+  **Keep** on it, and save.
 
 **When someone else may have your words,** they can take the persona over at any time, and only
 closing it stops that. Type the phrase, **Continue**, and press **Close it for good** twice. The
@@ -73,8 +67,8 @@ persona then counts for nothing for everyone who hears of it. Create another, an
 know you.
 
 **When two browsers used the same key,** as after a copied browser profile, there may be two
-versions of your posts. Add a device that takes over from that one, and **Is this your latest?**
-lists both, with what each says and who has it. Pick one, and everyone gets that one.
+versions of your posts. Retire that device on another, and **What it posted** lists both. Press
+**Take this one instead** on the one to keep, and save, and everyone gets that one.
 
 **Circles.** Nobody is put in a circle: everyone asks. **Create** a circle, and give its
 **code** (shown on the circle) to whoever should join, by any channel. They paste it under
@@ -137,16 +131,16 @@ interface, and [BLOBSTORE](BLOBSTORE.md) blobstore's. Their tests run them in-pr
 (`test/guest-harness.mjs`), beside each in `assembly/`. An app hands each the peers' frames that
 name it (The wire).
 
-`persona-restore.js` is persona's part in each of these apps. Persona decides what becomes of a
-retired device's posts, and only the app can sign and delete what is its own (PERSONA.md, A
-retired device's posts). An app opens its store through it (`Restore.open`), calls `review` as
-it meets a peer and as its view opens, and knows no more of keys that change.
+`persona-restore.js` is persona's part in each of these apps. Persona says how far a retired
+device's logs count, and only the app has the logs (PERSONA.md, Several devices). An app opens its
+store through it (`Restore.open`), calls `review` as it meets a peer and as its view opens, and
+knows no more of keys that change.
 
 `names` answers who signs: `personaNames()` (`guest-lib/persona-names.js`) asks the persona app
 in JSON, so persona must be installed beside an app on threadstore. A root names its key by
 `ref`: the start of the id of the post that added the key (PERSONA.md, Posts about keys). Its
 `idOf`, `keys`, `version` and `profiles` are for the apps; threadstore asks `self`, `keyOf`,
-`admit` and `standing`, and persona-restore.js `mine`, `found`, `cuts`, `say` and `expired`.
+`admit`, and persona-restore.js, which answers its `standing`, `ends`, `mine`, `logs` and `found`.
 Every node is one of a persona's devices, or else a persona of its own key (The bundles).
 
 ## The wire
@@ -196,7 +190,7 @@ THREADSTORE.md, and Persona's in PERSONA.md.
 
 | What | Encoding |
 | --- | --- |
-| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `standing`, `mine`, `found`, `cuts`, `say`, `expired`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
+| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `ends`, `mine`, `logs`, `found`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32]`, the persona this node is to be a device of; kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[4][name len u8][name][secret 16]`; the circle's code is its id and that secret. Accept (1): `[knock][change ids]`. Kick (2), ban (3), and the owner's making (4) and unmaking (5) an admin: `[target 32][n u16][change ids][m u16][the target's accept post ids]`. The change ids are what it comes after about the same person. |
 | Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |

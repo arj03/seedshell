@@ -1,0 +1,277 @@
+// Persona's part in each app (guest-lib/persona-restore.js), run in-process on threadstore, with a
+// stand-in for persona that says which keys are retired and how far their logs count: all count the
+// same of a retired device's log, a cut is for everyone, another version is kept on the side, and
+// nothing is lost if it crashes meanwhile.
+//
+//   node --test test/persona-restore.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { network, node, hex, sha, crashAt } from "./guest-harness.mjs";
+
+const enc = (s) => new TextEncoder().encode(s);
+const CTX = new Uint8Array(0);
+// Every body any node wrote, by hash.
+const bodies = new Map();
+const textOf = (p) => (p.blen ? bodies.get(hex(p.bodyHash)) ?? null : "");
+const publish = (n, items, ctx = CTX) => {
+  for (const i of items) if (i.body?.length) bodies.set(hex(sha(i.body)), new TextDecoder().decode(i.body));
+  return n.store.publish(ctx, items);
+};
+const link = (net, ...nodes) => { for (const n of nodes) net.nodes.set(hex(n.key), n); };
+const unlink = (net, ...nodes) => { for (const n of nodes) net.nodes.delete(hex(n.key)); };
+const sync = async (n, from, threads, options) => {
+  const r = await n.store.sync([from.key], CTX, threads, options);
+  assert.deepEqual(r.faults.map((f) => f.why), [], `${n.name} from ${from.name}`);
+};
+const say = (who, T, text) => publish(who, [{ thread: T, body: enc(text) }]);
+/** Start a thread of `n` posts, "<name> 1" on. */
+async function thread(who, name, n = 1) {
+  const T = (await publish(who, [{ thread: null, body: enc(`${name} 1`) }])).posts[0].thread;
+  for (let i = 2; i <= n; i++) await say(who, T, `${name} ${i}`);
+  return T;
+}
+
+/** A key's name, as threadstore has it. */
+const refOf = (n) => n.toString(16).padStart(16, "0");
+
+/** One author, `P`, whose keys go by number, and a maker of nodes: one signs with the key
+ *  `become` gives it. `retired` has, for a key that signs no more, how far its logs count, which
+ *  `retire` says as node `n` has them, or as `cuts`. */
+function author() {
+  const net = network(), P = sha(enc("an author")), keys = new Map(), nodes = new Map();
+  const retired = new Map(), num = (ref) => parseInt(ref, 16);
+  const names = (self) => ({
+    async self() {
+      const n = nodes.get(self)?.has;
+      return n === undefined ? n : { id: P, ref: refOf(n), key: keys.get(n) };
+    },
+    async keyOf(id, ref) { return keys.has(num(ref)) ? { key: keys.get(num(ref)) } : null; },
+    async admit(id, ref) { return !retired.has(num(ref)); },
+    async ends(groups) {
+      return groups.map(([, , refs]) =>
+        Object.fromEntries(refs.map((ref) => [ref, retired.get(num(ref)) ?? null])));
+    },
+    async mine() {
+      const { has, held } = nodes.get(self) ?? {};
+      const asked = [...retired.keys()].filter((n) => n !== has).map(refOf);
+      return has ? { id: P, ref: refOf(has), held, why: "not yet",
+        asked: held ? [...asked, refOf(has)] : asked } : null;
+    },
+    async logs(all) { nodes.get(self).logs = all; },
+    async found(all) { nodes.get(self).found = all; },
+  });
+  const make = (name, seed = name) => node(net, { name, seed: sha(enc(seed)), names,
+    restores: true, describe: textOf });
+  const become = async (n, has) => {
+    keys.set(has, await n.host.call("identity/hybrid-key", new Uint8Array(0)));
+    nodes.set(n, { has, held: false, found: [], logs: [] });
+    return nodes.get(n);
+  };
+  const retire = async (n, key, cuts = {}) => {
+    await n.store.review();
+    const logs = retired.get(key) ?? nodes.get(n).logs.filter((l) => num(l.ref) === key);
+    const all = new Map([...logs, ...Object.values(cuts)].map((l) => [l.log, l]));
+    retired.set(key, [...all.values()].map(({ log, count, top }) => ({ log, count, top })));
+    return await n.store.review();
+  };
+  /** The author, on `n`, retires `key` again from after the post `last` on, or with null from the
+   *  first, in the first version of its log here, or the one `pick` takes. */
+  const cut = async (n, key, last, pick = (v) => v[0]) => {
+    const cuts = {};
+    for (const { log, versions } of nodes.get(n).found) {
+      const { end, top, posts } = pick(versions);
+      const next = posts[posts.findIndex((p) => p.text === last) + 1];
+      cuts[log] = next ? { log, count: next.count - 1, top: next.before } : { log, count: end, top };
+    }
+    return await retire(n, key, cuts);
+  };
+  const shown = async (n) => (await n.store.posts(P, CTX)).map(textOf).sort();
+  return { net, P, make, become, retire, cut, shown, retired };
+}
+const onSide = (n) => n.fs.list("forum.side.t.").length;
+/** Sync `n` from `from`, whatever it refuses. */
+const take = (n, from) => n.store.sync([from.key], CTX, "all");
+
+test("two devices write at once; one is retired: all count the same of its posts", async () => {
+  const { make, become, retire, shown } = author();
+  const [laptop, phone, ahead, bob, late] =
+    ["laptop", "phone", "ahead", "bob", "late"].map((n) => make(n));
+  await become(laptop, 1);
+  await become(phone, 2);
+  const T = await thread(phone, "phone");
+  await sync(laptop, phone, "all");
+  await Promise.all([say(laptop, T, "laptop 1"), say(phone, T, "phone 2")]);
+  await sync(laptop, phone, "all");
+  await say(phone, T, "not on the laptop");
+  await sync(ahead, phone, "all");
+  await retire(laptop, 2);
+  await say(phone, T, "thief");
+  // Bob is new: he meets the thief first, and then the laptop, and hands on what he has.
+  for (const from of [phone, laptop]) await sync(bob, from, "all");
+  await sync(late, bob, "all");
+  await say(phone, T, "thief 2");
+  for (const n of [bob, late, laptop, ahead]) {
+    for (const from of [phone, laptop]) await take(n, from);
+    assert.deepEqual(await shown(n), ["laptop 1", "phone 1", "phone 2"], n.name);
+  }
+  // Where it goes in one context says nothing of another, and one it does not name is not counted.
+  await publish(phone, [{ thread: null, body: enc("elsewhere") }], enc("other"));
+  await bob.store.sync([phone.key], enc("other"), "all");
+  await bob.store.review();
+  assert.deepEqual([(await bob.store.posts(null, enc("other"))).length, onSide(bob)], [0, 1]);
+  // The laptop meets who has more, and its user counts that too.
+  await laptop.store.review([ahead.key]);
+  assert.deepEqual(await shown(laptop), ["laptop 1", "phone 1", "phone 2"], "not before that");
+  await retire(laptop, 2, {});
+});
+
+/** A thief with the phone writes among its author's posts in T and starts X, and `reader` has it
+ *  all. The laptop retires the phone, and cuts its posts from the thief's first on. */
+async function robbed() {
+  const w = author(), { make, become, retire, cut } = w;
+  const [laptop, phone, reader, late] = ["laptop", "phone", "reader", "late"].map((n) => make(n));
+  await become(laptop, 1);
+  await become(phone, 2);
+  const T = await thread(phone, "T", 2);
+  await thread(phone, "U");
+  await say(phone, T, "thief 1");
+  await thread(phone, "thief X");
+  for (const n of [laptop, reader]) await sync(n, phone, "all");
+  await say(laptop, T, "laptop 1");
+  await sync(reader, laptop, "all");
+  await retire(laptop, 2);
+  assert.equal((await w.shown(reader)).length, 6, "retired as it is, all stays");
+  await cut(laptop, 2, "U 1");
+  return { ...w, laptop, phone, reader, late, T };
+}
+const MINE = ["T 1", "T 2", "U 1", "laptop 1"];
+
+test("a stolen device cut from some post on: the rest is gone for everyone, at once", async () => {
+  const w = await robbed(), { net, laptop, phone, reader, late, T, retired } = w;
+  for (const n of [reader, laptop]) assert.deepEqual(await w.shown(n), MINE, n.name);
+  reader.store = reader.open();
+  unlink(net, laptop);
+  await sync(late, reader, "all");
+  await say(phone, T, "thief 2");
+  for (const n of [reader, late]) {
+    await take(n, phone);
+    assert.deepEqual(await w.shown(n), MINE, n.name);
+  }
+  // Had a thief said so, all is there again once that is undone.
+  retired.delete(2);
+  assert.equal((await w.shown(reader)).length, 6);
+});
+
+/** Two copies of one device, `a` and `b`, that wrote `as` and `bs` while apart, and `ra` and `rb`
+ *  that have one each. "U" starts a thread. */
+async function twoVersions(as, bs) {
+  const w = author(), { net, make, become } = w, a = make("a", "device");
+  const [ra, rb, next, late] = ["ra", "rb", "next", "late"].map((n) => make(n));
+  await become(a, 1);
+  const T = await thread(a, "T");
+  for (const r of [ra, rb]) await sync(r, a, "all");
+  const b = make("b", "device");
+  await become(b, 1);
+  await sync(b, ra, "all");
+  for (const [n, reader, written] of [[a, ra, as], [b, rb, bs]]) {
+    link(net, n);
+    for (const t of written) await (t === "U" ? thread(n, t) : say(n, T, t));
+    await sync(reader, n, "all");
+  }
+  return { ...w, ra, rb, next, late, me: await become(next, 2) };
+}
+
+test("two versions of a key's posts: the author sees both, and the one picked is everybody's", async () => {
+  for (const [as, bs] of [[["A"], ["B"]], [["A", "A 2"], ["U"]], [["U"], ["B", "B 2"]], [["A"], []]]) {
+    for (const which of [0, 1]) {
+      const { ra, rb, next, late, me, retire, cut, shown } = await twoVersions(as, bs);
+      const chosen = bs.length ? [ra, rb][which] : ra, what = `${as} | ${bs}: ${which}`;
+      const want = await shown(chosen);
+      await next.store.review([ra.key]);
+      await retire(next, 1);
+      await next.store.review([ra.key, rb.key]);
+      const [{ versions }] = me.found, last = (v) => v.posts.at(-1).text;
+      assert.equal(versions.length, bs.length ? 2 : 1, what);
+      const mine = [as, bs][bs.length ? which : 0].at(-1);
+      const pick = (vs) => vs.find((v) => last(v) === (mine === "U" ? "U 1" : mine));
+      await cut(next, 1, last(pick(versions)), pick);
+      await next.store.review([ra.key, rb.key]);
+      for (const n of [next, ra, rb, late]) {
+        await n.store.review();
+        for (const from of [ra, rb, next]) if (n !== from) await take(n, from);
+        await n.store.review([ra.key, rb.key]);
+        assert.deepEqual(await shown(n), want, `${what}, ${n.name}`);
+      }
+    }
+  }
+});
+
+test("a crash between any two writes as one version takes the place of another loses neither", async () => {
+  let dies = 1;
+  for (let died = true; died; dies++) {
+    const { ra, rb, next, late, retired, retire, shown } = await twoVersions(["A"], ["B"]);
+    const [as, bs] = [await shown(ra), await shown(rb)];
+    await next.store.review([rb.key]);
+    await retire(next, 1);
+    const restart = crashAt(ra, dies);
+    await ra.store.review([rb.key]).catch(() => {});
+    ({ died } = ra);
+    restart();
+    await ra.store.review();
+    await take(ra, rb);
+    assert.deepEqual(await shown(ra), bs, `at write ${dies}`);
+    // It was a thief who said so: what was there is there again.
+    retired.delete(1);
+    await ra.store.review();
+    assert.deepEqual([await shown(ra), onSide(ra)], [as, 0], `undone, at write ${dies}`);
+  }
+  assert.ok(dies > 3, "the crash was reached");
+});
+
+test("an author on a new key writes at once, and gets back what peers have between them", async () => {
+  const { net, make, become, retire, shown } = author();
+  const [old, stale, first, second, next, late] =
+    ["old", "stale", "first", "second", "next", "late"].map((n) => make(n));
+  await become(old, 1);
+  const T = await thread(old, "T", 3);
+  // The new device has read some of them too, as anyone may.
+  for (const n of [stale, next]) await sync(n, old, "all");
+  const U = await thread(old, "U", 5), all = await shown(old);
+  // Each has the whole of one thread, and the end of the other.
+  for (const [n, whole, end] of [[first, T, U], [second, U, T]]) {
+    await sync(n, old, "logs");
+    await sync(n, old, [whole]);
+    await sync(n, old, [end], { tail: 2 });
+  }
+  unlink(net, old);
+  await become(next, 2);
+  await say(next, T, "at once");
+  for (const n of [stale, first, second]) await next.store.review([n.key]);
+  await retire(next, 1);
+  unlink(net, stale, first, second);
+  await sync(late, next, "all");
+  for (const n of [next, late]) assert.deepEqual(await shown(n), [...all, "at once"].sort(), n.name);
+});
+
+test("a browser that lost its posts and not its key writes nothing until its user has seen them", async () => {
+  const { net, make, become, shown } = author();
+  const [old, stale, peer, late] = ["old", "stale", "peer", "late"].map((n) => make(n));
+  await become(old, 1);
+  const T = await thread(old, "T");
+  await sync(stale, old, "all");
+  await say(old, T, "T 2");
+  await sync(peer, old, "all");
+  unlink(net, old);
+  const again = make("again", "old"), me = await become(again, 1);
+  me.held = true;
+  await assert.rejects(say(again, T, "too soon"), /not yet/);
+  assert.equal(await again.blobs.pinned(CTX, sha(enc("too soon"))), false, "nor its body kept");
+  await again.store.review([stale.key]);
+  await again.store.review([peer.key]);
+  const [{ versions: [v, ...others] }] = me.found;
+  assert.deepEqual([v.posts.map((p) => p.text), v.whole, others], [["T 1", "T 2"], true, []]);
+  me.held = false;
+  await say(again, T, "T 3");
+  await sync(late, again, "all");
+  assert.deepEqual(await shown(late), ["T 1", "T 2", "T 3"]);
+});

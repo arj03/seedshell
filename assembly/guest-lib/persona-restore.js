@@ -1,200 +1,240 @@
-// Persona's part in each app that keeps threadstore trees (docs/PERSONA.md, A retired device's
-// posts). Persona decides, and this does it, as only the app can sign and delete what is its
-// own:
+// Persona's part in each app that keeps threadstore trees (docs/PERSONA.md). Persona says which
+// keys are retired and how far their logs had come, and this goes by it, as only the app has the
+// logs. Threadstore knows nothing of it:
 //
-//   - the posts of a retired device stay: it says how far they go, by what is held here;
-//   - on a device that takes over from one, it shows the user its posts, those here and what each
-//     peer has, copied to a store apart from the one that counts. Where they have said from which
-//     post on to cut, this node's key signs those before it, and the old tree counts no more;
-//   - it deletes the trees that persona says have not counted for long enough.
+//   - of a retired key's log, `posts` gives those up to where it counts, and none of one that the
+//     retire does not name;
+//   - a version of a log that does not count goes to a store on the side for KEEP, and comes back
+//     if it counts again, as the retire may have been a thief's;
+//   - it tells persona how far the logs of the user's devices go here, which is what a retire
+//     says, and what a retired one posted, for the user to cut that or to count more of it. So it
+//     does of this node's own where the browser lost what it kept.
 //
 //   const store = Restore.open({ ...Threadstore.open's, names, blobs, describe });
-//     names      threadstore's, and { mine(), found(trees), cuts(context), say(ends),
-//                expired(trees) }: mine() is who this node signs as, or null: { id, ref, held,
-//                why, retired, over }. `held` is whether it may sign nothing yet, as it may have
-//                lost posts, and `why` says so. `retired` are the refs of the author's keys that
-//                sign no more, and `over` those this one took over from. found() hears what there
-//                is of those, and while held of this node's own: { context, tree, versions }
-//                each, `tree` the key's ref. cuts() is what the author answered there, by ref:
-//                { top, end, count }, a version's top and end, and the count of updates to keep.
-//                say() says how far keys go: { ref, context, top } each, top null for one whose
-//                tree counts no more. expired() says which trees to delete
+//     names      threadstore's but `standing`, and { ends(groups), mine(), logs(all), found(all) }.
+//                ends() says, for each [author, context, refs], by ref where the key's logs end:
+//                null for one in use, else [{ log, count, top }]; and nothing for one that is not
+//                the author's. mine() is who this node signs as, or null: { id, ref, held, why,
+//                asked }. `held` is whether it may sign nothing yet, as it may have lost posts, and
+//                `why` says so; `asked` are the refs whose posts the author is shown. logs() hears
+//                how far the author's logs go here, { ref, log, count, top } each, and found() what
+//                there is of those asked of, { ref, log, versions } each
 //     blobs      where the bodies are, and where those of what it writes are kept, for good
 //     describe   (post, body) → what a post says, in a few words; null for one whose body is
-//                not here, and undefined for one the author is not to be asked of
+//                not here, and undefined for one the author is not to be shown
 //   store.review(peers, linked)  do all that, with what `peers` have, or while held all those
 //                            `linked`, as one may not have let this node read at first: the
-//                            contexts where posts were signed again
+//                            contexts where another version of a log counts now
 // and the rest is threadstore's, but nothing is written while held.
 
 const Restore = (() => {
   "use strict";
 
+  /** How long a log is kept on the side, in ms, and how many of its posts a user is shown. */
+  const KEEP = 30 * 24 * 3600 * 1000, SHOWN = 200;
+
   function open(options) {
-    const { names, blobs, describe } = options, store = Threadstore.open(options);
-    const copies = new Map();                    // peer hex -> the store of its copy
-    function copyOf(peer) {
-      if (!copies.has(peer)) {
-        copies.set(peer, Threadstore.open({ ...options, at: `old.${peer}.`,
-          accepts: async (author) => equal(author, (await names.self()).id),
-          names: { ...names, admit: async () => true } }));
-      }
-      return copies.get(peer);
-    }
-    let stored = null;
-    const load = () => (stored ??= (async () => {
-      for (const k of await fs.list("old.")) copyOf(k.slice(4, 68));
-    })());
+    const { names, blobs, describe, mayRead = () => true } = options;
+    const ends = new Map();                      // author and ref -> where its logs end
+    const refused = new Map();                   // the top of a log on the side -> what its ends were
+    const has = new Map();                       // context and ref -> peer hex -> how far it has it
+    const looked = new Set();                    // what of those was taken, by how far they went
 
-    /** Say how far the author's retired keys go, by what is held here, wherever nobody has: a
-     *  node with nothing of theirs takes it then, and nothing they sign later. Of those this one
-     *  took over from the author is asked. */
-    async function sayEnds(mine) {
-      const ends = [];
-      for (const { ref, context, top } of await store.heads(null, mine.id)) {
-        if (!mine.retired.includes(ref) || mine.over.includes(ref)) continue;
-        if (!(await names.admit(mine.id, ref, null, context, top))) {
-          ends.push({ ref, context: toHex(context), top: toHex(top) });
+    async function standing(groups) {
+      const all = await names.ends(groups);
+      return groups.map(([author, , refs], i) => refs.filter((ref) => {
+        ends.set(toHex(author) + ref, all[i][ref]);
+        return all[i][ref] !== undefined;
+      }));
+    }
+    const endsOf = (h) => ends.get(toHex(h.author) + h.ref);
+    const treeIn = async (from, { context, author, ref }) =>
+      (await from.heads(context, author)).find((h) => h.ref === ref);
+
+    /** Whether to take a root: any of a key in use. Of a retired one, a log that is not here,
+     * which `settle` looks at then, or that is behind where it counts to; and all there is of
+     * this author's own, who may count more of it. */
+    async function admit(author, ref, peer, context, top) {
+      const live = await names.admit(author, ref, peer), of = { context, author, ref };
+      if (live !== false || refused.get(toHex(top)) === JSON.stringify(endsOf(of))) return live;
+      const h = await treeIn(store, of);
+      if (!h || equal(author, (await names.mine())?.id ?? EMPTY)) return true;
+      return h.start < 2 && (await countOf(store, h)) === Infinity;
+    }
+
+    // Each store here is a peer of the other, and may read all of it.
+    const storeAt = (at, admits, more = {}) => Threadstore.open({ ...options, ...more, at,
+      names: { ...names, standing, admit: admits },
+      mayRead: (peer, context) => peer === null || mayRead(peer, context),
+      send: async (to, frame, reply) => (to.onFrame
+        ? concat([u8(1), await to.onFrame(null, frame)]) : await options.send(to, frame, reply)) });
+    const store = storeAt("", admit);
+    const wants = new Set();                     // author and ref of the trees the side takes
+    const side = storeAt("side.", async (author, ref) => wants.has(toHex(author) + ref),
+      { accepts: (author) => [...wants].some((k) => k.startsWith(toHex(author))) });
+    async function toSide(from, h) {
+      const k = toHex(h.author) + h.ref;
+      await fs.put(`since.${h.tag}`, toJson(Date.now()));
+      wants.add(k);
+      await side.sync([from], h.context, "all");
+      wants.delete(k);
+    }
+
+    /** What a retire names the log `h` of `from` by: the hash of its first update, which says
+     * which log it is only to who has it. */
+    const logOf = (from, h) => from.topAt(h, 1);
+
+    /** How many updates of the log `h` of `from` count: Infinity for all there will be, or null
+     *  where its key is retired and the retire does not name it. Of one not held from its start
+     *  nobody can tell. */
+    async function countOf(from, h) {
+      const logs = endsOf(h);
+      if (!logs || h.start > 1) return Infinity;
+      const log = await logOf(from, h), end = logs.find((l) => l.log === log);
+      if (!end) return null;
+      if (h.end < end.count) return Infinity;
+      return (await from.topAt(h, end.count)) === end.top ? end.count : null;
+    }
+
+    let turn = Promise.resolve();               // one at a time, as each may move what another reads
+    const alone = (fn) => (turn = turn.catch(() => {}).then(fn));
+
+    const posts = (author, context = EMPTY, threads = null) => alone(async () => {
+      const all = await store.posts(author, context, threads), counted = new Map();
+      for (const h of await store.heads(context, author)) {
+        const n = await countOf(store, h);
+        if (n !== null && n >= h.end) continue;
+        const of = n ? (await store.signedPosts(h)).posts.filter((p) => p.count <= n) : [];
+        counted.set(toHex(h.author) + h.ref, new Set(of.map((p) => p.id)));
+      }
+      return all.filter((p) => counted.get(toHex(p.author) + p.ref)?.has(toHex(p.id)) ?? true);
+    });
+
+    /** Put on the side the logs here in `context`, or with null in any, that do not count, and
+     * one that is behind where a peer's did not fit on it, as the `faults` of a sync say. Take
+     * back those that count again. Answers the contexts of those. */
+    async function settle(context = null, faults = []) {
+      const changed = [], moved = new Set();
+      for (const h of await store.heads(context)) {
+        const n = await countOf(store, h), behind = endsOf(h) && n === Infinity;
+        const odd = behind && faults.some((f) => f.author && equal(f.author, h.author));
+        if (n !== null && !odd) continue;
+        if (n === null) refused.set(toHex(h.top), JSON.stringify(endsOf(h)));
+        await toSide(store, h);
+        if (await treeIn(side, h)) await store.drop(h);
+        moved.add(h.tag);
+        changed.push(h.context);
+      }
+      for (const h of await side.heads(context)) {
+        if (moved.has(h.tag)) continue;
+        const here = await treeIn(store, h), since = `since.${h.tag}`;
+        if (endsOf(h) && (here || (await countOf(side, h)) === null)) {
+          if (Date.now() - fromJson(await fs.get(since)) < KEEP) continue;
+        } else {
+          if (here) await store.drop(here);
+          await store.sync([side], h.context, "all");
+          changed.push(h.context);
+        }
+        await side.drop(h);
+        await fs.delete(since);
+      }
+      return changed;
+    }
+
+    /** Take what `peer` has of this author's logs, in any context, with the bodies, and of a
+     * retired device's to the side where it is another version than the one here. And page back
+     * the logs of retired keys, as only from its start one can tell how far a log counts. */
+    async function take(peer, me) {
+      for (const { context, author, ref, thread, end } of await store.list(peer, null)) {
+        const k = `${toHex(context)}.${ref}`, asked = me.asked.includes(ref);
+        const look = [k, toHex(peer), end, asked].join(".");
+        if (thread || !equal(author, me.id) || looked.has(look)) continue;
+        looked.add(look);
+        has.set(k, (has.get(k) ?? new Map()).set(toHex(peer), end));
+        await store.sync([peer], context, "own");
+        const here = await treeIn(store, { context, author, ref });
+        if (!here) continue;
+        const of = (await store.signedPosts(here)).posts.filter((p) => p.blen);
+        await blobs.fetch([peer], context, of.map((p) => p.bodyHash));
+        if (!endsOf(here) || !asked) continue;
+        await toSide(peer, here);
+        const h = await treeIn(side, here), same = h && h.end <= here.end;
+        if (same && (await store.topAt(here, h.end)) === toHex(h.top)) await side.drop(h);
+      }
+      for (const h of await store.heads()) {
+        if (!endsOf(h)) continue;
+        while (h.start > 1 && (await store.older(peer, h.author, h.context, null, 4096)));
+      }
+    }
+
+    /** The log `h` of `from` as its author is shown it: who has it, and its last posts, each
+     * with when it was signed, what it says, the updates up to it, and the log's top before
+     * those of its own. */
+    async function shown(from, h) {
+      const { posts: of, whole } = await from.signedPosts(h), out = [];
+      const had = [...(has.get(`${toHex(h.context)}.${h.ref}`) ?? [])];
+      for (const p of of.slice(-SHOWN)) {
+        const text = describe(p, p.blen ? await blobs.get(h.context, p.bodyHash) : EMPTY);
+        const before = p.count ? await from.topAt(h, p.count - 1) : null;
+        if (text !== undefined) out.push({ id: p.id, time: p.time, text, count: p.count, before });
+      }
+      return { end: h.end, top: toHex(h.top), whole, posts: out,
+        peers: from === side ? [] : had.map(([peer, end]) => ({ peer, same: end >= h.end })) };
+    }
+
+    /** Tell persona how far the author's logs go here, and what there is of those asked of. */
+    let told = "";                               // the last of that, in short
+    const inShort = ([log, of]) => [log, of.map(([, h]) =>
+      [toHex(h.top), [...(has.get(`${toHex(h.context)}.${h.ref}`) ?? [])]])];
+    async function tell() {
+      const me = await names.mine();
+      if (!me) return;
+      const logs = [], found = new Map(), all = [];
+      for (const from of [store, side]) {
+        for (const h of await from.heads(null, me.id)) {
+          if (!h.end || h.start > 1) continue;
+          const { ref, end: count } = h, log = await logOf(from, h);
+          if (from === store) logs.push({ ref, log, count, top: toHex(h.top) });
+          if (me.asked.includes(ref)) found.set(log, [...(found.get(log) ?? []), [from, h]]);
         }
       }
-      if (ends.length) await names.say(ends);
+      await names.logs(logs);
+      const now = JSON.stringify([...found].map(inShort));
+      if (now === told) return;
+      for (const [log, of] of found) {
+        const versions = await Promise.all(of.map((v) => shown(...v)));
+        all.push({ ref: of[0][1].ref, log, versions });
+      }
+      await names.found(all);
+      told = now;
     }
 
-    /** Whether the author is asked of the trees of their key `ref`. */
-    const isAsked = (mine, ref) => (ref === mine.ref ? mine.held : mine.over.includes(ref));
-
-    /** Copy what `peer` has of the trees taken over, and while held of this key's own, and their
-     *  bodies. */
-    async function copy(peer, mine) {
-      for (const { context, author, ref, thread } of await store.list(peer, null)) {
-        if (thread || !equal(author, mine.id) || !isAsked(mine, ref)) continue;
-        const [stand] = await names.standing([[mine.id, context, [ref]]]);
-        if (!stand.length) continue;
-        const from = copyOf(toHex(peer));
-        await from.sync([peer], context, "own");
-        for (const h of await from.heads(context, mine.id)) {
-          const posts = (await from.signedPosts(h)).posts.filter((p) => p.blen);
-          if (posts.length) await blobs.fetch([peer], context, posts.map((p) => p.bodyHash));
-        }
-      }
-    }
-
-    /** The histories the copies of one tree, `trees`, have, the longest first: { from, h, more,
-     *  peers: [{ peer, same }] }, with who has it, `same` where they go as far; and `more`,
-     *  the posts of its other copies, as each may hold only the end of a lane. A copy that ends
-     *  before the first's log starts may be of another history, so its posts are left out. */
-    async function versions(trees) {
-      const out = [];
-      const longest = (a, b) => b.h.end - a.h.end || a.h.start - b.h.start;
-      for (const { peer, from, h } of trees.sort(longest)) {
-        const tops = [];
-        for (const v of out) tops.push(await v.from.topAt(v.h, h.end));
-        const top = await from.topAt(h, h.end);
-        const i = tops.findIndex((t) => t === top || t === null);
-        const version = out[i] ?? { from, h, more: [], peers: [] };
-        if (i < 0) out.push(version);
-        else if (tops[i]) version.more.push(...(await from.signedPosts(h)).posts);
-        if (peer) version.peers.push({ peer, same: h.end === version.h.end });
-      }
-      return out;
-    }
-
-    /** What there is of the trees taken over, and while held of this key's own: { context, tree,
-     *  versions } each. */
-    async function trees(mine) {
-      const all = new Map(), out = [];
-      for (const [peer, from] of [[null, store], ...copies]) {
-        for (const h of await from.heads(null, mine.id)) {
-          const k = `${toHex(h.context)}.${h.ref}`;
-          if (isAsked(mine, h.ref)) all.set(k, [...(all.get(k) ?? []), { peer, from, h }]);
-        }
-      }
-      for (const of of all.values()) {
-        const { context, ref: tree } = of[0].h;
-        out.push({ context, tree, versions: await versions(of) });
-      }
-      return out;
-    }
-
-    /** Where the author has said from which post on tree `t` is cut, sign the posts before it
-     *  with this node's key, and say that the tree counts no more. Answers whether they had. */
-    async function cut(mine, { context, tree, versions }) {
-      const answer = mine.held ? null : (await names.cuts(toHex(context)))?.[tree];
-      for (const { from, h, more } of answer ? versions : []) {
-        if ((await from.topAt(h, answer.end)) !== answer.top) continue;
-        const own = (await store.posts(mine.id, context)).filter((p) => p.ref === mine.ref);
-        const signed = new Set(own.map((p) => toHex(p.id)));
-        const posts = (await from.signedPosts(h, more)).posts
-          .filter((p) => p.count <= answer.count && !signed.has(p.id));
-        for (const p of posts) await blobs.pin(context, p.bodyHash);
-        if (posts.length) await store.publish(context, [], posts);
-        await names.say([{ ref: tree, context: toHex(context), top: null }]);
-        return true;
-      }
-      return false;
-    }
-
-    /** A version as its author is shown it: each post with when it was signed, what it says, and
-     *  the updates up to it. */
-    async function shown(context, { from, h, more, peers }) {
-      const { posts, whole } = await from.signedPosts(h, more), out = [];
-      for (const p of posts) {
-        const text = describe(p, p.blen ? await blobs.get(context, p.bodyHash) : EMPTY);
-        if (text !== undefined) out.push({ id: p.id, time: p.time, text, count: p.count });
-      }
-      return { end: h.end, top: toHex(h.top), peers, whole, posts: out };
-    }
-
-    /** Cut every tree the author has answered for: the contexts of those, and the trees left. */
-    async function cutAll(mine) {
-      const signed = [], left = [];
-      for (const t of await trees(mine)) {
-        if (await cut(mine, t)) signed.push(t.context);
-        else left.push(t);
-      }
-      return { signed, left };
-    }
-
-    let cutting = Promise.resolve();            // the last `cutAll`
-    let copying = 0;                            // how many reviews are copying from peers
-    let told = "";                              // what was last found, in short
     async function review(peers = [], linked = peers) {
-      const mine = await names.mine();
-      if (!mine) return [];
-      await load();
-      if (!mine.held) await sayEnds(mine).catch(() => {});       // said again with the next peer
-      copying++;
-      for (const peer of mine.held ? linked : peers) await copy(peer, mine).catch(() => {});
-      copying--;
-      // One at a time, so that no two sign the same posts.
-      cutting = cutting.catch(() => {}).then(() => cutAll(mine));
-      const { signed, left } = await cutting;
-      const now = JSON.stringify(left.map(({ context, tree, versions }) =>
-        [toHex(context), tree, versions.map(({ h, peers }) => [toHex(h.top), h.start, peers])]));
-      if (now !== told) {
-        const found = [];
-        for (const { context, tree, versions } of left) {
-          const shows = await Promise.all(versions.map((v) => shown(context, v)));
-          found.push({ context: toHex(context), tree, versions: shows });
-        }
-        await names.found(found);
-        told = now;
+      const me = await names.mine();
+      for (const peer of me ? (me.held ? linked : peers) : []) {
+        await take(peer, me).catch(() => {});
       }
-      // Another review may be copying: it does this once it has looked at what came.
-      if (!copying && !left.length && !mine.held && copies.size) {
-        for (const k of await fs.list("old.")) await fs.delete(k);
-        copies.clear();
+      const changed = await alone(() => settle());
+      for (const context of changed) await store.sync(peers, context, "all");
+      await alone(tell);
+      return changed;
+    }
+    /** Threadstore's, but of a log in the place of which there is another, and persona hears
+     * where that took something of this author's. */
+    async function sync(peers, context = EMPTY, ...rest) {
+      const got = await store.sync(peers, context, ...rest);
+      if (got.faults.length && (await alone(() => settle(context, got.faults))).length) {
+        got.changed.push(...(await store.sync(peers, context, "all")).changed);
       }
-      if (peers.length) {
-        for (const t of await names.expired(await store.kept())) await store.drop(t);
-      }
-      return signed;
+      const me = got.changed.length && (await names.mine());
+      if (me && got.changed.some((c) => equal(c.author, me.id))) await alone(tell);
+      return got;
     }
 
     /** Fail while this node's key may sign nothing. */
     async function ready() {
-      const mine = await names.mine();
-      if (mine?.held) throw new Error(mine.why);
+      const me = await names.mine();
+      if (me?.held) throw new Error(me.why);
     }
 
     async function keepBodies(context, items) {
@@ -203,11 +243,11 @@ const Restore = (() => {
       }
     }
 
-    return { ...store, review,
-      async publish(context, items, again) {
+    return { ...store, posts, review, sync,
+      async publish(context, items) {
         await ready();
         await keepBodies(context, items);
-        return await store.publish(context, items, again);
+        return await store.publish(context, items);
       },
       async create(first, more = []) {
         await ready();

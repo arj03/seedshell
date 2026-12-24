@@ -1,0 +1,161 @@
+// Persona, circles and forum together, in real seedkernel hosts: what a device did in each of them
+// counts as far as its retire says, for everyone. Each by itself is in its own test.
+//
+//   node --test test/social.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { standUp, link, until, appBundle } from "./nodes.mjs";
+import { toJson, fromJson } from "../browser/bytes.js";
+import { PersonaPhrase as P, act, bootFrom, deviceOf, retire } from "./persona-seed.mjs";
+
+const bundles = {};
+for (const label of ["persona", "circles", "forum"]) bundles[label] = await appBundle(label);
+
+async function person(name, boot = null) {
+  const n = await standUp(name, boot ? { identity: boot.identity } : {});
+  await n.install(bundles.persona, { note: boot?.note, from: boot?.from });
+  for (const label of ["circles", "forum"]) await n.install(bundles[label]);
+  return n;
+}
+const call = (app) => async (n, request) => {
+  const a = fromJson(await n.ui(app, toJson(request)));
+  if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+  return a;
+};
+const circles = async (n, request) => (await call("circles")(n, request)).state;
+const forum = call("forum");
+async function meet(n, ...others) {
+  for (const o of others) await link(n, o);
+  for (const o of [n, ...others]) await o.context();
+}
+const nick = async (n, nick) => await act(n, { op: "profile", nick, picture: null });
+
+const circleOf = async (n, id) => (await circles(n, { op: "state" })).circles.find((c) => c.id === id);
+/** `n` asks to join the circle, and `by` lets it in. */
+async function letIn(n, id, by) {
+  await circles(n, { op: "knock", code: (await circleOf(by, id)).code });
+  const asked = async () => (await circleOf(by, id)).requests.find((r) => r.key === n.me);
+  await until(asked, 8000, `${by.name} hears ${n.name} ask`);
+  await circles(by, { op: "accept", circle: id, knock: (await asked()).knock });
+  await until(async () => (await circleOf(n, id))?.in, 8000, `${n.name} is in`);
+}
+const has = async (n, id, who) => (await circleOf(n, id)).members.some((m) => m.keys.includes(who.me));
+/** Whether `n`'s forum holds the body `text` for good, and not in its cache alone. */
+async function keeps(n, text) {
+  const { fs } = n.apps.get("forum");
+  for (const k of await fs.list("x.")) {
+    if (new TextDecoder().decode(await fs.get(k)) === text) return !(await fs.get("xu." + k.slice(2)));
+  }
+  return false;
+}
+/** What `n` sees of the circle and its forum: the nicks of who is in, and the thread. */
+async function sees(n, id, thread) {
+  const space = "02" + id, circle = await circleOf(n, id);
+  for (const peer of n.linked) await forum(n, { op: "catchUp", space, thread, peer }).catch(() => {});
+  const names = fromJson(await n.op("persona", "names"));
+  const nicks = circle.members.flatMap((m) => m.keys.map((k) => names[k] ?? "?")).sort();
+  const { posts } = await forum(n, { op: "thread", space, thread });
+  return JSON.stringify([nicks, posts.map((p) => p.text)]);
+}
+
+test("a stolen device: one retire settles persona, circles and forum, for newcomers too", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(41)), 1000);
+  const ann = await person("ann", await bootFrom(root));
+  const [bob, mallory] = [await person("bob"), await person("mallory")];
+  await meet(ann, bob, mallory);
+  for (const n of [ann, bob, mallory]) await nick(n, n.name);
+  const { id } = (await circles(ann, { op: "create", name: "book club" })).circles[0], space = "02" + id;
+  await letIn(bob, id, ann);
+  const { thread } = await forum(ann, { op: "start", space, title: "Next book", text: "Suggestions?" });
+
+  const start = "Next book\nSuggestions?";
+  await until(async () => (await sees(bob, id, thread)) === JSON.stringify([["ann", "bob"], [start]]), 8000, "bob reads it");
+
+  // Ann's laptop is stolen. The thief takes a nick, makes Bob an admin, lets a friend in, writes in
+  // the forum and deletes her post there, whose body Bob lets go, into the cache.
+  await nick(ann, "eve");
+  const { id: bobId } = (await circleOf(ann, id)).members.find((m) => m.keys.includes(bob.me));
+  await circles(ann, { op: "admin", circle: id, id: bobId, on: true });
+  await letIn(mallory, id, ann);
+  await forum(ann, { op: "reply", space, thread, text: "Send money." });
+  const [{ link: first }] = (await forum(ann, { op: "thread", space, thread })).posts;
+  await forum(ann, { op: "delete", space, thread, link: first });
+  await until(async () => (await sees(bob, id, thread)).startsWith('[["bob","eve","mallory"]'), 8000, "bob sees who is in");
+  await until(async () => !(await keeps(bob, start)), 8000, "and lets her post go");
+
+  // Her phrase adds a new one in its place, which has all of it from Bob, and retires the old one.
+  const fresh = await person("fresh", await bootFrom(root, { on: bob, after: "laptop" }));
+  await meet(fresh, bob);
+  await until(async () => (await circleOf(fresh, id))?.rank === 2, 8000, "the circle is hers there");
+  await retire(fresh, "laptop");
+  const found = async () => {
+    await circles(fresh, { op: "refresh" });
+    await forum(fresh, { op: "open", space });
+    return (await act(fresh, { op: "status" })).found;
+  };
+  await until(async () => (await found()).length === 3, 8000, "she sees what it did in each app");
+  assert.equal((await circleOf(bob, id)).rank, 1, "retired as it is, all it did stays");
+  // Once more, from the first in each that is not hers, all in one.
+  const theirs = { persona: "nick: eve", circles: "made someone an admin", forum: "Send money." };
+  const all = await found(), [{ ref }] = all;
+  const cuts = Object.fromEntries(all.map(({ app, log, versions: [{ posts }] }) => {
+    const { count, before } = posts.findLast((p) => p.text === theirs[app]);
+    return [log, { count: count - 1, top: before }];
+  }));
+  await act(fresh, { op: "retire", ref, cuts });
+
+  const hers = JSON.stringify([["ann", "bob"], [start]]);
+  for (const n of [fresh, bob]) {
+    await until(async () => (await sees(n, id, thread)) === hers, 8000, `${n.name} sees what is hers`);
+  }
+  assert.equal((await circleOf(bob, id)).rank, 0, "bob is no admin");
+  await until(() => keeps(bob, start), 8000, "and her post is kept for good again");
+  // Cat, new to all, meets the thief before anyone else, and the friend, who is out.
+  const cat = await person("cat");
+  await meet(cat, ann, mallory);
+  await meet(cat, bob);
+  await nick(cat, "cat");
+  await letIn(cat, id, bob);
+  const three = JSON.stringify([["ann", "bob", "cat"], [start]]);
+  for (const n of [cat, bob, fresh]) {
+    await until(async () => (await sees(n, id, thread)) === three, 8000, `${n.name} sees the same as all`);
+  }
+});
+
+test("a phone lets someone in as it is retired, unheard by some: in the end all see the same", async () => {
+  const boot = await bootFrom(await P.root(await P.newPhrase(new Uint8Array(16).fill(42)), 1000));
+  const [laptop, phone] = [await person("laptop", boot), await person("phone", deviceOf(boot.id))];
+  const [ann, carol, dan, eve] = await Promise.all(["ann", "carol", "dan", "eve"].map((n) => person(n)));
+  const hear = async () => {
+    for (const n of [ann, laptop, phone, carol, dan, eve]) await n.context();
+  };
+  const state = async (n) => (await act(n, { op: "status" })).state;
+  const parts = [await link(laptop, phone)];
+  await hear();
+  await act(laptop, { op: "add", code: (await act(phone, { op: "status" })).code, name: "phone" });
+  await until(async () => (await state(phone)) === "current", 8000, "the phone is added");
+  parts.push(await link(ann, phone), await link(ann, carol));
+  for (const [a, b] of [[ann, laptop], [carol, phone], [eve, phone]]) await link(a, b);
+  await hear();
+  const { id } = (await circles(ann, { op: "create", name: "club" })).circles[0];
+  for (const n of [laptop, carol]) await letIn(n, id, ann);
+  await until(async () => (await circleOf(phone, id))?.in, 8000, "the phone is in as well");
+  await letIn(eve, id, phone);
+  for (const n of [ann, laptop, carol]) await until(() => has(n, id, eve), 8000, `${n.name} sees eve`);
+
+  // Carol and the phone lose touch with the others, and do not hear that it is retired.
+  for (const part of parts) await part();
+  await hear();
+  await retire(laptop, "phone");
+  for (const n of [phone, carol]) await link(dan, n);
+  await hear();
+  await letIn(dan, id, phone);
+  await until(() => has(carol, id, dan), 8000, "carol sees dan");
+  for (const n of [ann, laptop]) await link(n, carol);
+  await hear();
+  for (const n of [ann, laptop, carol]) {
+    await until(async () => !(await has(n, id, dan)), 8000, `${n.name} does not count dan`);
+    assert.ok(await has(n, id, eve), `${n.name} still has eve`);
+  }
+});

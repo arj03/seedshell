@@ -19,7 +19,7 @@ const PersonaPhrase = (() => {
   const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
   const DOMAIN_PHRASE = ascii("persona-phrase-v1\0");
   const DOMAIN_TOP = ascii("persona-top-v1\0");
-  const DOMAIN_DEVICE = ascii("persona-device-v2\0");
+  const DOMAIN_DEVICE = ascii("persona-device-v3\0");
   const ROUNDS = 600000;
 
   const concat = (...parts) => {
@@ -70,10 +70,10 @@ const PersonaPhrase = (() => {
     return { seed, top, id: await sha256(top) };
   }
 
-  /** The request of the node key `seed` gives to be a device of persona `id`, as the persona
-   *  app reads one. */
+  /** The request of the node key `seed` gives to be a device of persona `id`, which asks the
+   *  phrase, as the persona app reads one. */
   async function request(id, seed, keysOf, sign) {
-    const [key] = await keysOf([seed]), body = concat(id, key);
+    const [key] = await keysOf([seed]), body = concat(id, key, new Uint8Array(8));
     return concat(body, await sign(seed, concat(DOMAIN_DEVICE, body)));
   }
 
