@@ -84,8 +84,13 @@ so it needs nobody's word.
 
 So what counts depends only on which posts a node holds, and not on who sent them or in what
 order. A persona has at most 64 keys, retired ones too, counted from the top down, so a thief's
-cannot crowd out those above. `test/persona-keys.test.mjs` tries this at random: once the stolen
-device is retired where it was stolen, all is as if there had been no thief.
+cannot crowd out those above.
+
+The rule is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts alone: it asks
+nobody and waits for nothing. `test/persona-keys.test.mjs` holds that file against the three rules
+above, written out a second time, on every history of a few steps that a few devices can make. And at
+random, on the stores the apps use: once the stolen device is retired where it was stolen, all is as
+if there had been no thief.
 
 ## Several devices
 
@@ -358,7 +363,8 @@ What differs is how they fit together:
   A new device needs a first link, by a room or a saved contact link, to a peer or keeper that
   knows the persona. Without one it waits.
 - **A node that holds only the end of a log,** as the forum's do, may start after the point where it
-  counts. It has to page back to there before it can tell.
+  counts. It has to page back to there before it can tell, and shows none of its posts until then.
+  Where it starts before that, it leaves out those posts alone that may have come after.
 - **A copied key** that both its owner and a thief wrote with: a cut takes the owner's later
   posts too.
 - **Bundle authors as personas.** Admission goes by a bundle author's key, so an author who

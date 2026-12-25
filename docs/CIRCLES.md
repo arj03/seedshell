@@ -103,8 +103,10 @@ someone in two circles can be recognised in both.
   counts for nothing. Whom a member let in also stays as it leaves.
 - **Removing an admin moves nobody else.** As Ann kicks Bob, or only unmakes him, she says in her
   own name where each stands whom he last kicked, banned or lifted a ban of, all under one
-  signature. So Eve stays out, and Bob, if let in again, is a plain member. A kick of his that Ann had not seen counts for nothing, unless
-  she makes him an admin again. An admin that wants to leave has to be unmade first.
+  signature. So Eve stays out, and Bob, if let in again, is a plain member. A kick of his that Ann
+  had not seen counts for nothing, also once she makes him an admin again: an admin's kick or ban
+  names the word of Ann's that made him one, and shows by that which time it is from. An admin
+  that wants to leave has to be unmade first.
 - **The one removed is not told.** It may no longer read the circle's lanes, so it is served nothing
   new, and may go on believing it is a member. That changes nothing, because every other node
   enforces membership on its own. It may knock again whenever it likes, and a member that holds it
@@ -117,7 +119,8 @@ made one. Then:
 
 ```
 counts      a kick or ban of the owner's;
-            an admin's, of a member, when it comes after the owner's last word about them;
+            an admin's, of a member, when it comes after the owner's last word about them, and
+              names the owner's last word about the admin, which made them one;
             an accept, when its knock was signed for this circle by a key of the joiner's, and its
               writer is in, or has left, or the last kick or ban of them names this accept.
 
@@ -133,8 +136,12 @@ then, on each node:
 ```
 
 Which kicks and bans count follows from the owner's word alone. Who is in is then computed from the
-owner outward until nothing changes. `test/circles-rule.test.mjs` tries this at random, with changes
-made at once and an attacker who signs anything.
+owner outward until nothing changes.
+
+The rule is a file of its own, `assembly/circles-app/rule.js`, which goes by the posts alone: it asks
+nobody and waits for nothing. `test/circles-rule.test.mjs` holds that file against the rule above,
+written out a second time: on every history of a few steps that a few people can make, the owner on
+two devices, and on long ones at random, with an attacker who signs anything.
 
 ## Posts
 
@@ -159,7 +166,8 @@ code     the circle id and the secret of the owner's newest list, 48 bytes, in h
 ```
 
 The changes named are the owner's last word about the person, the last kicks and bans, and the last
-accepts and leaves, in that order and 64 at most.
+accepts and leaves, in that order and 64 at most. Before those, an admin names the owner's last word
+about themselves.
 
 Posts need no signatures of their own, as the writer's signed root covers them. A knock is signed
 because it travels in another writer's lane, and between members.
@@ -217,6 +225,11 @@ further than what it holds, or it holds none. A circle with nothing new costs no
 circle it does not know is synced too, and taken if the rule puts this node in it, which only
 a knock of its own can do.
 
+**What is missing is said, and asked for.** A post whose text, or whose joiner's key, is not here
+yet is left out of who is in, and the view says that some of the circle is missing, as that may
+change it. Each member is asked for what is missing as the circle is read from it. Nothing waits for
+that: a kick or an accept goes by what is here, as it would had the post itself not come yet.
+
 **A member that lost everything learns its circles again** the same way. It still has its key: a
 browser keeps it, and a new device boots from the persona's phrase. It needs one linked peer or
 keeper that holds the circle's lanes. The peer answers on the key the transport authenticated, so it
@@ -241,7 +254,7 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 
 | Call | Answer |
 | --- | --- |
-| `circles(caughtUp?)` | the circles this node is in: owner, id and name; with `caughtUp`, once the peers just linked have been asked for theirs |
+| `circles()` | the circles this node is in: owner, id and name |
 | `members(circle)` | each member's id, current peer keys, one for each of its devices, and retired peer keys, after local exclusions |
 | `isMember(circle, peer key)` | whether the persona that has this peer key in use is a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |

@@ -265,8 +265,12 @@ test("a persona a peer offers of a stranger is kept only once an app asks for it
   await peer.context();
   assert.deepEqual(await names(victim), {}, "victim does not keep a third party's");
   const spamId = (await status(spammer)).self;
-  const spam = (await ask(victim, { op: "profiles", ids: [spamId] }))[spamId];
-  assert.deepEqual([spam.nick, spam.picture], ["spam", null], "one asked for is fetched from a linked peer");
+  // One asked for is fetched from a linked peer.
+  const spam = async () => (await ask(victim, { op: "profiles", ids: [spamId] }))[spamId];
+  await spam();
+  victim.workAll("persona");
+  await until(spam, 8000, "victim has it");
+  assert.deepEqual([(await spam()).nick, (await spam()).picture], ["spam", null]);
 });
 
 test("a peer linked before it has Persona is named once it has a profile", async () => {
@@ -469,7 +473,7 @@ test("a request names who it asks: a thief above cannot add a device again by it
     return { requests: all.filter((got) => got.length > 1).length };
   },
   keep: ({ ids }) => keep(idsIn(ids)),`];
-  const early = ["last = Math.max(now(),", "last = globalThis.early ? 1 : Math.max(now(),"];
+  const early = ["wrote = Math.max(now(),", "wrote = globalThis.early ? 1 : Math.max(now(),"];
   const evil = await appBundle("persona", { patches: [patch, early] });
   const laptop = await nodeOf("laptop", await bootFrom(await rootOf(36)), evil);
   const { id } = laptop.boot;

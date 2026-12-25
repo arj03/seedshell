@@ -28,6 +28,17 @@ let replyTouched = false;
 
 const { ask } = app;
 
+/** Do `post`, which writes a post, but not while one is on its way: a member asleep may hold
+ *  it up for seconds, and a second click would write it twice. It hears whether one is still
+ *  where one was (`stay`). */
+let posting = false;
+const send = (post) => run(async () => {
+  if (posting) return;
+  posting = true;
+  notice("Sending…");
+  try { await post(stay()); } finally { posting = false; }
+});
+
 /** Read the profiles of these authors, and this node's own: whether one changed. Posts show
  *  without them, so one that persona does not answer is left as it was. */
 async function loadProfiles(ids) {
@@ -64,18 +75,6 @@ const shown = () => (listing.space === space ? listing.count : 0);
 let visit = 0;
 const stay = () => { const at = visit; return () => at === visit; };
 
-/** Take what is new from each linked peer in turn, in the space or in `thread`, and `draw` after
- *  each that had something. What is held is drawn before, so one that never answers holds up
- *  nothing but the news of those after it. */
-async function catchUp(thread, here, draw) {
-  for (const peer of ctx.linked) {
-    const asked = { op: "catchUp", space, thread, peer, count: shown() };
-    const { came } = await ask(asked).catch(() => ({}));
-    if (!here()) return;
-    if (came) await draw();
-  }
-}
-
 /** Get to the overview: the space's threads. All it shows is read again each time, the spaces
  *  and the profiles too, so a circle joined in Circles or a nick set in Persona is here with
  *  nobody telling this view. With `asking` false no peer is asked for more. */
@@ -99,7 +98,7 @@ async function showThreads(asking = true) {
   }
   pick.value = space;
   await listThreads(here);
-  if (asking) await catchUp(null, here, () => listThreads(here));
+  if (asking) await ask({ op: "catchUp", space });
 }
 
 /** List the space's threads, or with `op` more of them, and again if a profile changed. */
@@ -160,7 +159,7 @@ async function showThread(thread) {
   stopReply();
   const here = stay();
   await readThread(here);
-  await catchUp(thread, here, () => readThread(here));
+  await ask({ op: "catchUp", space, thread });
 }
 
 /** How many of a thread's newest posts are shown, and of which thread: read again as many. */
@@ -223,9 +222,10 @@ function postEl(p, text, isStart) {
   const card = el("div", { className: "card" }, meta, body);
   if (p.image && !p.deleted) card.append(lazyImage(p));
   const actions = el("div", { className: "actions" }, button("Reply", () => replyTo(p)));
-  if (p.author === me && !p.deleted) actions.append(button("Edit", () => editPost(p, text)), button("Delete", () => run(async () => {
-    await ask({ op: "delete", space, thread: open, link: p.link });
-    await showThread(open);
+  if (p.author === me && !p.deleted) actions.append(button("Edit", () => editPost(p, text)), button("Delete", () => send(async (here) => {
+    const thread = open;
+    await ask({ op: "delete", space, thread, link: p.link });
+    if (here()) await showThread(thread);
   })));
   card.append(actions);
   node.append(card);
@@ -476,41 +476,52 @@ $("start").addEventListener("submit", (e) => {
   e.preventDefault();
   const title = $("title").value.trim();
   if (!title || !space) return;
-  run(async () => {
+  send(async (here) => {
     const { thread } = await ask({ op: "start", space, title, text: $("text").value, ...attachment(images.start) });
     $("title").value = $("text").value = "";
     images.start = null;
     drawAttached("start");
-    await showThread(thread);
+    if (here()) await showThread(thread);
   });
 });
 $("reply").addEventListener("submit", (e) => {
   e.preventDefault();
-  const text = $("reply-text").value.trim();
-  if ((!text && !images.reply) || !open) return;
-  run(async () => {
+  const text = $("reply-text").value.trim(), thread = open;
+  if ((!text && !images.reply) || !thread) return;
+  send(async (here) => {
     if (editing) {
-      await ask({ op: "edit", space, thread: open, link: editing.link, text, ...(replyTouched ? attachment(images.reply) : {}) });
+      await ask({ op: "edit", space, thread, link: editing.link, text, ...(replyTouched ? attachment(images.reply) : {}) });
     } else {
-      await ask({ op: "reply", space, thread: open, parent: answering?.link ?? null, text, ...attachment(images.reply) });
+      await ask({ op: "reply", space, thread, parent: answering?.link ?? null, text, ...attachment(images.reply) });
     }
-    await showThread(open);
+    if (here()) await showThread(thread);
   });
 });
 
-// The overview is got to again with each new context, and once the guest has taken the posts of
-// the members it links (`caughtUp`), as asking them before that would bring those twice; and
-// whenever the view is shown. An open thread is left as it is.
+// The overview is got to again with each new context, whose peers the guest catches up with by
+// itself, and whenever the view is shown, and the members are asked for news. An open thread
+// is left as it is.
 const refresh = (asking) => { if (ctx && atOverview()) run(() => showThreads(asking)); };
 app.onContext((c) => {
   ctx = c;
-  refresh(!!c.caughtUp);
+  refresh(false);
 });
 app.onShown(() => refresh(true));
-// A member's push changed a space, which the guest has taken.
-app.on("changed", (m) => {
-  if (m.space !== space) return;
-  if (open) run(() => readThread(stay()));
-  else if (atOverview()) run(() => listThreads(stay()));
-});
+/** Draw what is in front again, as the guest has read something more: once more after that if
+ *  it read on meanwhile. */
+let stale = false, redrawing = false;
+async function redraw() {
+  stale = true;
+  if (redrawing) return;
+  redrawing = true;
+  try {
+    while (stale) {
+      stale = false;
+      if (!$("copies-pane").hidden) await showCopies();
+      else if (open) await readThread(stay());
+      else if (atOverview()) await listThreads(stay());
+    }
+  } finally { redrawing = false; }
+}
+app.on("changed", (m) => { if (m.space === space) run(redraw); });
 app.ready();

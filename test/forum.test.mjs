@@ -28,15 +28,24 @@ async function fullOf(name, boot, options = {}) {
   n.boot = boot;
   return n;
 }
-/** A call of forum's view. It opens a space or a thread by catching up from each peer linked,
- *  as here, and reading it. */
+/** What the view asks again once something came that it asked for. */
+const AGAIN = { older: "open", all: "open", olderPosts: "thread", keepWhole: "copies" };
+/** A call of forum's view. It opens a space or a thread by asking for news of it, and draws it
+ *  again once that is read, as here. */
 const forum = async (n, request) => {
-  for (const peer of ["open", "thread"].includes(request.op) ? n.linked : []) {
-    await n.ui("forum", enc({ ...request, op: "catchUp", peer }));
+  const { op } = request, call = async (request) => {
+    const a = dec(await n.ui("forum", enc(request)));
+    if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+    return a;
+  };
+  if (["open", "thread"].includes(op)) await call({ ...request, op: "catchUp" }).catch(() => {});
+  else {
+    const a = await call(request);
+    if (!AGAIN[op]) return a;
+    request = { ...request, op: AGAIN[op], count: a.count };
   }
-  const a = dec(await n.ui("forum", enc(request)));
-  if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
-  return a;
+  await n.idle();
+  return await call(request);
 };
 const circles = async (n, request) => {
   const a = dec(await n.ui("circles", enc(request)));
@@ -165,6 +174,17 @@ test("who keeps what: a member keeps another's posts whole, images and all, and 
   const bobFs = bob.apps.get("forum").fs;
   assert.ok(await bobFs.get("x." + hash), "bob holds the image");
   assert.equal(await bobFs.get("xu." + hash), null, "for good, not as a cache");
+  // And those she posts after that, but for some that nobody has any more.
+  const annForum = ann.apps.get("forum").fs, later = [];
+  for (let i = 0; i < 12; i++) {
+    const image = Uint8Array.from([...bytes, i]);
+    await forum(ann, { op: "start", space: roomSpace, title: `more ${i}`, text: "", image });
+    const h = "x." + hex(await crypto.subtle.digest("SHA-256", image));
+    if (i < 6) await annForum.delete(h);
+    else later.push(h);
+  }
+  const has = async (keys) => (await Promise.all(keys.map((k) => bobFs.get(k)))).every(Boolean);
+  await until(() => has(later), 8000, "bob has them");
 
   // Ann asks who keeps her posts: bob, checked on one of them, linked now. Cat sees the same.
   const after = await copies(ann);
@@ -176,7 +196,8 @@ test("who keeps what: a member keeps another's posts whole, images and all, and 
   for (const k of await bobFs.list("x.")) if (k !== "x." + hash) await bobFs.delete(k);
   assert.equal((await copies(ann)).holders.find((h) => h.peer === bob.me).proved, false);
 
-  // Bob stops keeping them whole.
+  // Bob, who gets those back, stops keeping them whole.
+  await forum(bob, { op: "open", space: roomSpace });
   const stopped = await forum(bob, { op: "keepWhole", space: roomSpace, author: annId, on: false });
   assert.equal(stopped.authors.find((a) => a.id === annId).kept, false);
   assert.ok(await bobFs.get("xu." + hash), "the image goes back to the cache");
@@ -432,7 +453,7 @@ function onHost() { return new Uint8Array(0); }`,
   const call = async (request) => dec(await ann.ui("forum", enc({ space: roomSpace, ...request })));
   const before = performance.now(), opened = await call({ op: "open" });
   assert.deepEqual([opened.threads.map((t) => t.title), performance.now() - before < 500], [["Held"], true]);
-  assert.deepEqual(await call({ op: "catchUp", peer: mute.me }), { ok: true, came: false });
+  assert.deepEqual(await call({ op: "catchUp" }), { ok: true });
   // A thread is synced with every member before it is written in: bob still gets the reply.
   const thread = opened.threads[0].thread;
   await forum(ann, { op: "reply", space: roomSpace, thread, text: "anyone?" });

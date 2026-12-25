@@ -17,7 +17,7 @@ function personaNames(service = "persona") {
     await ask({ op: "fetch", id: of.id, peer: toHex(from) });
     return await ask({ op, ...of });
   }
-  let was = EMPTY;                // the persona this node was, as `meets` last had it
+  let was = EMPTY;                // the persona this node was, as `moved` last had it
   const names = {
     async self() {
       const me = await ask({ op: "self" });
@@ -41,9 +41,9 @@ function personaNames(service = "persona") {
     logs: (logs) => ask({ op: "logs", app, logs }),
     found: (logs) => ask({ op: "found", app, logs }),
     page: (top, posts, last) => ask({ op: "page", app, top, posts, last }),
-    /** Have the keys of the personas `ids` asked for, all at once, as one by one takes longer
-     *  than a call has. Each is asked for once. */
-    fetch: (ids) => ask({ op: "fetch", ids: ids.map(toHex) }),
+    /** Have the keys of those of the personas `ids` that are not known here asked of `peer`,
+     *  all at once. */
+    fetch: (ids, peer) => ask({ op: "fetch", ids: ids.map(toHex), peer: toHex(peer) }),
     async idOf(peer, fetch = true) {
       let id = await ask({ op: "idOf", peer: toHex(peer) });
       if (!id && fetch) {
@@ -55,13 +55,11 @@ function personaNames(service = "persona") {
     /** Every key `id` has had, { ref, key, current, name }, `name` its device's, if any. */
     async keys(id) { return await ask({ op: "keys", id: toHex(id) }); },
     async version() { return await ask({ op: "version" }); },
-    /** The peers to catch up with: those `met`, or once this node is another persona's, all. */
-    async meets(met) {
-      const me = await ask({ op: "self" });
-      if (!me || equal(me.id, was)) return met;
-      was = me.id;
-      known.clear();                 // so all are met again if this call does not get to the end
-      return linked();
+    /** Whether this node is another persona's than when this was last asked. */
+    async moved() {
+      const me = await ask({ op: "self" }), before = was;
+      was = me?.id ?? was;
+      return !equal(was, before);
     },
     /** The profiles of the personas `ids` (hex), for a view to draw them by. */
     async profiles(ids) { return await ask({ op: "profiles", ids }); },

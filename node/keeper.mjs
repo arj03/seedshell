@@ -58,6 +58,7 @@ export async function keepOnce(node) {
     personas: names.personas,
     trees: spaces.reduce((n, s) => n + s.trees, 0),
     posts: spaces.reduce((n, s) => n + s.posts, 0),
+    lacking: spaces.reduce((n, s) => n + s.lacking, 0),
     images: spaces.reduce((n, s) => n + s.images, 0),
     spaces,
   };
@@ -65,7 +66,9 @@ export async function keepOnce(node) {
 
 /** A line saying what `held` (keepOnce's) is. */
 export const holding = (held) =>
-  `holds ${held.circles.length} circle(s), ${held.members} member(s), ${held.trees} forum tree(s), ${held.posts} post(s), ${held.images} image(s)`;
+  `holds ${held.circles.length} circle(s), ${held.members} member(s), ` +
+  `${held.trees} forum tree(s), ${held.posts} post(s)` +
+  `${held.lacking ? ` (${held.lacking} text(s) still missing)` : ""}, ${held.images} image(s)`;
 
 /** Ask to join the circles in `codes` (each a circle id and its secret, in hex) that this
  *  keeper is not in yet. */

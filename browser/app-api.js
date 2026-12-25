@@ -210,6 +210,13 @@ export function admitGate(pins, consents, hash) {
         || consents.delete(toHex(bundleDigest(v, hash)));
 }
 
+/** The op that has an app's guest do one thing there is to do with a peer, by its 32-byte key:
+ *  the answer is empty where there is nothing, one byte where it did something no view has to
+ *  know, or else render bytes. The shell sends it until there is no more (peers.js `worker`):
+ *  with each peer once it is linked or a frame of its came, and with all after a call of the
+ *  app's view. */
+export const APP_OP_NEXT = "next";
+
 /** The context as the `ctx` op carries it, with all keys and ids in lowercase hex:
  *
  *    { type: "context", api, me, nick, rooms: [{ id, name, members: [key] }], linked: [key],

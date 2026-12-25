@@ -41,12 +41,12 @@ import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { MemoryFs } from "seedkernel-wasm/fs-memory";
 
 import {
-  APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
+  APP_OP_BOOT, APP_OP_NAMES, APP_OP_NEXT, APP_OP_UI, MAX_QUEUED_RENDERS, NAMES_SERVICE,
   admitGate, appFacts, bundleDigest, installRefusal,
 } from "../browser/app-api.js";
 import * as bytes from "../browser/bytes.js";
 import { EMPTY, concat, fromHex, toHex } from "../browser/bytes.js";
-import { Peers, REQUEST_MS } from "../browser/peers.js";
+import { Peers, REQUEST_MS, worker } from "../browser/peers.js";
 import { SHELL_OP_TELL, SHELL_PROTO } from "../browser/shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "../browser/shell-bundle.js";
 
@@ -271,12 +271,14 @@ export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = n
     return await call;
   };
 
-  /** label → { label, facts, guest, tell }, `tell` as peers.js `teller` gives it. */
+  /** label → { label, facts, guest, tell, work }, the last two as peers.js gives them. */
   const apps = new Map();
+  const workAll = (app) => { for (const key of peers.linked.keys()) void app.work(key); };
   for (const bundle of bundles) {
     const { label, facts } = node.admit(bundle, [...apps.values()].map((a) => a.facts));
     const guest = await shell.install(bundle, {
       onInbound: (claim, from, answer, oneWay) => {
+        void apps.get(label)?.work?.(toHex(from));
         if (!oneWay) return;
         if (answer.length) onRender(label, answer);
         if (servesNames(apps.get(label))) peers.heard();
@@ -289,6 +291,18 @@ export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = n
       invoke: (op, bytes) => invokeApp(app, op, bytes),
       deliver: (answer) => render(answer, true),
       failed,
+      took: () => workAll(app),
+    });
+    // As in the page (browser/shell.js).
+    app.work = !facts.speaksShell ? async () => {} : worker({
+      next: (key) => guest.invoke(writeOp(APP_OP_NEXT, fromHex(key))),
+      linked: (key) => peers.linked.has(key),
+      deliver: (answer) => render(answer, false),
+      done: () => {
+        if (servesNames(app)) peers.heard();
+        const stands = (a) => a.facts.requires.some((name) => facts.services.includes(name));
+        for (const a of apps.values()) if (stands(a)) workAll(a);
+      },
     });
     apps.set(label, app);
     // A headless node's key is its own, so the note is empty.
@@ -302,7 +316,8 @@ export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = n
     async invoke(label, op, bytes) {
       const app = apps.get(label);
       if (!app) throw new Error(`no app ${label} on this node`);
-      return await invokeApp(app, op, bytes);
+      try { return await invokeApp(app, op, bytes); }
+      finally { workAll(app); }
     },
     close: () => node.close(),
   };

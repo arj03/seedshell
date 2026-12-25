@@ -48,6 +48,24 @@ async function imageOf(ctx, ref, author = null) {
   return null;
 }
 
+/** The images shown by those whose posts this node keeps in `ctx`: how many are `held`, now
+ *  for good, and the hashes of those `lacking`. */
+async function keptImages(ctx) {
+  const all = new Map(), lacking = [];
+  for (const author of await store.authors(ctx)) {
+    if (!(await keepsWhole(ctx, author))) continue;
+    const threads = grouped(await bodiesHeld(ctx, await store.posts(author, ctx)));
+    for (const p of [...threads.values()].flatMap(inThread)) {
+      const ref = p.body && readBody(p.body).image;
+      if (ref) all.set(toHex(ref.hash), ref.hash);
+    }
+  }
+  for (const hash of all.values()) {
+    if (!(await blobs.pinned(ctx, hash)) && !(await blobs.pin(ctx, hash))) lacking.push(hash);
+  }
+  return { held: all.size - lacking.length, lacking };
+}
+
 /** Let the images of `ctx` go to the cache, once this node keeps one author's posts there no
  *  longer: all but those a post of an author it still keeps shows. */
 async function unpinImages(ctx) {

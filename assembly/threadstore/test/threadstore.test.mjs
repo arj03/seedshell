@@ -994,6 +994,27 @@ async function crossing() {
   return { net, author, stale, T, A, reader: node(net, { name: "reader" }) };
 }
 
+test("two threads begun at once with the same words are two", async () => {
+  const net = network(), at = 1_700_000_000_000;
+  const [author, reader] = ["author", "reader"].map((name) => node(net, { name, now: () => at }));
+  const begin = async () => (await publish(author, [{ thread: null, body: enc("hello") }])).posts[0].thread;
+  const [T, U] = [await begin(), await begin()];
+  assert.notEqual(hex(T), hex(U));
+  await sync(reader, author, "all");
+  assert.equal((await reader.store.threads(CTX)).length, 2);
+});
+
+test("posts are taken from a peer whose copy of the log is behind", async () => {
+  const { net, author, T, A } = await longLane(5);
+  const [behind, reader] = ["behind", "reader"].map((name) => node(net, { name }));
+  await sync(behind, author, "all");
+  await publish(author, [{ thread: null, body: enc("news") }]);
+  await sync(reader, author, "logs");
+  unlink(net, author);
+  await sync(reader, behind, [T]);
+  assert.deepEqual(await numbered(reader, A, T), run(0, 5));
+});
+
 test("two answers for one thread add up, whichever is taken first", async () => {
   for (const had of ["nothing", "the logs"]) {
     for (const last of ["author", "stale"]) {

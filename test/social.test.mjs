@@ -24,7 +24,11 @@ const call = (app) => async (n, request) => {
   if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
   return a;
 };
-const circles = async (n, request) => (await call("circles")(n, request)).state;
+const circles = async (n, request) => {
+  const { state } = await call("circles")(n, request);
+  if (request.op === "refresh") await n.idle();         // what it asks for is done as jobs
+  return state;
+};
 const forum = call("forum");
 async function meet(n, ...others) {
   for (const o of others) await link(n, o);
@@ -53,7 +57,8 @@ async function keeps(n, text) {
 /** What `n` sees of the circle and its forum: the nicks of who is in, and the thread. */
 async function sees(n, id, thread) {
   const space = "02" + id, circle = await circleOf(n, id);
-  for (const peer of n.linked) await forum(n, { op: "catchUp", space, thread, peer }).catch(() => {});
+  await forum(n, { op: "catchUp", space, thread }).catch(() => {});
+  await n.idle();
   const names = fromJson(await n.op("persona", "names"));
   const nicks = circle.members.flatMap((m) => m.keys.map((k) => (names[k] ?? "?").replace(/ \(.*/, ""))).sort();
   const { posts } = await forum(n, { op: "thread", space, thread });
@@ -145,18 +150,45 @@ test("a browser linked before it is made a device has the persona's circles and 
   assert.deepEqual([kept.device, kept.holders.map((h) => h.device)], ["laptop", ["phone"]]);
 });
 
-test("a peer that fell asleep costs a call one wait, and every app goes on", async () => {
+test("Persona put in anew hears from the other apps what they found, with none of them opened", async () => {
+  const boot = await bootFrom(await P.root(await P.newPhrase(new Uint8Array(16).fill(44)), 1000));
+  const [laptop, phone] = [await person("laptop", boot), await person("phone", deviceOf(boot.id))];
+  const part = await link(laptop, phone);
+  for (const n of [laptop, phone]) await n.context();
+  const { code } = await act(phone, { op: "status" });
+  await act(laptop, { op: "add", code, name: "phone" });
+  await until(async () => (await act(phone, { op: "status" })).state === "current", 8000, "it is added");
+  await nick(phone, "ann");
+  const { id } = (await circles(phone, { op: "create", name: "club" })).circles[0];
+  await forum(phone, { op: "start", space: "02" + id, title: "Hello", text: "All" });
+  await until(async () => (await circleOf(laptop, id))?.in, 8000, "the laptop has the circle");
+  await laptop.idle();
+  await retire(laptop, "phone");
+  const found = async () => (await act(laptop, { op: "status" })).found.map((f) => f.app).sort();
+  await part();
+  await laptop.context();
+  const all = ["circles", "forum", "persona"];
+  assert.deepEqual(await found(), all);
+  await laptop.install(await appBundle("persona"), { note: boot.note });
+  await laptop.context();
+  assert.deepEqual(await found(), all);
+});
+
+test("peers that fell asleep cost a call one wait, and every app goes on", async () => {
   // Two such waits are more than the 5 seconds a call has.
   const ann = await person("ann", null, { requestMs: 2600 });
-  const [bob, asleep] = [await person("bob"), await standUp("asleep")];
-  await asleep.install(authorBundle(sodium, author, {
+  const bob = await person("bob"), asleep = authorBundle(sodium, author, {
     app: "asleep", version: 1, modules: [], protocols: ["persona", "circles", "forum"],
     guestRequires: [], guestConfig: {}, guestSource: `${guestOpFraming()}
 function onPeer() { globalThis.__deferred = true; return new Promise(() => {}); }
 function onHost() { return new Uint8Array(0); }`,
-  }).blob);
+  }).blob;
   await meet(ann, bob);
-  await link(ann, asleep);
+  for (const name of ["asleep", "asleep too"]) {
+    const n = await standUp(name);
+    await n.install(asleep);
+    await link(ann, n);
+  }
   const { id } = (await circles(ann, { op: "create", name: "club" })).circles[0];
   await Promise.all([ann.context(), nick(ann, "ann")]);
   await circles(ann, { op: "refresh" });
@@ -164,6 +196,28 @@ function onHost() { return new Uint8Array(0); }`,
   const { thread } = await forum(ann, { op: "start", space: "02" + id, title: "Hello", text: "" });
   const reads = async () => (await sees(bob, id, thread)) === JSON.stringify([["?", "ann"], ["Hello\n"]]);
   await until(reads, 8000, "bob reads it");
+});
+
+test("a post by one not known to be in is read once another peer says so", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => person(n)));
+  const apart = await link(ann, bob);
+  await meet(ann);
+  await meet(bob, cat);
+  const { id } = (await circles(ann, { op: "create", name: "club" })).circles[0], space = "02" + id;
+  await letIn(bob, id, ann);
+  // Bob does not hear that Ann lets Cat in, and Ann not what Cat writes.
+  await apart();
+  const alone = await link(ann, cat);
+  for (const n of [ann, bob, cat]) await n.context();
+  await letIn(cat, id, ann);
+  await alone();
+  await cat.context();
+  await forum(cat, { op: "start", space, title: "Hello", text: "All" });
+  await bob.idle();
+  const titles = async () => (await forum(bob, { op: "open", space })).threads.map((t) => t.title);
+  assert.deepEqual([await has(bob, id, cat), await titles()], [false, []]);
+  await meet(bob, ann);
+  assert.deepEqual([await has(bob, id, cat), await titles()], [true, ["Hello"]]);
 });
 
 test("a phone lets someone in as it is retired, unheard by some: in the end all see the same", async () => {

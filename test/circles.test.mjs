@@ -34,6 +34,7 @@ async function circleNode(name, { root = null, on = null, boot = null } = {}) {
 const ui = async (n, request) => {
   const a = dec(await n.ui("circles", enc(request)));
   if (!a.ok) throw new Error(`${n.name}: ${a.error}`);
+  if (request.op === "refresh") await n.idle();         // what it asks for is done as jobs
   return a.state;
 };
 const circleOf = async (n, id) => (await ui(n, { op: "state" })).circles.find((c) => c.id === id);
@@ -109,8 +110,8 @@ test("nobody is in without asking: a joiner knocks, any member lets it in, and r
 });
 
 test("a knock whose signature is broken lets nobody in, also where the true one was read", async () => {
-  const broken = await appBundle("circles", { patch: ["const body = concat([k.bytes, ...state.tips(",
-    "k.bytes[200] ^= 1; const body = concat([k.bytes, ...state.tips("] });
+  const broken = await appBundle("circles", { patch: ["  if (accepted) await write(",
+    "  k.bytes[200] ^= 1;\n  if (accepted) await write("] });
   const [owner, bob, eve] = await Promise.all(["owner", "bob", "eve"].map(circleNode));
   await mesh(owner, bob, eve);
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
@@ -243,7 +244,7 @@ test("whom an admin banned still has to ask, once it lifts the ban and is unmade
 const lying = () => appBundle("circles", { patches: [
   ["async function mayRead(peer, circle) {", "async function mayRead(peer, circle) {\n  return true;"],
   ['  if (ask.op === "state") await getBack();', `  if (ask.op === "lie") {
-    const ctx = fromHex(ask.circle), me = toHex((await store.names.self()).id), keep = [];
+    const ctx = fromHex(ask.circle), me = toHex((await names.self()).id), keep = [];
     if (ask.knock) {
       const item = { thread: ctx, kind: ACCEPT, body: ask.knock };
       keep.push((await store.publish(ctx, [item])).posts[0].id);
@@ -332,7 +333,7 @@ test("of a kick and an accept made at once, the kick wins, until another accept"
   // Ann lets her in again and tells nobody, and the owner kicks her without asking for news.
   await ann.install(await quiet());
   await owner.install(await appBundle("circles",
-    { patch: ["    await sync(await membersLinked(circle), circle);\n", ""] }));
+    { patch: ["    await eachPeer(await membersLinked(circle), (peer) => read(peer, circle));\n", ""] }));
   for (const n of [ann, owner]) await n.context();
   await ui(eve, { op: "knock", code: await codeOf(ann, id) });
   const asked = async () => (await circleOf(ann, id)).requests[0]?.knock;
@@ -351,27 +352,35 @@ test("of a kick and an accept made at once, the kick wins, until another accept"
 });
 
 test("a kick that comes while the members are being worked out is not forgotten", async () => {
-  // Ann's node waits on a peer in the middle of that, as for a key it has to ask for, until the
-  // kick has come and was worked out beside it.
+  // Ann's node takes long over that, for a view's call, until the kick has come and was worked
+  // out beside it.
   const at = "  const { rank, is, out } = judged;";
-  const slow = await appBundle("circles", { patch: [at, `
-  if (changes.length === 2 && !globalThis.waited) {
-    globalThis.waited = true;
+  const slow = await appBundle("circles", { patches: [[at, `
+  if (globalThis.slow) {
+    globalThis.slow = false;
     await fs.put("waits", EMPTY);
-    const kicked = () => [...(memo.get(h)?.out.values() ?? [])].some((last) => last.length);
-    while (!kicked()) await store.list(linked()[0]).catch(() => {});
+    const kicked = () => [...(memo.get(toHex(circle))?.out.values() ?? [])].some((last) => last.length);
+    while (!kicked()) await store.list(linked()[0]).catch(() => {});       // lets others in
     await fs.delete("waits");
   }
-${at}`] });
+${at}`], ['  if (ask.op === "state") await getBack();', `  if (ask.op === "slow") {
+    globalThis.slow = true;
+    changed();
+    await circleState(fromHex(ask.circle));
+  }
+  if (ask.op === "state") await getBack();`]] });
   const [owner, ann, bob] = await Promise.all(["owner", "ann", "bob"].map(circleNode));
   await ann.install(slow);
   await mesh(owner, ann, bob);
   const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
   for (const n of [ann, bob]) await letIn(n, id, owner);
   const waits = async () => (await ann.apps.get("circles").fs.list("waits")).length > 0;
+  await until(() => inCircle(ann, id, bob), 8000, "ann sees bob in");
+  const slowly = ui(ann, { op: "slow", circle: id });
   await until(waits, 8000, "ann's node waits");
   await ui(owner, { op: "kick", circle: id, id: await idOf(bob) });
   await until(async () => !(await waits()), 8000, "ann's node goes on");
+  await slowly;
   await ui(ann, { op: "refresh" });
   assert.equal(await inCircle(ann, id, bob), false);
   assert.equal(await service(ann, { op: "isMember", circle: id, peer: bob.me }), false);
@@ -379,8 +388,8 @@ ${at}`] });
 
 test("a joiner that could not check a key at first has the circle once it can", async () => {
   // Nobody answers what Ann's node asks of keys, until the test says so.
-  const deaf = await appBundle("circles", { patch: ["  if (!key) return false;",
-    "  if (!key || !(await fs.get('answered'))) return false;"] });
+  const deaf = await appBundle("circles", { patch: ["  if (!key) return null;",
+    "  if (!key || !(await fs.get('answered'))) return null;"] });
   const [owner, ann] = await Promise.all(["owner", "ann"].map(circleNode));
   await ann.install(deaf);
   await mesh(owner, ann);
@@ -439,6 +448,21 @@ function onHost() { return Uint8Array.of(lost); }`,
   await ui(joiner, { op: "refresh" });
   const requests = async () => (await circleOf(owner, id)).requests.map((r) => r.key);
   await until(async () => (await requests())[0] === joiner.me, 8000, "the owner hears it");
+});
+
+test("a member that left asks again, heard also by one that did not hear it left", async () => {
+  const [owner, ann, bob] = await Promise.all(["owner", "ann", "bob"].map(circleNode));
+  await mesh(owner, ann, bob);
+  const { id, code } = (await ui(owner, { op: "create", name: "friends" })).circles[0];
+  for (const n of [ann, bob]) await letIn(n, id, owner);
+  await until(() => inCircle(ann, id, bob), 8000, "ann sees bob in");
+  await bob.install(await quiet());
+  await bob.context();
+  await ui(bob, { op: "kick", circle: id, id: await idOf(bob) });
+  assert.equal(await inCircle(ann, id, bob), true, "ann has not heard");
+  await ui(bob, { op: "knock", code });
+  const asks = async () => (await circleOf(ann, id)).requests.some((r) => r.key === bob.me);
+  await until(asks, 8000, "ann hears bob ask");
 });
 
 test("a new code voids the old one and the requests made with it; a joiner has one request", async () => {

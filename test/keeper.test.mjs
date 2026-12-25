@@ -68,11 +68,10 @@ async function member(name, identity = sodium.crypto_sign_keypair(), room = ROOM
   };
   const m = {
     name, identity, me: node.key,
-    // It opens a space or a thread as the view does: caught up from each peer, then read.
+    // It opens a space or a thread as the view does: news of it is asked for, and drawn as it
+    // comes.
     forum: async (request) => {
-      for (const peer of ["open", "thread"].includes(request.op) ? await m.linked() : []) {
-        await call("forum", { ...request, op: "catchUp", peer });
-      }
+      if (["open", "thread"].includes(request.op)) await call("forum", { ...request, op: "catchUp" });
       return await call("forum", request);
     },
     circles: async (request) => (await call("circles", request)).state,
@@ -131,7 +130,10 @@ test("members get a circle and its forum back from the keeper alone, and again o
   const start = (await bob.forum({ op: "thread", space, thread: newest })).posts[0];
   const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new Uint8Array(400).fill(7)]);
   await bob.forum({ op: "reply", space, thread: newest, parent: start.link, text: "count me in", image: jpeg });
-  await until(async () => { const h = await box.keep(); return h.trees === 2 && h.posts === 13; }, 20000, "the keeper holds both trees whole");
+  await until(async () => {
+    const h = await box.keep();
+    return h.trees === 2 && h.posts === 13 && !h.lacking && h.images === 1;
+  }, 20000, "the keeper holds both trees whole");
   // The keeper writes in no space, and keeps nothing of the room.
   const held = await box.keep();
   assert.deepEqual(held.spaces.map((s) => s.space), [space]);
@@ -146,14 +148,22 @@ test("members get a circle and its forum back from the keeper alone, and again o
   await until(async () => (await ann2.circles({ op: "state" })).circles.some((c) => c.id === circle && c.rank === 2), 20000, "ann learns her circle again from the keeper");
   await until(async () => (await ann2.forum({ op: "spaces" })).spaces.some((s) => s.context === space), 20000, "the forum offers it");
   // Her own tree is read whole, as a member's own always is.
-  let opened = await ann2.forum({ op: "open", space });
+  let opened;
+  const opens = async (n, threads, unread) => await until(async () => {
+    opened = await n.forum({ op: "open", space });
+    const { length } = opened.threads.filter((t) => t.title !== "(its text is not here yet)");
+    return length === threads && opened.unread === unread;
+  }, 20000, `${n.name} has read ${threads} threads`);
+  await opens(ann2, 12, 0);
   assert.deepEqual(titles(opened), topics(12).sort());
-  assert.equal(opened.unread, 0);
-  const back = (await ann2.forum({ op: "thread", space, thread: newest })).posts;
-  assert.deepEqual(back.map((p) => p.text), ["topic 12\nabout topic 12", "count me in"]);
+  const texts = async (n) => (await n.forum({ op: "thread", space, thread: newest })).posts.map((p) => p.text).join();
+  await until(async () => (await texts(ann2)) === "topic 12\nabout topic 12,count me in", 20000, "and bob's reply");
   // Her own tree came back whole, so she writes on in it.
   await ann2.forum({ op: "start", space, title: "after the reload", text: "all here" });
-  await until(async () => (await box.keep()).posts === 14, 20000, "the keeper takes her new thread");
+  await until(async () => {
+    const h = await box.keep();
+    return h.posts === 14 && !h.lacking;
+  }, 20000, "the keeper takes her new thread");
 
   // The keeper restarts from its directory, with nobody else around, then Bob comes back.
   await ann2.close();
@@ -167,13 +177,12 @@ test("members get a circle and its forum back from the keeper alone, and again o
   await until(async () => (await bob2.linked()).join() === box.key, 30000, "bob, reloaded, is linked to the keeper alone");
   await until(async () => (await bob2.circles({ op: "state" })).circles.some((c) => c.id === circle && c.in && c.members.length === 3), 20000, "bob learns the circle again");
   await until(async () => (await bob2.forum({ op: "spaces" })).spaces.some((s) => s.context === space), 20000, "the forum offers it");
-  opened = await bob2.forum({ op: "open", space });
-  assert.equal(opened.threads.length, 10, "another member's tree is read newest ten first, as ever");
-  assert.equal(opened.unread, 3);
-  opened = await bob2.forum({ op: "all", space });
+  await opens(bob2, 10, 3);             // another member's tree is read newest ten first, as ever
+  await bob2.forum({ op: "all", space });
+  await opens(bob2, 13, 0);
   assert.deepEqual(titles(opened), [...topics(12), "after the reload"].sort());
+  await until(async () => (await texts(bob2)).endsWith(",count me in"), 20000, "bob has his reply");
   const mine = (await bob2.forum({ op: "thread", space, thread: newest })).posts[1];
-  assert.equal(mine.text, "count me in");
   // The image his reply shows came with nothing he read: shown, it is fetched from the keeper,
   // which fetched it when it kept the space.
   assert.deepEqual((await bob2.forum({ op: "image", space, thread: newest, hash: mine.image.hash })).image, jpeg);

@@ -50,12 +50,13 @@ const prelude = [(s) => new TextEncoder().encode(s), (b) => new TextDecoder().de
 
 /** A world of nodes that can send each other frames. `stats` counts the frames that crossed and
  *  their bytes, and `received` the bytes of replies. When set, `tamper(frame, to)` may change
- *  a frame on its way, and `rewrite(reply)` a reply. */
+ *  a frame on its way, `rewrite(reply, from)` a reply, and `arrives()` says when a reply
+ *  comes. */
 export function network() {
   const nodes = new Map();
   // `ever` is every node there has been: names keep a key once seen, linked or not.
   const ever = [];
-  return { nodes, ever, stats: { frames: 0, bytes: 0, received: 0 }, rewrite: null, add: (n) => { nodes.set(hex(n.key), n); ever.push(n); } };
+  return { nodes, ever, stats: { frames: 0, bytes: 0, received: 0 }, rewrite: null, arrives: null, add: (n) => { nodes.set(hex(n.key), n); ever.push(n); } };
 }
 
 /** Names as persona answers them for nodes without a recovery phrase: each node is a persona
@@ -88,14 +89,18 @@ const ownKeys = (net) => (self) => {
  *  so two nodes of one seed are one author's two devices. `mayRead(self, peer, context)`
  *  decides what peers may read of either store, `names` replaces the trivial names,
  *  `patch` ([from, to]) changes threadstore's source, `blobs` are Blobs.open's own options,
- *  `restores` opens its store with persona-restore.js, and the rest are Threadstore.open's. */
-export function node(net, { name, patch, app = "forum", seed = sha(new TextEncoder().encode(name)), mayRead, names, blobs = {}, restores = false, ...options } = {}) {
+ *  `restores` opens its store with persona-restore.js, `quick` takes any signature, and the
+ *  rest are Threadstore.open's. */
+export function node(net, { name, patch, app = "forum", seed = sha(new TextEncoder().encode(name)), mayRead, names, blobs = {}, restores = false, quick = false, ...options } = {}) {
   const kp = sodium.crypto_sign_seed_keypair(seed);
   const store = new MemoryFs();
   const handlers = {
     ...fsService(scopedFs(validatedFs(store), `${app}.`)),
     ...identityService(sodium, appSignScope({ publicKey: kp.publicKey, privateKey: kp.privateKey }, app)),
     "crypto/sha256": (b) => sha(b),
+    // For histories by the hundred: any signature will do, as nobody there signs for another.
+    ...(quick ? { "identity/sign-hybrid": () => new Uint8Array(3373), "identity/verify-hybrid": () => Uint8Array.of(1),
+      "identity/hybrid-key": () => new Uint8Array(1984).fill(kp.publicKey[0]) } : {}),
   };
   let calls = 0, verifies = 0;
   const host = {
@@ -124,7 +129,8 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
     let answer = await to.onFrame(kp.publicKey, copy);
     answer = answer instanceof Uint8Array ? answer : new Uint8Array(0);
     net.stats.received += answer.length;
-    if (net.rewrite) answer = net.rewrite(answer);
+    if (net.rewrite) answer = net.rewrite(answer, to);
+    if (net.arrives) await net.arrives();
     const out = new Uint8Array(1 + answer.length);
     out[0] = 1;
     out.set(answer, 1);

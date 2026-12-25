@@ -605,7 +605,9 @@ const openThread = (tab, title) => forum(tab, `[...document.querySelectorAll('#t
 const postsShown = (tab) => forum(tab, "[...document.querySelectorAll('#posts .post > .card > .body')].map((e) => e.textContent).join(' | ')");
 /** Who wrote each post, as drawn. */
 const authorsShown = (tab) => forum(tab, "[...document.querySelectorAll('#posts .post > .card > .meta .who')].map((e) => e.textContent).join(' | ')");
-const reply = (tab, body) => forum(tab, `document.getElementById('reply-text').value = ${JSON.stringify(body)}; document.getElementById('reply').requestSubmit()`);
+/** Reply, on two clicks, which is one reply. */
+const reply = (tab, body) => forum(tab, `document.getElementById('reply-text').value = ${JSON.stringify(body)};
+  for (let i = 0; i < 2; i++) document.getElementById('reply').requestSubmit()`);
 const back = (tab) => forum(tab, click("back"));
 /** The post whose text is `body`, as an expression. */
 const postOf = (body) => `[...document.querySelectorAll('#posts .post')].find((p) => p.querySelector(':scope > .card > .body').textContent === ${JSON.stringify(body)})`;

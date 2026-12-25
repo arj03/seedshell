@@ -110,10 +110,10 @@ with `ref`, 8 bytes that mean nothing here, and threadstore asks the application
   has that top in that context;
 - `standing(groups)`: for each `[author, context, refs]`, those of the refs whose trees count
   there;
-- `fetch(authors)`, if it has one: called with everyone an answer is about before any of it is
+- `fetch(authors, peer)`, if it has one: called with everyone an answer is about before any of it is
   taken, so that their keys can be asked for at once.
 
-`peer` is the one that sent the root, in case the author's keys have to be asked of it.
+`peer` is the one that sent the answer, in case the author's keys have to be asked of it.
 
 **A tree that does not count** is not read, taken or served. It stays on disk, and counts again
 if the application says so, until the application has it deleted (`drop`). A post that two
@@ -188,12 +188,16 @@ with OLDER.
 3. **A lane's posts,** after the link before them, must make the count and link of an update that
    is proven. A lane moves only to a later update, and must extend the lane held.
 4. **Each lane is taken or refused alone.** Nothing waits for another.
+5. **An answer goes with what was asked.** Several peers are read at once, and one may bring a tree, or
+   the start of a lane, while another is still to answer for a reader who had none. Such an answer
+   is put aside and asked for again. A lane that does not join the one held, as the peer has only
+   its end, waits for who can fill the gap. In neither case is the peer to blame.
 
 | Against the root held of the tree | |
 | --- | --- |
 | Longer | taken if its log extends the one held, else it is a **rewrite**, refused |
 | Same count | the tops match, or it is a fork, refused |
-| Shorter | brings nothing |
+| Shorter | brings nothing new of the log, and may still bring posts the reader lacks |
 | Of a tree that does not count | brings nothing |
 
 A lane is **behind** where the log held shows a later update of its thread. The reader knows the
@@ -228,8 +232,9 @@ run     the end of a log or lane, or a page before it:
   or lane the asker holds none of comes whole, or as its last `tail` items. The asker's own logs
   come whole. An asker with nothing of a tree gets every lane with the log, so a first sync of
   everything is one round trip, and so is a first read of a thread.
-- **A peer leaves a tree out** when its log is behind the asker's, when its copy of the log begins
-  after the asker's ends, or when it has nothing asked for.
+- **A peer leaves a tree out** when the two copies of its log do not meet, one beginning after the
+  other ends, or when it has nothing asked for. One whose log is behind the asker's gives the
+  posts it has.
 - **An answer stays under 1 MiB.** What does not fit waits for the next, and `more` says to ask
   again. A log or lane that alone is too long comes as the newest items that fit, and the reader
   pages back: of one it had nothing of, to its start, keeping each page; else to where the
@@ -307,7 +312,7 @@ A context, an author and a thread are bytes, a `ref` is hex, and what is optiona
 
 | Writing | |
 | --- | --- |
-| `publish(context, items, [again])` | adds posts, `{ thread, kind, parent, body, [after] }` each, its time past `after`, after `again`, posts there are. Answers `{ links, posts: [{ thread, id, bodyHash }] }` |
+| `publish(context, items, [again])` | adds posts, `{ thread, kind, parent, body, [after] }` each, its time past `after` and past that of any made here before, after `again`, posts there are. Answers `{ links, posts: [{ thread, id, bodyHash }] }` |
 | `create(first, [more])` | starts a thread whose id is its context |
 | `startOver(context, { id, ref }, posts, [sig])` | begins that tree with those posts, `sig` being another key's signature |
 | `draft(context, { id, ref }, posts, [items])` | what that other key signs for it: `{ posts, message }` |
@@ -320,7 +325,7 @@ A context, an author and a thread are bytes, a `ref` is hex, and what is optiona
 | `logs(context)`, `authors(context)` | `[{ author, ref, start, end }]`, each tree's log, which has older threads to page back to where `start` is past 0; and who has a tree there |
 | `heads(context, [author])` | the trees that count |
 | `drop(tree)` | deletes a tree kept, one of `heads` |
-| `signedPosts(head)`, `topAt(head, n)` | a tree's posts in the order they were signed, each with the count of updates up to it; and its log's top at n updates |
+| `signedPosts(head)`, `topAt(head, n)` | a tree's posts in the order they were signed, each with the `count` of updates it is surely in, and whether that is `exact`: where the log held begins after another update of the thread, a post may have come sooner; and its log's top at n updates |
 | `Threadstore.newest(posts)` | of posts that name the one they replace, the one that counts |
 
 ## Open questions

@@ -138,8 +138,8 @@ name it (The wire).
 
 `persona-restore.js` is persona's part in each of these apps. Persona says how far a retired
 device's logs count, and only the app has the logs (PERSONA.md, Several devices). An app opens its
-store through it (`Restore.open`), calls `review` as it meets a peer and as its view opens, and
-knows no more of keys that change.
+store through it (`Restore.open`), calls `review` as it meets a peer, with each context and as its
+view opens, and knows no more of keys that change.
 
 `names` answers who signs: `personaNames()` (`guest-lib/persona-names.js`) asks the persona app
 in JSON, so persona must be installed beside an app on threadstore. A root names its key by
@@ -158,11 +158,11 @@ a peer's own request in while one of this node's waits, and the driver locks eac
 syncs that interleave never commit over each other. A peer that does not run the app
 answers its requests with nothing, at once, so an app asks every linked peer without first
 learning which run it. One that never answers is given up on after 4 seconds
-(`REQUEST_MS`, browser/peers.js), less than the 5 a guest's call may take, and is then not
-asked again until it is heard from, or half a minute has gone (`sendAs`, guest-lib/base.js). So a
-peer that is asleep costs a call one wait and not the call. **Peers are asked side by side,** the
-first alone and then the rest (`eachPeer`), so a room of twenty takes as long as one of three.
-And a call that does run out of time holds up nobody: it never ends what it began, so a queue it
+(`REQUEST_MS`, browser/peers.js), less than the 5 a guest's call may take. **Each peer is read
+from by itself,** a small job at a time until there is no more (APPS.md, What an app reads from its
+peers), so a peer that is asleep holds up nothing but its own, and is caught up with as it wakes.
+A change made here asks all the peers it depends on at once, and waits for those asleep once.
+A call that does run out of time holds up nobody: it never ends what it began, so a queue it
 was in lets go of it (`oneByOne`).
 
 Every frame under an app's protocol is a message (`toJson`) whose key names the part it is
@@ -185,12 +185,12 @@ alike (BLOBSTORE.md). Each app routes them in its `guest.peer`, and the drivers 
   only of what it could sync anyway. The list is not signed: a sync proves what it names.
 - **A request names what the asker is after,** so an app sends a READ for a context only to
   peers that may read it: a circle's code is its id and a secret.
-- **Peers newly linked are caught up with.** `guest-lib/context.js` hands an app the peers
-  each new context links (`guest.context`'s `met`): persona asks them whose they are and what
+- **Peers newly linked are caught up with.** `guest-lib/context.js` tells an app of each
+  (`guest.linked`), and the app notes what there is to do with it: persona asks them whose they are and what
   is new of the personas it holds; circles hands them its knocks still waiting, asks them which
   circle lanes it may read and for the fresh knocks they hold for shared circles, syncs the
   circles where they differ, and takes any circle it did not know that it is in; forum catches up
-  on the spaces it shares with them.
+  on the spaces it shares with them, and again on one that Circles says has others in it since.
 
 ## Encodings
 
@@ -237,7 +237,9 @@ id>`. It computes a circle's members from every post in every writer's lane, by 
 rule: first the admins, judging the owner's own kicks and bans alone, then everyone, with
 ranks; then local exclusions (`e.<id>`). Each knock is checked once against the key of its
 joiner's it names, which the names fetch from a linked peer if need be, and the result kept
-until the names move. A circle's context is its id, and its lanes and the bodies they name
+until the names move. What it could not go by yet, as a text or a key is not here, it counts, and
+the view says that something is missing: it is asked of each member as that is read from, and
+until then who is in goes by what is here. A circle's context is its id, and its lanes and the bodies they name
 (blobs, kept for good) are served only to a member's current keys. Who is in depends on every
 post, so every node keeps its circles whole (threadstore's "all": every log and lane from its
 start), and fetches the bodies missing after each sync, never while it answers a peer. A circle
@@ -245,8 +247,8 @@ it does not know is taken only if, with the lanes a peer lets it read, the rule 
 in it, which only its own knock can. Before it writes in a circle, a node syncs it with the
 members linked, so that it goes by what its persona's other devices posted. A fresh knock is
 kept by a member of its circle, from its joiner or a member, for the view to show, and handed
-to a member that asks on linking; one expired is dropped. Member keys the names do not have yet
-are asked of linked members once per change, and every caller meanwhile waits on the one ask.
+to a member that asks on linking; one expired is dropped. A knock is judged once its circle was read from
+whoever sent it, as they may have said just before that the joiner had left.
 
 **Forum** (`forum-app/`, its guest's files listed in `app.json`) takes a space by thread.
 Catching up, it reads the end of every member's log from the members linked (the last 256
@@ -339,9 +341,12 @@ it holds when that changes:
 
 | App | `keep` |
 | --- | --- |
-| Circles | Syncs every circle a linked peer lets it read where a lane differs from what it holds (`LIST`), asks peers for fresh knocks they hold for shared circles, and takes a circle it was let into, as every node does on meeting a peer. Answers the state the view draws, whose members the script hands on. |
+| Circles | Has every circle a linked peer lets it read synced where a lane differs from what it holds (`LIST`), asks peers for fresh knocks they hold for shared circles, and takes a circle it was let into, as every node does on meeting a peer. Answers the state the view draws, whose members the script hands on. |
 | Persona | `{ op: "keep", ids }`: asks every linked peer for what is new of each persona in `ids`, every member of every circle: the posts about its keys, and its profile. So the keeper can serve both to a member recovering on a new device. |
-| Forum | Marks the node a keeper, syncs the whole of every circle space from then on (not ten newest threads), and catches up on each. Room spaces are skipped, on `keep`, on a push and on meeting a peer: a room is only where the keeper meets members. Answers what it holds of each space: the members' trees, one per author and key, the posts in them, and the images. |
+| Forum | Marks the node a keeper, syncs the whole of every circle space from then on (not ten newest threads), and catches up on each. Room spaces are skipped, on `keep`, on a push and on meeting a peer: a room is only where the keeper meets members. Answers what it holds of each space: the members' trees, one per author and key, the posts in them, how many of their texts are not here yet, and the images. |
+
+Each answers at once with what is held, and what it asks for is read after that, as on any node, so
+the next round tells of it.
 
 **Joining** is the keeper's own, as anyone's: its operator starts it with a circle's code
 (`--join`), which a member gave them, and it knocks, then and on every peer it meets until a

@@ -43,6 +43,49 @@ const DIAL_MS = 10_000;
  *  that answer, and not the call. */
 export const REQUEST_MS = 4000;
 
+/** How long after it failed what there is to do with a peer is tried again: soon, as a link
+ *  may have faltered, and then each time after twice as long, as the peer may be asleep, up to
+ *  the last. */
+const RETRY_MS = [1000, 30_000];
+
+/** An app's work with its peers. `next(key)` has its guest do one thing there is to do with a
+ *  peer, and answers as the `next` op does (app-api.js). The function this gives, `work(key)`,
+ *  goes on until there is no more, and answers then: with each peer by itself, so that one
+ *  asleep holds up nothing but its own. `deliver` hears what the view is to see, and `done()`
+ *  is called once something was done and there is no more. What fails, as with a peer that
+ *  does not answer, is the guest's to keep. It is tried again with the next `work(key)`, or
+ *  after a while, while `linked(key)`. */
+export function worker({ next, linked, deliver = () => {}, done = () => {}, retryMs = RETRY_MS }) {
+  const lanes = new Map();                 // key -> { again, stops, wait, retry }
+  async function run(key, lane) {
+    let did = false;
+    try {
+      while (lane.again) {
+        lane.again = false;
+        for (let seen; linked(key) && (seen = await next(key)).length > 0; did = true) {
+          lane.wait = retryMs[0];
+          if (seen.length > 1) deliver(seen);
+        }
+      }
+    } catch {
+      lane.retry = setTimeout(() => void work(key), lane.wait);
+      lane.retry.unref?.();                // it keeps no Node process alive
+      lane.wait = Math.min(2 * lane.wait, retryMs[1]);
+    }
+    lane.stops = null;
+    if (did) done();
+  }
+  function work(key) {
+    const lane = lanes.get(key) ?? { wait: retryMs[0] };
+    clearTimeout(lane.retry);
+    if (linked(key)) lanes.set(key, lane);
+    else lanes.delete(key);
+    lane.again = true;
+    return lane.stops ??= run(key, lane);
+  }
+  return work;
+}
+
 /** `fn`, run one at a time: asked for while it runs, it runs once more after. */
 const oneAtATime = (fn) => {
   let running = false, again = false;
@@ -133,9 +176,9 @@ export class Peers {
   /** A function that tells an app the context, if it changed since the last one its guest took:
    *  the guest by `invoke(op, bytes)`, and its view by `deliver` at once, as a guest may wait on
    *  peers while it takes one in. What the guest then answers is delivered too, or why it took
-   *  none given to `failed`. One telling at a time: an older context answered last would undo a
-   *  newer one. */
-  teller({ invoke, deliver, failed }) {
+   *  none given to `failed`. `took` is called once it has taken one. One telling at a time: an
+   *  older context answered last would undo a newer one. */
+  teller({ invoke, deliver, failed, took = () => {} }) {
     let told = null;
     return oneAtATime(async () => {
       const json = this.context();
@@ -147,6 +190,7 @@ export class Peers {
         const answer = await taken;
         told = json;
         if (answer.length > 0) deliver(answer);
+        took();
       } catch (err) { failed(err); }
     });
   }

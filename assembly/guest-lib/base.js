@@ -101,27 +101,21 @@ const fs = {
 function peerJson(frame) {
   try { return fromJson(frame); } catch { return null; }
 }
-/** The peers that let a request go unanswered, by key in hex, and when: asleep, most likely. One is
- *  not asked again for QUIET ms, as long as a dead link lasts, or until it is heard from
- *  (context.js): waiting for it once takes most of the time a call has. */
-const silent = new Map(), QUIET = 30000;
+/** The peers, by key in hex, that let a request go unanswered: asleep, most likely. One is
+ *  asked nothing until it is heard from, or the shell has this app go on with it (context.js,
+ *  `next`). */
+const asleep = new Set();
 /** How a part of an app named `name` sends a peer its frames: as `{ [name]: frame }`. */
 const sendAs = (protocol, name) => async (peer, frame, reply) => {
-  const to = toHex(peer), at = Date.now();
-  if (reply && at - (silent.get(to) ?? 0) < QUIET) return u8(0);
+  const to = toHex(peer);
+  if (reply && asleep.has(to)) return u8(0);
   const got = await netSend(peer, protocol, toJson({ [name]: frame }), reply);
-  // One not linked now is told of at once, and may be again soon.
-  if (reply && !got[0] && Date.now() - at > 1000) silent.set(to, Date.now());
+  if (reply && !got[0]) asleep.add(to);
   return got;
 };
-/** Do `fn` with each of `peers`: with the first alone, as the others mostly have the same, and
- *  then with the rest side by side. So it takes as long as two of them and not as all, which with
- *  a few in a room is more than a call has. */
-async function eachPeer(peers, fn) {
-  for (let i = 0, n = 1; i < peers.length; i += n, n = 32) {
-    await Promise.all(peers.slice(i, i + n).map(fn));
-  }
-}
+/** Do `fn` with each of `peers` at once, for a change that waits for them all: so however many
+ *  are asleep, it waits once. */
+const eachPeer = (peers, fn) => Promise.all(peers.map(fn));
 
 /** Answer a view's call, a request object, with `run(request)`: `{ ok: true, ...result }`,
  *  or `{ ok: false, error }` when it throws. */

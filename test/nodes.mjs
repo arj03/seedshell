@@ -14,8 +14,8 @@ import { browserPlatform } from "seedkernel-wasm/platform-web";
 import { platformHost } from "seedkernel-wasm/platform";
 import { writeOp, OpArgs } from "seedkernel-wasm/op-frame";
 import { authorBundle, guestOpFraming, hybridAuthorKeysFromSeed } from "seedkernel-wasm/bundle-author";
-import { APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_UI, NET_PROTO, contextJson } from "../browser/app-api.js";
-import { REQUEST_MS } from "../browser/peers.js";
+import { APP_OP_BOOT, APP_OP_CONTEXT, APP_OP_NEXT, APP_OP_UI, NET_PROTO, contextJson } from "../browser/app-api.js";
+import { REQUEST_MS, worker } from "../browser/peers.js";
 import { readAppSource } from "../scripts/app-source.mjs";
 
 export const sodium = await loadCrypto();
@@ -132,12 +132,37 @@ export async function standUp(name, { identity, requestMs = REQUEST_MS } = {}) {
   });
   const node = {
     name, shell, channels, key: kp.publicKey, me: hex(kp.publicKey), apps: new Map(), renders: new Map(),
+    linked: [], works: new Map(), busy: new Set(),
+    /** Have `label` do what there is to do with the peer `key`, as the shell does
+     *  (peers.js). */
+    work(label, key) {
+      const stops = Promise.resolve(node.works.get(label)?.(key));
+      node.busy.add(stops);
+      void stops.then(() => node.busy.delete(stops));
+    },
+    /** Once no app has more to do with a peer. */
+    async idle() { while (node.busy.size) await Promise.all(node.busy); },
+    workAll(label) { for (const key of node.linked) node.work(label, key); },
     /** Install a signed bundle, its renders kept for the test to read, on a copy of what node
      *  `from` keeps for it, if any, and send it `boot` with `note`, as the shell does. Answers
      *  the guest's answer to that. */
     async install(blob, { replaces, from, note = new Uint8Array(0) } = {}) {
       const renders = [];
-      const app = await shell.install(blob, { replaces, onInbound: (claim, from, answer, oneWay) => { if (oneWay && answer.length) renders.push({ from: hex(from), bytes: new Uint8Array(answer) }); } });
+      const app = await shell.install(blob, { replaces, onInbound: (claim, from, answer, oneWay) => {
+        if (node.works.has(claim)) node.work(claim, hex(from));
+        if (oneWay && answer.length) renders.push({ from: hex(from), bytes: new Uint8Array(answer) });
+      } });
+      const { app: label, services = [], guest: { config } } = app.manifest;
+      if (config?.shell) node.works.set(label, worker({
+        next: (key) => app.invoke(writeOp(APP_OP_NEXT, Buffer.from(key, "hex"))),
+        linked: (key) => node.linked.includes(key) && node.apps.get(label) === app,
+        deliver: (bytes) => renders.push({ bytes: new Uint8Array(bytes) }),
+        done: () => {
+          for (const [other, { manifest }] of node.apps) {
+            if (manifest.guest.requires.some((name) => services.includes(name))) node.workAll(other);
+          }
+        },
+      }));
       const kept = from?.apps.get(app.manifest.app).fs;
       for (const k of kept ? await kept.list("") : []) await app.fs.put(k, await kept.get(k));
       node.apps.set(app.manifest.app, app);
@@ -149,13 +174,20 @@ export async function standUp(name, { identity, requestMs = REQUEST_MS } = {}) {
       return await node.apps.get(label).invoke(writeOp(op, bytes));
     },
     /** What the app's view would call (`ui`). */
-    async ui(label, bytes) { return await node.op(label, APP_OP_UI, bytes); },
-    /** Tell every app the context, as the shell does when it changes. */
+    async ui(label, bytes) {
+      try { return await node.op(label, APP_OP_UI, bytes); } finally { node.workAll(label); }
+    },
+    /** Tell every app the context, as the shell does when it changes, and have them catch
+     *  up. */
     async context({ rooms = [], nicks = {}, lost = 0 } = {}) {
       const linked = await peersOf(shell);
       node.linked = linked;
       const json = contextJson({ me: node.me, nick: name, rooms, linked, contacts: [], nicks: new Map(Object.entries(nicks)), lost });
-      for (const label of node.apps.keys()) await node.op(label, APP_OP_CONTEXT, utf8(json)).catch(() => {});
+      for (const label of node.apps.keys()) {
+        await node.op(label, APP_OP_CONTEXT, utf8(json)).catch(() => {});
+        node.workAll(label);
+      }
+      await node.idle();
       return linked;
     },
     peers: () => peersOf(shell),

@@ -71,13 +71,14 @@ It is reached by peers under its protocols and by other apps under its services.
 ## 2. The guest: the app's behaviour
 
 Confined JS with one way out, `host.call(name, bytes)` (seedkernel §12.2), and an
-entrypoint for each kind of caller it takes (seedkernel §12.3). The shell hands it three
+entrypoint for each kind of caller it takes (seedkernel §12.3). The shell hands it a few
 things and reads none of the answers. Each answer goes to the view, to the peer that asked, or is nothing.
 
 | Caller | Entrypoint | Sent | Its answer |
 | --- | --- | --- | --- |
 | A peer | `onPeer(sender, frame)` under a protocol the app claims. The sender's key is the one the transport authenticated; the guest never verifies anything. | When the frame arrives. | To a request, the **reply**, for that peer alone. To a one-way frame, **render bytes**, for the view. |
 | The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, and when the context changes. A guest that threw at it is told again then, and once the app that serves `names` has taken something in. | Render bytes too. |
+| The shell, op `next` | `onHost([4]["next"][key 32])`: do one thing there is to do with that linked peer. | Again and again until there is no more: with each peer once the app has taken the context, with one whose frame came, and with all after a call of the app's view, or once an app whose service this one requires had something to do. Each peer has its own turn, so one asleep holds up nothing but its own. | Empty for nothing to do, one byte for something no view has to know, or render bytes. One that throws is asked again after a second, then two, up to every half minute. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
 | The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view), or an empty one when the node's key is its own or another app's seed gave it. So an app knows from its first op whose key it holds. | Once after each install, before the context. | Render bytes. |
 | The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick, version }`: what it calls this node and each peer it can name, and a number it moves when what it knows of keys does, and as it starts. The shell puts them in the context (`nick`, `nicks`, `namesVersion`), so every app is told once that number moves. |
@@ -99,7 +100,9 @@ and `onPeer`, so a guest is written as what it does with each caller:
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: its reply as bytes, a render, or null
 guest.view = async (msg) => …;       // the view's call, an object: its answer
-guest.context = (ctx, met) => …;     // the context changed; `met`, the peers newly linked
+guest.context = (ctx) => …;          // the context changed
+guest.linked = (peer) => …;          // a peer is linked: what there is to do with it (`todo`)
+guest.look = (peer) => …;            // no job is left with it: whether there is more to do
 guest.boot = (note) => …;            // the boot note: a render; by default { type: "boot", note }
 guest.names = () => …;               // serving `names`: { [key]: nick } as UTF-8 JSON
 guest.defer = true;                  // every entrypoint defers, to wait on peers' replies
@@ -115,9 +118,7 @@ use the same `toJson`, which is how Persona's pictures reach forum's view as byt
 `guest.peer` answers bytes as well: a request's reply, which goes back to the peer.
 
 The context it keeps itself, as `context`: the rooms and linked peers a guest decides with
-(`inRoom`, `linkedIn`, `linked`). Once `guest.context` is done, all of it goes to the view again
-as `{ type: "context", ..., caughtUp: true }`, so a view that reads its guest on that shows what
-came. A guest
+(`inRoom`, `linkedIn`, `linked`). Its view has it from the shell. A guest
 that asks peers and waits for their replies sets `guest.defer`, so a peer's own request of
 this node gets in meanwhile (seedkernel §12.2, `__deferred`); persona, circles and forum
 do. The note an app kept with the seed the node booted from goes on to the view too, as `{
@@ -125,6 +126,24 @@ type: "boot", note }`, unless `guest.boot` says otherwise; an empty one goes now
 since it says nothing. To send, a guest calls `_net` (`netSend` in
 `assembly/guest-lib/net.js`); to draw, it answers the view, or calls its own module by
 name.
+
+**What an app reads from its peers it reads as jobs.** `todo(peer, name, job)` has `job()` done with
+that peer, and the `next` op does one a call, in turn:
+
+- **A job is small.** It reads a little from its one peer and keeps it, and asks for what follows
+  from that as more jobs. So all of a large space comes, a few things at a time, however slow the
+  line is, and no call runs out of time over it.
+- **A job decides nothing.** What is shown, and who may do what, is worked out from what is held,
+  whatever order it came in.
+- **A job is there once,** by its name, however often it is asked for before it is done. Asked for
+  again while it runs, it is done again after the others.
+- **It stays until the peer has answered.** A peer that lets a request go unanswered is asleep, most
+  likely, and is asked nothing more until it is heard from or its next turn comes (`sendAs`). One no
+  longer linked takes its jobs with it.
+- **It answers a render** where the view is to see something new, or nothing.
+
+A view's call that changes something first asks the peers it depends on, all at once (`eachPeer`),
+so it waits for those asleep once.
 
 `assembly/guest-lib/room-pipe.js` is a guest whole, and sets `guest.peer` and `guest.view`. On
 the wire a message is `{ room, msg }` under the app's first protocol. The pipe reads the room,
@@ -137,7 +156,6 @@ and `msg`, an object, is the view's:
 
 | What it renders | |
 | --- | --- |
-| `{ type: "context", ... }` | The node's context (`context.js`). |
 | `{ type: "frame", from, room, msg }` | A peer's message, passed on only if its sender is a member of the room it names. It stays in `msg`, so a peer can send nothing that passes for another render. |
 
 An app that needs more than the pipe lists a guest file of its own behind it and sets

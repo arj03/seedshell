@@ -50,7 +50,7 @@
 
 const views = {
   async spaces() {
-    const me = await store.names.self();
+    const me = await names.self();
     return { me: toHex(me.id), spaces: await spaces() };
   },
   /** List the newest threads held: `count`, the threads the view shows, or a page. It waits
@@ -59,44 +59,45 @@ const views = {
     await getBack();
     return await listed(space, await spaceArg(space), count);
   },
-  /** Take from one linked `peer`, if it is a member, what is new in the space, and in `thread`
-   *  if one is named: `came`, whether anything did. A call for each, so one that never answers
-   *  holds up no other. Bodies missing are asked for again only as the list shows them. */
-  async catchUp({ space, thread, peer, count = 0 }) {
+  // What the view asks for beyond what is held is read as jobs (sync.js), and a `changed`
+  // render tells it as it comes.
+  /** See what the linked members have that is new in the space, or in `thread`. */
+  async catchUp({ space, thread }) {
     const ctx = await spaceArg(space);
-    const peers = (await linkedKeys(ctx)).filter((k) => toHex(k) === peer);
-    if (!peers.length) return { came: false };
-    if (thread) return { came: await catchUp(ctx, { peers, wanted: [thread] }) };
-    const came = await catchUp(ctx, { peers, bodies: [] });
-    return { came: (await fetchListed(ctx, peers, count)) || came };
+    for (const peer of await linkedKeys(ctx)) {
+      if (thread) readThreads(peer, ctx, [thread]);
+      else readSpace(peer, ctx);
+    }
   },
   /** List a page more than the view shows, `count`: of the threads held, and once those run
-   *  out, of each member's newest not held yet, taken. */
+   *  out, each member's newest not held yet are read. */
   async older({ space, count = 0 }) {
-    const ctx = await spaceArg(space), held = new Set();
-    for (const t of await store.threads(ctx)) if (t.held) held.add(toHex(t.thread));
-    if (held.size < count + PAGE) await olderThreads(ctx);
-    await fetchListed(ctx, await linkedKeys(ctx), count + PAGE);
+    const ctx = await spaceArg(space);
+    if ((await heldThreads(ctx)).size < count + PAGE) {
+      for (const peer of await linkedKeys(ctx)) {
+        later(peer, ctx, "older", async () =>
+          (await olderThreads(ctx, peer)) && (await readTexts(peer, ctx)));
+      }
+    }
     return await listed(space, ctx, count + PAGE);
   },
   /** Take the whole space from now on, not only its newest threads. */
   async all({ space, count = 0 }) {
     const ctx = await spaceArg(space);
     readAll.add(space);
-    await catchUp(ctx, { bodies: [] });
-    await fetchListed(ctx, await linkedKeys(ctx), count);
+    for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
     return await listed(space, ctx, count);
   },
   /** A thread's start and its newest posts, `count` of them or a page; and whether there are
    *  `older`, held or to take, `missing` of them not here. */
   async thread({ space, thread, count = 0 }) {
     const ctx = fromHex(space), n = Math.max(PAGE, count);
-    const held = (await byThread(ctx, [thread])).get(thread) ?? [], { missing } = gapsIn(held);
+    const held = (await byThread(ctx, [thread])).get(thread) ?? [], missing = missingIn(held);
     const all = inThread(held), recent = all.slice(-n);
     const shows = [...all.filter((p) => isStart(p) && !recent.includes(p)), ...recent];
     const devices = new Map();             // author and ref -> what that device is called
     for (const h of new Set(shows.map((p) => toHex(p.author)))) {
-      for (const k of await store.names.keys(fromHex(h))) devices.set(h + k.ref, k.name);
+      for (const k of await names.keys(fromHex(h))) devices.set(h + k.ref, k.name);
     }
     const posts = shows.map((p) => {
       const { text, image } = readBody(p.body);
@@ -110,14 +111,22 @@ const views = {
     const older = shows.length < all.length || missing > 0;
     return { space, thread, count: n, posts, missing, older };
   },
-  /** As `thread` with a page more than `count`: of the posts held, and once those run out, of
-   *  each member's older ones, taken. */
+  /** As `thread` with a page more than `count`: of the posts held, and once those run out,
+   *  each member's older ones are read. */
   async olderPosts({ space, thread, count = 0 }) {
-    const more = { space, thread, count: count + PAGE }, held = await views.thread(more);
-    if (held.missing && held.posts.length < more.count) {
-      await olderPosts(await spaceArg(space), thread);
+    const ctx = await spaceArg(space);
+    const held = await views.thread({ space, thread, count: count + PAGE });
+    if (!held.missing || held.posts.length >= count + PAGE) return held;
+    for (const peer of await linkedKeys(ctx)) {
+      later(peer, ctx, `older ${thread}`, async () => {
+        let came = 0;
+        for (const l of await store.lanes(ctx)) {
+          if (l.start && toHex(l.thread) === thread) came += await laneBack(ctx, [peer], l, PAGE);
+        }
+        return came > 0 && (await readTexts(peer, ctx, [thread]));
+      });
     }
-    return await views.thread(more);
+    return held;
   },
   /** The image a post of the thread shows, when the view shows it: held, or fetched from the
    *  members linked. `image` is null when nobody linked has it. */
@@ -134,7 +143,7 @@ const views = {
     const body = bodyOf(`${String(title).replace(/\n/g, " ").trim()}\n${String(text ?? "")}`, picture);
     // A new thread extends this node's history in the space, which is caught up on first, as
     // every sync does whatever threads it names: a node that lost it must not begin again.
-    await read(ctx, await linkedKeys(ctx), []);
+    await readFirst(ctx, await linkedKeys(ctx), []);
     const { posts } = await store.publish(ctx, [{ thread: null, kind: START, body }]);
     await tell(ctx, posts[0].thread);
     return { space, thread: toHex(posts[0].thread) };
@@ -143,7 +152,7 @@ const views = {
     const ctx = await spaceArg(space);
     const picture = await imageArg(ctx, image, thumb);
     // A post extends this node's lane of the thread, which is caught up on first.
-    await read(ctx, await linkedKeys(ctx), [fromHex(thread)]);
+    await readFirst(ctx, await linkedKeys(ctx), [fromHex(thread)]);
     const link = parent ? fromHex(parent) : null;
     if (link && link.length !== 64) throw new Error("forum: a reply answers one post");
     const body = bodyOf(text, picture);
@@ -166,54 +175,44 @@ const views = {
     return { space, thread };
   },
   /** The persona profiles of these authors, nick and picture, as the persona service has them. */
-  async profiles({ ids }) { return { profiles: await store.names.profiles(ids) }; },
+  async profiles({ ids }) { return { profiles: await names.profiles(ids) }; },
   /** Who keeps whose posts in the space, this node's own among them (`copiesOf`). */
   async copies({ space }) {
     const ctx = await spaceArg(space);
     return { space, ...(await copiesOf(ctx)) };
   },
   /** Keep one member's posts in the space for others, and the images they show, or stop: the
-   *  member's backup on this node. Every thread with a post of theirs is taken at once. */
+   *  member's backup on this node. */
   async keepWhole({ space, author, on }) {
     const ctx = await spaceArg(space);
     if (!isId(author)) throw new Error("forum: keep whose tree?");
     const key = `kw.${space}.${author}`;
-    if (!on) {
+    if (on) {
+      await fs.put(key, EMPTY);
+      for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
+    } else {
       await fs.delete(key);
-      await fetchBodies(ctx, await linkedKeys(ctx));
       await unpinImages(ctx);
-      return await views.copies({ space });
-    }
-    await fs.put(key, EMPTY);
-    await catchUp(ctx);
-    for (const p of await bodiesHeld(ctx, await store.posts(fromHex(author), ctx))) {
-      const ref = p.body && readBody(p.body).image;
-      if (ref) await imageOf(ctx, ref, p.author).catch(() => null);
     }
     return await views.copies({ space });
   },
   /** A keeper's call, made by its script and never by the view: keep every circle space from
-   *  now on, every thread and every image its posts show, and catch up on each. Answers what
-   *  is held of each: the members' trees, one per author and key, the posts in them, and the
-   *  images. */
+   *  now on, every thread and every image its posts show, and see what the members linked have
+   *  that is new. Answers what is held of each now: the members' trees, one per author and
+   *  key, the posts in them, how many texts of those are `lacking`, and the images. */
   async keep() {
     if (!(await keeping())) { keeper = true; await fs.put("keeper", EMPTY); }
     const out = [];
     for (const sp of await spaces()) {
       if (sp.kind !== "circle") continue;
       const ctx = fromHex(sp.context);
-      await catchUp(ctx).catch(() => false);
+      for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
       const lanes = await store.lanes(ctx);
       const trees = new Set(lanes.map((l) => `${toHex(l.author)}.${l.ref}`)).size;
-      let images = 0;
       const posts = lanes.reduce((n, l) => n + l.end - l.start, 0);
-      for (const thread of (await byThread(ctx)).values()) {
-        for (const p of inThread(thread)) {
-          const ref = !p.deleted && readBody(p.body).image;
-          if (ref && (await imageOf(ctx, ref, p.author).catch(() => null))) images++;
-        }
-      }
-      out.push({ space: sp.context, name: sp.name, trees, posts, images });
+      const { held } = await keptImages(ctx);
+      const lacking = (await missingBodies(ctx)).length;
+      out.push({ space: sp.context, name: sp.name, trees, posts, lacking, images: held });
     }
     return { spaces: out };
   },
@@ -238,23 +237,11 @@ async function listed(space, ctx, count) {
     older: more || (await hasOlder(ctx, all)) };
 }
 
-/** Ask `peers` for what a list of `count` threads lacks: their starts, and the bodies it shows.
- *  Answers whether any came. */
-async function fetchListed(ctx, peers, count) {
-  const list = async () =>
-    await threadsOf(ctx, Math.max(PAGE, count), await store.threads(ctx));
-  let { missing, unsure } = await list();
-  const came = await readStarts(ctx, peers, unsure);
-  if (came) ({ missing } = await list());
-  if (!missing.length) return came;
-  return (await blobs.fetch(peers, ctx, missing, { pinned: true })).size > 0 || came;
-}
-
 /** One of this node's own posts in a thread of a space it is in, as shown. */
 async function own(space, thread, link) {
   const ctx = await spaceArg(space);
-  await read(ctx, await linkedKeys(ctx), [fromHex(thread)]);
-  const me = await store.names.self();
+  await readFirst(ctx, await linkedKeys(ctx), [fromHex(thread)]);
+  const me = await names.self();
   const post = (await postsOf(ctx, fromHex(thread))).find((p) => toHex(p.link) === link);
   if (!post || !equal(post.author, me.id)) throw new Error("forum: only your own posts can be changed");
   if (post.deleted) throw new Error("forum: that post is deleted");
@@ -269,11 +256,10 @@ guest.view = (request) => answerView(request, async (ask) => {
 });
 
 /** A peer's frame: blobstore's request or threadstore's. A request is answered with its reply;
- *  a push that changed a space is a render for the view, `{ type: "changed", space }`. */
+ *  what a push speaks of is read as a job, which renders `{ type: "changed", space }`. */
 guest.peer = async (caller, frame) => {
   const m = peerJson(frame);
   if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
   const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
-  if (r instanceof Uint8Array) return r;
-  return r && r.changed ? { type: "changed", space: r.changed } : null;
+  return r instanceof Uint8Array ? r : null;
 };

@@ -4,6 +4,7 @@
 
 /** The shell's ops into a guest (browser/app-api.js). */
 const OP_CONTEXT = "ctx";
+const OP_NEXT = "next";
 const OP_UI = "ui";
 const OP_BOOT = "boot";
 const OP_NAMES = "names";
@@ -18,22 +19,45 @@ let context = { me: HOST.identity, nick: "", rooms: [], linked: [], contacts: []
   lost: 0 };
 /** Joined rooms: room id hex → Set of member keys. */
 let rooms = new Map();
-/** The linked peers `guest.context` is done with. */
-let known = new Set();
+/** What there is to do with each peer, by key in hex: jobs by name, done one a call, in turn.
+ *  A peer may have something to say before the shell has told that it is linked. */
+const jobs = new Map();
+/** Have `job()` done with `peer`: once, however often that is asked for before it is. A job
+ *  reads a little from that peer and keeps it, and decides nothing. It answers what the view
+ *  is to see of that, if anything, and may ask for more to be done. */
+function todo(peer, name, job) {
+  const hex = toHex(peer);
+  if (!jobs.has(hex)) jobs.set(hex, new Map());
+  jobs.get(hex).set(name, { job });
+}
+/** The `next` op: do the first job there is with `peer`. It stays to be done where the peer
+ *  does not answer, or the call runs out of time. */
+async function next(peer) {
+  const hex = toHex(peer);
+  if (!jobs.get(hex)?.size) await guest.look(peer);
+  const mine = jobs.get(hex), [first] = mine ?? [];
+  if (!first) return EMPTY;
+  const [name, one] = first;
+  asleep.delete(hex);
+  let seen = null, failed = null;
+  try { seen = await one.job(); } catch (e) { failed = e; }
+  if (asleep.has(hex)) throw new Error("no answer");
+  // Asked for again meanwhile, it is done again, after the others.
+  const again = mine.get(name);
+  mine.delete(name);
+  if (again !== one) mine.set(name, again);
+  if (failed) throw failed;
+  return seen ? answer(seen) : u8(1);
+}
 
-/** The `ctx` op: keep the context, tell `guest.context`, and pass the whole context on to
- *  the view as `{ type: "context", ..., caughtUp: true }`. The shell gave the view the same one
- *  as it told this guest, but for that, which says what `guest.context` waited for is in. */
+/** The `ctx` op: keep the context, and tell the guest of it and of each peer newly linked. */
 async function setContext(json) {
+  const before = context.linked;
   context = fromJson(json);
   rooms = new Map(context.rooms.map((r) => [r.id, new Set(r.members)]));
-  const { linked } = context, met = linked.filter((p) => !known.has(p));
-  for (const p of met) silent.delete(p);
-  known = new Set(linked.filter((p) => known.has(p)));
-  await guest.context(context, met.map(fromHex));
-  // Only now: if that failed, or ran out of time, they are told of again with the next context.
-  known = new Set(linked);
-  return { type: "context", ...context, caughtUp: true };
+  for (const p of before) if (!context.linked.includes(p)) jobs.delete(p);
+  for (const p of context.linked) if (!before.includes(p)) guest.linked(fromHex(p));
+  await guest.context(context);
 }
 
 /** Whether `peer` is a member of the joined room `room` (being linked is not enough). */
@@ -59,9 +83,12 @@ function linkedIn(room) {
  *                                for the view (via the page's onInbound, §12.10), or null.
  *    guest.view(msg)             a `call` from the app's view. The answer is the call's
  *                                reply.
- *    guest.context(ctx, met)     the context changed, after it is kept; `met` are the peers
- *                                linked since the last one it took, as 32-byte keys. Answers
- *                                nothing.
+ *    guest.linked(peer)          a peer is linked, by its 32-byte key: what there is to do
+ *                                with it (`todo`).
+ *    guest.look(peer)            no job is left with that peer: whether there is more to do
+ *                                goes by something else, such as what another app has.
+ *    guest.context(ctx)          the context changed, after it is kept. None of these waits
+ *                                on a peer.
  *    guest.boot(note)            the boot note (app-api.js `boot`). The answer is a render;
  *                                by default `{ type: "boot", note }`, or nothing for an
  *                                empty one.
@@ -75,6 +102,8 @@ function linkedIn(room) {
 const guest = {
   peer: () => null,
   view: () => null,
+  linked: () => {},
+  look: () => {},
   context: () => {},
   boot: (note) => (note.length === 0 ? null : { type: "boot", note }),
   names: () => EMPTY,
@@ -84,7 +113,7 @@ const guest = {
 /** The guest's entrypoints (seedkernel §12.3): a peer's frame, and the shell's ops. */
 async function onPeer(peer, frame) {
   if (guest.defer) globalThis.__deferred = true;
-  silent.delete(toHex(peer));
+  asleep.delete(toHex(peer));
   return answer(await guest.peer(peer, frame));
 }
 
@@ -92,6 +121,7 @@ async function onHost(body) {
   if (guest.defer) globalThis.__deferred = true;
   const { op, args } = readOp(body);
   if (op === OP_CONTEXT) return answer(await setContext(args));
+  if (op === OP_NEXT) return await next(args);
   if (op === OP_UI) return answer(await guest.view(fromJson(args)));
   if (op === OP_BOOT) return answer(await guest.boot(args));
   return op === OP_NAMES ? await guest.names() : EMPTY;

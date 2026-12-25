@@ -10,7 +10,7 @@
   "guest": [
     "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../guest-lib/persona-restore.js",
     "../blobstore/blobs.js",
-    "guest.js"
+    "rule.js", "guest.js"
   ],
   "ui": "ui.html"
 }

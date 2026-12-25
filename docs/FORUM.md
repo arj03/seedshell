@@ -61,10 +61,14 @@ up from the members linked:
    in, each member's 10 newest, those held already, and every thread of an author kept here,
    this node among them. With nothing new, nothing is asked. An author kept here has its log
    read back to its start, so that a node that lost its own posts gets them back.
-3. **The bodies** those posts name that are missing, from the same members. A body of a post
-   deleted, or of an edit of one, is not asked for. A body still missing from before is
-   asked again where it is shown: a thread's on opening it, and a start's, with its edits,
-   on listing it. On linking to a member, every one is.
+3. **The bodies** those posts name that are missing, from the same members, 30 at a time. A body of
+   a post deleted, or of an edit of one, is not asked for. One still missing from before is asked
+   of each member as the space, or its thread, is read from it.
+
+Each member is read from by itself, a few threads or bodies at a time until there is no more
+(APPS.md, What an app reads from its peers), and the view draws again as they come. A thread is
+always read with the logs, as a log says when each post was signed, and so which of them count once
+a device is retired.
 
 **A thread is read from its newest posts.** Of each member's lane not held yet the newest 30
 posts are taken, and the thread's start, whose first line is its title: until that is held, lanes
@@ -115,7 +119,7 @@ names. It is kept:
 ## Keeping
 
 **A member can keep another member's posts** in a space (`keepWhole`): every thread with a
-post of theirs is taken at once, and from then on, with every image they show, held for good.
+post of theirs is taken from then on, with every image they show, held for good.
 It is that member's backup on this node.
 
 **A keeper** is a node that keeps every circle space it is in: once `keep` is called, it takes
@@ -163,12 +167,12 @@ blobstore's (`x.`, `xc.`, `xu.`):
 | Call | What it does |
 | --- | --- |
 | `spaces` | the rooms and circles this node is in |
-| `catchUp(space, thread?, peer, count)` | takes from one linked member what is new in the space, and in a thread if one is named, and answers whether anything came. The view draws what is held, then calls this for each linked peer in turn and draws again after each that had something, so a member that never answers holds nothing up |
+| `catchUp(space, thread?)` | has what is new in the space, or in a thread if one is named, read from each member linked. It waits for none of them: the view draws what is held, and again at each `{ type: "changed", space }` the guest renders as something came |
 | `open(space, count)` | answers the newest `count` threads held, or a page of 30, newest first, with the count to ask again from (a thread whose start is not held takes a place unshown); how many posts are unread; and whether there are older threads, held or to take |
-| `older(space, count)` | as `open` with a page more than `count`, taking a page of older threads first once those held run out |
-| `all(space, count)` | takes the whole space from now on, then as `open` |
+| `older(space, count)` | as `open` with a page more than `count`, and once those held run out a page of older threads is read |
+| `all(space, count)` | as `open`, and takes the whole space from now on |
 | `thread(space, thread, count)` | the thread's start and its newest `count` posts, or 30, as shown, with that count; whether there are older ones; and how many are not here |
-| `olderPosts(space, thread, count)` | as `thread` with 30 more than `count`, taking older posts first once those held run out |
+| `olderPosts(space, thread, count)` | as `thread` with 30 more than `count`, and once those held run out older posts are read |
 | `image(space, thread, hash)` | the image a post of the thread shows: held, or fetched |
 | `start`, `reply`, `edit`, `delete` | write, as under Writing; only this node's own posts can be edited or deleted |
 | `profiles(ids)` | the authors' nicks and pictures, from the persona service |

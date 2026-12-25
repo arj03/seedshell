@@ -18,9 +18,9 @@ import { verifyBundle, genesisHash, isHostService } from "seedkernel-wasm/bundle
 import { WsNetwork } from "seedkernel-wasm/net-ws";
 import { RtcNetwork } from "seedkernel-wasm/net-rtc";
 import { combineChannels } from "seedkernel-wasm/socket-seam";
-import { Peers, REQUEST_MS, ROOM_NAME_RE, friendlyRoom } from "./peers.js";
+import { Peers, REQUEST_MS, ROOM_NAME_RE, friendlyRoom, worker } from "./peers.js";
 import { MediaCalls } from "./media-rtc.js";
-import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_SIGN_BYTES, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal } from "./app-api.js";
+import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_NEXT, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_SIGN_BYTES, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal } from "./app-api.js";
 import { EMPTY, concat, fromHex, fromJson, toHex, toJson } from "./bytes.js";
 import { guardView } from "./view-guard.js";
 import { CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SHELL_OP_OFFER } from "./shell-app.js";
@@ -613,6 +613,12 @@ async function askNames() {
   catch (err) { shellPrint(`${rec.name}: ${err.message}`, "err"); throw err; }
 }
 
+/** Have the app of `rec` do what there is to do with every peer linked. */
+const workAll = (rec) => { for (const key of peers.linked.keys()) void rec.work(key); };
+/** The apps that require a service `rec` serves. */
+const standingOn = (rec) => [...installedApps.values()]
+  .filter((r) => r.requires.some((name) => rec.services.includes(name)));
+
 /** Tell every app's guest the context. Cheap to call often: unchanged context is skipped. */
 function postContext() {
   for (const rec of installedApps.values()) void rec.tell();
@@ -762,6 +768,19 @@ async function installApp(bundleBytes, peeked, fresh) {
     invoke: (op, bytes) => invokeApp(record, op, bytes),
     deliver: (answer) => deliverRender(record, answer, { isContext: true }),
     failed: (err) => shellPrint(`${record.name}: ${err.message}`, "err"),
+    took: () => workAll(record),
+  });
+  /** Do what there is to do with a peer (peers.js `worker`). Those that stand on this app may
+   *  have more to do then. */
+  record.work = !record.speaksShell ? async () => {} : worker({
+    next: (key) => record.guest.invoke(writeOp(APP_OP_NEXT, fromHex(key))),
+    linked: (key) => peers.linked.has(key) && installedApps.get(record.key) === record,
+    deliver: (answer) => deliverRender(record, answer, { fromPeer: true }),
+    done: () => {
+      if (servesNames(record)) peers.heard();
+      else namesPageReads();
+      for (const rec of standingOn(record)) workAll(rec);
+    },
   });
 
   // One-shot consent, withdrawn if the install doesn't consume it.
@@ -774,6 +793,7 @@ async function installApp(bundleBytes, peeked, fresh) {
       // The guest's answer to a one-way peer frame is render bytes for this app's view; its
       // answer to a request is the peer's reply, and the view never sees it (§12.10).
       onInbound: (claim, from, answer, oneWay) => {
+        void record.work(toHex(from));             // it is awake, and may have said there is news
         if (!oneWay) return;
         deliverRender(record, answer, { fromPeer: true });
         if (servesNames(record)) peers.heard();
@@ -1216,7 +1236,9 @@ window.addEventListener("message", (ev) => {
     if (!(msg.bytes instanceof Uint8Array) || !Number.isSafeInteger(msg.id)) return;
     // The app may be gone by now. The answer is this call's alone, so transfer it.
     const answer = (fields, transfer = []) => rec.frame?.contentWindow.postMessage({ type: "answer", id: msg.id, ...fields }, "*", transfer);
-    invokeApp(rec, APP_OP_UI, msg.bytes).then((payload) => answer({ payload }, ownsBuffer(payload) ? [payload.buffer] : []), (err) => {
+    const call = invokeApp(rec, APP_OP_UI, msg.bytes);
+    void call.catch(() => {}).then(() => workAll(rec));
+    call.then((payload) => answer({ payload }, ownsBuffer(payload) ? [payload.buffer] : []), (err) => {
       shellPrint(`${rec.name}: ${err.message}`, "err");
       answer({ error: err.message });
     });

@@ -21,11 +21,12 @@
 //   make     the owner makes a member an admin, or unmakes one. A kick unmakes one too.
 //
 // Each of these names those before it about the same person, so the end of that chain says
-// whether they are in, whoever signed what first (`judge`).
+// whether they are in, whoever signed what first (rule.js).
 //
-// app.json puts in front of it: guest-lib/net.js and base.js, guest-lib/persona-names.js,
-// threadstore's driver (`Threadstore`), blobstore's (`Blobs`) and guest-lib/context.js (the
-// context and the entrypoints), whose every entrypoint it defers, as it does its own onApp.
+// app.json puts in front of it: rule.js, guest-lib/net.js and base.js,
+// guest-lib/persona-names.js, threadstore's driver (`Threadstore`), blobstore's (`Blobs`) and
+// guest-lib/context.js (the context and the entrypoints), whose every entrypoint it defers, as
+// it does its own onApp.
 //
 // Posts, all in the thread whose id is the circle id (ids are 32 bytes, a link is the
 // author's id and the post's id):
@@ -44,8 +45,7 @@
 // in, but those named, which it sends as knocks.
 //
 // The service other apps read, at onApp, in JSON with ids and keys in hex:
-//   { op: "circles", caughtUp }        → [{ owner, id, name }], the circles this node is in;
-//                                        with `caughtUp`, once the peers just linked are asked
+//   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
 //   { op: "members", circle }          → [{ id, keys: [current peer key], retired: [key] }]
 //   { op: "isMember", circle, peer }   → true | false
 //   { op: "version" }                  → n, which moves whenever any circle's members change
@@ -59,14 +59,14 @@
 // answer.
 
 const CIRCLES = APP.protocols[0];
-const LIST = 0, ACCEPT = 1, KICK = 2, BAN = 3, MAKE = 4, UNMAKE = 5;
 const OWNER_LIST = 4;
 const KNOCK_BODY = 125, KNOCK_SIG = 3373;
 const KNOCK_TTL = 7 * 24 * 3600;  // seconds
-const MAX_KNOCKS = 32, SECRET = 16, MAX_NAMES = 64;
+const MAX_KNOCKS = 32, SECRET = 16;
 const DOMAIN_KNOCK = utf8Encode("circles-knock-v3\0"), DOMAIN_CODE = utf8Encode("circles-code-v1\0");
-const OWNER = 2, ADMIN = 1;
 const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead });
+/** Who is who, as persona has it. */
+const names = personaNames();
 /** What each kind of post says, for its writer to know it by. */
 const SAYS = ["the circle's name or code", "let someone in", "removed someone, or lifted a ban",
   "banned someone", "made someone an admin", "unmade an admin"];
@@ -75,9 +75,9 @@ const store = Restore.open({
   describe: ({ kind, id, thread }) =>
     (id === toHex(thread) ? "started the circle" : SAYS[kind] ?? null),
   send: sendAs(CIRCLES, "threadstore"),
-  names: personaNames(),
+  names,
   mayRead,
-  onPush: (peer, ctx) => taken(peer, ctx),
+  onPush: (peer, ctx) => { if (ctx.length === 32) readLater(peer, ctx); },
 });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
@@ -109,7 +109,7 @@ const changed = () => { version = (version + 1) >>> 0; memo.clear(); };
 /** Whether the names moved on: what was worked out from them goes, and `version` moves, so
  *  that an app holding a circle's keys takes them again after a member's key changed. */
 async function namesChecked() {
-  const nv = await store.names.version();
+  const nv = await names.version();
   if (nv === namesVersion) return;
   namesVersion = nv;
   changed();
@@ -145,12 +145,20 @@ function ownerListBody(name, secret) {
  *  without its key can guess. */
 const newSecret = async () => (await sha256([await host.call("identity/sign-hybrid",
   [DOMAIN_CODE, utf8Encode(String(Date.now()) + Math.random())])])).slice(0, SECRET);
+/** What a change says, as its post's body. An accept's has the knock, whole, in front. */
+const bodyOf = ({ kind, about, names, keep }, knock) => (kind === ACCEPT
+  ? concat([knock, ...names.map(fromHex)])
+  : concat([fromHex(about), idList(names.map(fromHex)), idList(keep.map(fromHex))]));
 /** What an accept, a kick, a ban, a making or an unmaking says: { about, names, knock: its id or
- *  keep }, ids in hex, or null. Only a knock for `circle` that its joiner signed counts. */
-async function parseChange(circle, kind, body) {
+ *  keep }, ids in hex, or null. Only a knock for `circle` that its joiner signed counts. One
+ *  whose joiner's key is not known here goes to `lacks`. */
+async function parseChange(circle, kind, body, lacks) {
   if (kind === ACCEPT) {
-    const end = KNOCK_BODY + KNOCK_SIG, k = await parseKnock(body?.subarray(0, end));
-    if (!k || !equal(k.circle, circle) || !(await knockValid(k))) return null;
+    const end = KNOCK_BODY + KNOCK_SIG, k = await parseKnock(body.subarray(0, end));
+    if (!k || !equal(k.circle, circle)) return null;
+    const valid = await knockValid(k);
+    if (valid === null) lacks.push(k.joiner);
+    if (!valid) return null;
     const names = toHex(body.subarray(end)).match(/.{64}/g) ?? [];
     return { about: toHex(k.joiner), names, knock: toHex(k.id) };
   }
@@ -206,7 +214,7 @@ function fresh(k) {
 /** This node's knock on `circle`, with the code's `secret`, lasting `ttl` seconds, at most a
  *  week: a fresh one each time, so a knock made after a kick is not the one the kick named. */
 async function makeKnock(circle, secret, ttl) {
-  const me = await store.names.self();
+  const me = await names.self();
   const nonce = (await sha256([me.key, circle, utf8Encode(String(Date.now()) + Math.random())])).subarray(0, 16);
   const expires = Math.floor(Date.now() / 1000) + Math.min(ttl, KNOCK_TTL);
   const body = concat([u8(3), circle, me.id, fromHex(me.ref), u32(expires), nonce,
@@ -214,139 +222,51 @@ async function makeKnock(circle, secret, ttl) {
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_KNOCK, body])]);
 }
 
-/** Whether a knock's joiner signs with its key still. A knock already accepted is checked as
- *  history; a new one is refused once that key is retired. */
-async function knockCurrent(k, from = null) {
-  for (const p of [...(from ? [from] : []), ...linked(), null]) {
-    const ok = await store.names.admit(k.joiner, k.ref, p).catch(() => null);
-    if (ok !== null) return ok === true;
-  }
-  return false;
-}
-
-/** Whether a knock is its joiner's: signed by the key of theirs it names. A key not known here
- *  is asked of `from`, then of the linked peers. With `live`, a knock expired or by a retired
- *  key is refused; an accepted one counts for good. */
-async function knockValid(k, from = null, live = false) {
-  if (live && !fresh(k)) return false;
-  let key = await store.names.keyOf(k.joiner, k.ref).catch(() => null);
-  for (const p of key ? [] : [...(from ? [from] : []), ...linked()]) {
-    key = await store.names.keyOf(k.joiner, k.ref, p).catch(() => null);
-    if (key) break;
-  }
-  if (!key) return false;
-  if (live && !(await knockCurrent(k, from))) return false;
+/** Whether a knock is its joiner's: signed by the key of theirs it names, or null where that
+ *  is not known here. */
+async function knockValid(k) {
+  const key = await names.keyOf(k.joiner, k.ref);
+  if (!key) return null;
   const h = toHex(await sha256([k.bytes]));
-  if (verified.has(h)) return true;
-  if (!(await signedBy(key.key, k.sig, [DOMAIN_KNOCK, k.body]))) return false;
+  if (!verified.has(h) && !(await signedBy(key.key, k.sig, [DOMAIN_KNOCK, k.body]))) return false;
   verified.add(h);
   return true;
 }
+/** Whether a knock may be accepted now: a valid one, not expired, by a key in use. One
+ *  accepted counts for good. */
+const knockLives = async (k) => fresh(k) && (await names.admit(k.joiner, k.ref)) === true
+  && (await knockValid(k)) === true;
 
 // ---- membership ------------------------------------------------------------------------------
-
-/** Who is in, by the owner `o` and the `changes`, each { id, by, kind, about, names, knock or
- *  keep } with ids in hex, `names` those of the changes it comes after (CIRCLES.md, The
- *  membership rule):
- *    rank(x)    x's rank
- *    out        for each x there is a change about, the last kicks and bans of them that count
- *    is(x)      "in", "left", "banned" or "out"
- *    counts     the accepts that count
- *    used(x)    the knocks that let x in no more
- *    tips(x)    what the next change about x names */
-function judge(o, changes) {
-  const byId = new Map(changes.map((c) => [c.id, c])), of = Map.groupBy(changes, (c) => c.about);
-  /** All that comes before one in `list`. */
-  const past = (list) => {
-    const out = new Set(), todo = [...list];
-    for (const c of todo) {
-      for (const b of c.names.map((id) => byId.get(id))) {
-        if (b?.about !== c.about || out.has(b)) continue;
-        out.add(b);
-        todo.push(b);
-      }
-    }
-    return out;
-  };
-  const last = (list) => {
-    const old = past(list);
-    return list.filter((c) => !old.has(c));
-  };
-
-  // The owner's last word on someone says whether they are an admin.
-  const word = new Map([...of].map(([x, all]) => [x, last(all.filter((c) => c.by === o))]));
-  const said = (x) => word.get(x) ?? [];
-  const rank = (x) => {
-    if (x === o) return OWNER;
-    return said(x).length && said(x).every((c) => c.kind === MAKE) ? ADMIN : 0;
-  };
-
-  // A kick or ban counts if it is the owner's, or an admin's who had heard the owner's last word.
-  const removes = (c) => {
-    if ((c.kind !== KICK && c.kind !== BAN) || c.by === c.about) return false;
-    if (c.by === o || rank(c.by) <= rank(c.about)) return c.by === o;
-    const heard = past([c]);
-    return said(c.about).every((w) => heard.has(w));
-  };
-  const out = new Map([...of].map(([x, all]) => [x, last(all.filter(removes))]));
-  const leaves = (x) => of.get(x).filter((c) => c.kind === KICK && c.by === x);
-
-  // Whoever was put out, or left, is in again by an accept after that, with a knock not used before.
-  const counts = new Set();
-  const knocks = (list) => new Set([...past(list)].map((c) => c.knock));
-  const letIn = (x, after) => {
-    const used = knocks(after), by = of.get(x).filter((c) => counts.has(c) && !used.has(c.knock));
-    const answered = past(by);
-    return by.length > 0 && after.every((c) => answered.has(c));
-  };
-  const is = (x) => {
-    if (x === o) return "in";
-    if (!of.has(x)) return "out";
-    // The owner's stands until their next word, which they only have once it is lifted.
-    const stands = (c) => c.kind === BAN && (c.by !== o || said(x).includes(c));
-    if (out.get(x).some(stands)) return "banned";
-    if (!letIn(x, out.get(x))) return "out";
-    return letIn(x, [...out.get(x), ...leaves(x)]) ? "in" : "left";
-  };
-
-  // An accept counts by the owner, by whoever is in or has left, or if the last kick kept it.
-  const met = new Set([o]), kept = new Set([...out.values()].flat().flatMap((c) => c.keep));
-  const count = (which) => {
-    const accepts = changes.filter((c) => c.kind === ACCEPT && which(c));
-    for (const c of accepts) counts.add(c);
-    for (const x of new Set(accepts.map((c) => c.about))) {
-      if (["in", "left"].includes(is(x))) met.add(x);
-    }
-  };
-  count((c) => kept.has(c.id));
-  for (const x of met) count((c) => c.by === x);
-
-  const used = (x) => knocks(of.has(x) ? [...out.get(x), ...leaves(x)] : []);
-  const tips = (x) => {
-    if (!of.has(x)) return [];
-    const rest = last([...of.get(x).filter((c) => counts.has(c)), ...leaves(x)]);
-    return [...new Set([...said(x), ...out.get(x), ...rest])].slice(0, MAX_NAMES);
-  };
-  return { rank, out, is, counts, used, tips };
-}
 
 /** A circle's state: its owner, name and secret, what `judge` says, and its members, after local
  *  exclusions. */
 async function circleState(circle) {
   const h = toHex(circle);
   await namesChecked();
-  const hit = memo.get(h);
+  const hit = memo.get(h), at = version;
   if (hit) return hit;
-  const owner = circles.get(h), at = version, members = new Map();
-  if (!owner) return { circle, owner, members };
-  const o = toHex(owner), lists = [], changes = [], posts = await postsOf(circle);
-  await store.names.fetch(posts.filter((p) => p.kind === ACCEPT && p.body)
-    .map((p) => p.body.subarray(33, 65)));      // each knock's joiner
-  for (const p of posts) {
+  if (!circles.has(h)) return { circle, owner: undefined, members: new Map() };
+  const state = await stateBy(circle, circles.get(h));
+  // Where something changed meanwhile, this may be from before it.
+  if (at === version) memo.set(h, state);
+  return state;
+}
+/** The same for a circle of `owner`'s, by the posts held and the keys known here: nobody is
+ *  asked for more. What it could not go by is in `lacks`: the hashes of the `bodies`, and the
+ *  personas whose `keys`, are not here. So who is in may change once they are. */
+async function stateBy(circle, owner) {
+  const members = new Map(), lacks = { bodies: [], keys: [] };
+  const o = toHex(owner), lists = [], changes = [];
+  for (const p of await postsOf(circle)) {
     const c = { id: toHex(p.id), by: toHex(p.author), kind: p.kind };
     if (c.by !== o && (p.kind === LIST || p.kind >= MAKE)) continue;
+    if (!p.body) {
+      lacks.bodies.push(p.bodyHash);
+      continue;
+    }
     const says = p.kind === LIST ? parseOwnerList(p.body)
-      : await parseChange(circle, p.kind, p.body);
+      : await parseChange(circle, p.kind, p.body, lacks.keys);
     if (says) (p.kind === LIST ? lists : changes).push({ ...p, ...c, ...says });
   }
   // The owner's newest list names the circle: each names the one it takes the place of.
@@ -356,11 +276,8 @@ async function circleState(circle) {
     if (is(x) !== "in" || excluded.has(x)) continue;
     members.set(x, { id: fromHex(x), role: ["member", "admin", "owner"][rank(x)] });
   }
-  const state = { circle, owner, name: list?.name ?? "", secret: list?.secret ?? null, list,
-    members, ...judged };
-  // Where something changed meanwhile, this may be from before it.
-  if (at === version) memo.set(h, state);
-  return state;
+  return { circle, owner, name: list?.name ?? "", secret: list?.secret ?? null, list,
+    members, lacks, ...judged };
 }
 
 /** Whether `peer` (a peer key) may read the lanes of `circle`: it is a current key
@@ -368,31 +285,15 @@ async function circleState(circle) {
 async function mayRead(peer, circle) {
   await loadIndex();
   if (circle.length !== 32 || !circles.has(toHex(circle))) return false;
-  const id = await store.names.idOf(peer);
+  const id = await names.idOf(peer);
   return !!id && (await circleState(circle)).members.has(toHex(id));
 }
 
-/** Every member's current and retired peer keys, as names know them. A key not known here
- *  is asked of the linked members, once per change to the circle or to who is linked:
- *  whoever accepted the member had it, and it checks itself against the id. */
-const asking = new Map();         // id hex -> { version, answer: Promise } of the last ask
+/** Every member's current and retired peer keys, as names know them. */
 async function keysOf(circle) {
-  const state = await circleState(circle);
   const out = [];
-  for (const m of state.members.values()) {
-    let keys = await store.names.keys(m.id);
-    if (keys.length === 0) {
-      // One ask per id and change, which every caller in the meantime waits on.
-      let a = asking.get(toHex(m.id));
-      if (!a || a.version !== version) {
-        a = { version, answer: (async () => {
-          for (const p of linked()) if (await store.names.keyOf(m.id, null, p).catch(() => null)) return true;
-          return false;
-        })() };
-        asking.set(toHex(m.id), a);
-      }
-      if (await a.answer) keys = await store.names.keys(m.id);
-    }
+  for (const m of (await circleState(circle)).members.values()) {
+    const keys = await names.keys(m.id);
     // A key may be there twice, once in the place of a device it retired.
     const peersOf = (current) => [...new Set(keys.filter((k) => k.current === current)
       .map((k) => toHex(k.key.subarray(0, 32))))];
@@ -429,92 +330,80 @@ async function listedBy(peer) {
   return out;
 }
 
-/** Take from each of `peers` what is new of the circles it lets this node read, and the
- *  bodies missing: `only`, if given, else each circle the peer lists that it holds more of,
- *  which finds the circles not known here too. Such a circle is taken if this node turns out
- *  to be in it, which it can be only by a knock of its own. Answers whether anything moved. */
-async function sync(peers, only = null) {
-  let moved = false;
-  const all = new Set();
-  await eachPeer(peers, async (p) => {
-    const of = only ? new Map([[toHex(only), true]]) : await listedBy(p);
-    for (const [h, more] of of) {
-      const circle = fromHex(h);
-      const came = more && (await store.sync([p], circle, "all")).changed.length > 0;
-      const bodies = await fetchBodies(circle, [p]);
-      moved ||= came || bodies;
-      all.add(h);
-    }
-  });
-  // Tried each time, as a key it goes by may not have been here before.
-  for (const h of all) moved = (await adopt(fromHex(h))) || moved;
-  if (moved) changed();
-  return moved;
+/** Take from `peer` what is new of `circle`, unless it has no `more`, and the texts and keys
+ *  that are missing. A circle not known here is taken if this node turns out to be in it,
+ *  which it can be only by a knock of its own. Answers whether anything moved. */
+async function read(peer, circle, more = true) {
+  const came = more && (await store.sync([peer], circle, "all")).changed.length > 0;
+  const bodies = await fetchBodies(circle, [peer]);
+  if (came || bodies) changed();
+  return (await adopt(circle, peer)) || came || bodies;
 }
+/** The same as a job, after which the view sees how the circles are then. */
+const readLater = (peer, circle, more) => todo(peer, `read ${toHex(circle)}`, async () => {
+  await loadIndex();
+  return (await read(peer, circle, more)) ? await render() : null;
+});
 
 /** Persona's part (guest-lib/persona-restore.js), with `peers` too. Where this node signed
  *  posts of its user's again, a circle of theirs is known by them, and the members are told.
  *  */
 async function getBack(peers = [], all = peers) {
-  for (const circle of await store.review(peers, all)) {
-    changed();
-    await adopt(circle);
-    await fetchBodies(circle, await membersLinked(circle));
-    changed();
+  const back = await store.review(peers, all);
+  if (back.length) changed();
+  for (const circle of back) {
+    for (const peer of linked()) readLater(peer, circle);
     await tell(circle);
   }
+  return back.length > 0;
 }
 
-/** A circle not known here, whose lanes are held: its owner is the writer with a post whose
- *  id is the circle id (only the owner can have started it), whatever time its posts claim,
- *  and this node takes it if it is a member. Answers whether it did. */
-async function adopt(circle) {
-  const h = toHex(circle);
-  if (circles.has(h)) return false;
-  const first = (await store.posts(null, circle, [circle])).find((p) => equal(p.id, circle));
-  if (!first) return false;
-  circles.set(h, first.author);
-  changed();
-  const me = await store.names.self();
-  if (!(await circleState(circle)).members.has(toHex(me.id))) {
-    circles.delete(h);
-    changed();
-    return false;
+/** Get from `peer` the keys that `circle` lacks. One not known here, whose lanes are held, is
+ *  taken if this node is a member: its owner is the writer with a post whose id is the circle
+ *  id (only the owner can have started it), whatever time its posts claim. Answers whether
+ *  anything moved. */
+async function adopt(circle, peer) {
+  const h = toHex(circle), known = circles.has(h);
+  const owner = circles.get(h) ??
+    (await store.posts(null, circle, [circle])).find((p) => equal(p.id, circle))?.author;
+  if (!owner) return false;
+  let { members, lacks } = known ? await circleState(circle) : await stateBy(circle, owner);
+  const had = lacks.keys.length;
+  if (had) {
+    await names.fetch(lacks.keys, peer);
+    ({ members, lacks } = known ? await circleState(circle) : await stateBy(circle, owner));
   }
-  await fs.put("c." + h, first.author);
+  if (known) return lacks.keys.length < had;
+  if (!members.has(await myId())) return false;
+  circles.set(h, owner);
+  await fs.put("c." + h, owner);
   await fs.delete("j." + h);
   changed();
   return true;
 }
 
-/** A peer says a circle's thread has something new: a circle this node knows, or one whose
- *  member just accepted it. */
-async function taken(peer, circle) {
-  await loadIndex();
-  return circle.length === 32 && (await sync([peer], circle)) ? { changed: true } : null;
-}
-
-/** A knock a peer sent, its joiner or a member handing it on: kept for the view, with the
- *  joiner's key, while this node is a member of its circle and the knock is fresh and proves
- *  the code. One knock a joiner is kept, the one that lasts longest, and at most MAX_KNOCKS a
- *  circle, the first that came: so a leaked code fills a circle's knocks only until the owner
- *  makes a new one. Everything cheap is checked before the joiner's log and signature are.
- *  Answers whether it was kept. */
+/** A knock a peer sent, its joiner or a member handing it on, judged once its circle is read
+ *  from that peer, who may have said just before that the joiner is out: kept for the view,
+ *  with the joiner's key, while this node is a member of its circle and the knock is fresh and
+ *  proves the code. One knock a joiner is kept, the one that lasts longest, and at most
+ *  MAX_KNOCKS a circle, the first that came: so a leaked code fills a circle's knocks only
+ *  until the owner makes a new one. Everything cheap is checked before the joiner's log and
+ *  signature are. Answers whether it was kept. */
 async function takeKnock(peer, bytes) {
   await loadIndex();
   const k = await parseKnock(bytes), h = k && toHex(k.circle), key = k && `k.${h}.${toHex(k.id)}`;
   if (!k || !circles.has(h) || !fresh(k) || (await fs.get(key))) return false;
-  const me = await store.names.self();
+  await read(peer, k.circle);
   const state = await circleState(k.circle);
-  if (!state.members.has(toHex(me.id)) || state.members.has(toHex(k.joiner))) return false;
+  if (!state.members.has(await myId()) || state.members.has(toHex(k.joiner))) return false;
   if (!(await proven(k, state))) return false;
-  const sender = await store.names.idOf(peer).catch(() => null);
+  const sender = await names.idOf(peer).catch(() => null);
   if (!sender || !(equal(sender, k.joiner) || state.members.has(toHex(sender)))) return false;
   const held = await heldKnocks(h, state), same = held.find((o) => equal(o.k.joiner, k.joiner));
   if (same ? same.k.expires >= k.expires : held.length >= MAX_KNOCKS) return false;
-  if (!(await knockValid(k, peer, true))) return false;
-  const joiner = await store.names.keyOf(k.joiner, k.ref).catch(() => null);
-  if (!joiner) return false;
+  await names.fetch([k.joiner], peer);
+  if (!(await knockLives(k))) return false;
+  const joiner = await names.keyOf(k.joiner, k.ref);
   if (same) await fs.delete(`k.${h}.${toHex(same.k.id)}`);
   await fs.put(key, concat([joiner.key.subarray(0, ED), bytes]));
   return true;
@@ -528,7 +417,7 @@ async function heldKnocks(h, state) {
     const kept = await fs.get(key), from = kept && kept.slice(0, 32), k = kept && (await parseKnock(kept.slice(32)));
     if (!k || state.members.has(toHex(k.joiner)) ||
       state.used(toHex(k.joiner)).has(toHex(k.id)) || !(await proven(k, state)) ||
-      !(await knockValid(k, from, true))) {
+      !(await knockLives(k))) {
       await fs.delete(key);
       continue;
     }
@@ -543,7 +432,7 @@ const sendKnock = sendAs(CIRCLES, "knock"), sendKnocksAsk = sendAs(CIRCLES, "kno
 /** Hand `peer` the knocks held here for the circles both are in, but those in `skip` (hex). */
 async function handKnocks(peer, skip) {
   await loadIndex();
-  const me = toHex((await store.names.self()).id), them = await store.names.idOf(peer).catch(() => null);
+  const me = toHex((await names.self()).id), them = await names.idOf(peer).catch(() => null);
   for (const h of them ? circles.keys() : []) {
     const state = await circleState(fromHex(h));
     if (!state.members.has(me) || !state.members.has(toHex(them))) continue;
@@ -564,7 +453,7 @@ async function askKnocks(peers) {
  *  counts no more. */
 async function waiting(h) {
   const k = await parseKnock(await fs.get("j." + h));
-  if (k && fresh(k) && (await store.names.admit(k.joiner, k.ref)) !== false) return k;
+  if (k && fresh(k) && (await names.admit(k.joiner, k.ref)) !== false) return k;
   await fs.delete("j." + h);
   return null;
 }
@@ -572,7 +461,7 @@ async function waiting(h) {
 /** Send this node's waiting knocks to `peers`. A peer not in the circle drops it. A knock is
  *  dropped here once this node holds itself in. */
 async function knockAt(peers) {
-  const me = toHex((await store.names.self()).id);
+  const me = toHex((await names.self()).id);
   for (const key of await fs.list("j.")) {
     const h = key.slice(2);
     if (circles.has(h) && (await circleState(fromHex(h))).members.has(me)) { await fs.delete(key); continue; }
@@ -587,7 +476,7 @@ async function membersLinked(circle, also = []) {
   const state = await circleState(circle);
   const out = [];
   for (const p of linked().concat(also)) {
-    const id = await store.names.idOf(p, false);
+    const id = await names.idOf(p, false);
     if (id && (state.members.has(toHex(id)) || also.some((a) => equal(a, p)))) out.push(p);
   }
   return out;
@@ -601,7 +490,7 @@ async function tell(circle, also = []) {
 // ---- changes, from this app's view -----------------------------------------------------------
 
 async function createCircle(name) {
-  const me = await store.names.self();
+  const me = await names.self();
   const body = ownerListBody(name, await newSecret());
   const { context: circle } = await store.create({ kind: LIST, body });
   circles.set(toHex(circle), me.id.slice());
@@ -627,70 +516,33 @@ async function write(circle, items, also = []) {
   await tell(circle, also);
 }
 
-/** This node's id hex, and its rank in `state`. */
-async function standing(state) {
-  const me = toHex((await store.names.self()).id);
-  return { me, rank: state.members.has(me) ? state.rank(me) : -1 };
-}
+/** This node's persona, by its id in hex. */
+const myId = async () => toHex((await names.self()).id);
 
 async function accept(circle, knockId) {
   const state = await circleState(circle);
-  if ((await standing(state)).rank < 0) throw new Error("circles: only a member accepts");
   const kept = await fs.get(`k.${toHex(circle)}.${knockId}`);
   if (!kept) throw new Error("circles: no such request");
   const from = kept.slice(0, 32), k = await parseKnock(kept.slice(32));
-  if (!k || !(await proven(k, state)) || !(await knockValid(k, from, true))) {
+  if (!k || !(await proven(k, state)) || !(await knockLives(k))) {
     throw new Error("circles: that request does not check");
   }
-  const joiner = toHex(k.joiner), is = state.is(joiner);
-  if (is === "banned") throw new Error("circles: that id is banned; lift the ban first");
-  const body = concat([k.bytes, ...state.tips(joiner).map((c) => fromHex(c.id))]);
-  if (is !== "in") await write(circle, [{ kind: ACCEPT, body }], [from]);
+  const [accepted] = changesOf(state, await myId(), "accept", toHex(k.joiner));
+  if (accepted) await write(circle, [{ kind: ACCEPT, body: bodyOf(accepted, k.bytes) }], [from]);
   await fs.delete(`k.${toHex(circle)}.${knockId}`);
 }
 
-/** A change about `target` (id hex), but for an accept, after all there is about it. A removal
- *  keeps whom it let in. */
-function change(state, kind, target) {
-  const own = (c) => kind <= BAN && c.by === target;
-  const list = (all) => idList(all.map((c) => fromHex(c.id)));
-  const names = list(state.tips(target)), keep = list([...state.counts].filter(own));
-  return { kind, body: concat([fromHex(target), names, keep]) };
+/** Do `what` to `x` (id hex), as the rule has it (rule.js). */
+async function changeCircle(circle, what, x) {
+  const changes = changesOf(await circleState(circle), await myId(), what, x);
+  if (changes.length) await write(circle, changes.map((c) => ({ kind: c.kind, body: bodyOf(c) })));
 }
-/** What `admin` last said of each they kicked or banned, or lifted a ban of, said by the owner,
- *  who is about to unmake them, so that all stay as they are. */
-function takenOver(state, admin) {
-  const by = [...state.out].filter(([, last]) => last.some((c) => c.by === admin));
-  const as = { banned: BAN, out: KICK };
-  return by.map(([x]) => change(state, as[state.is(x)] ?? UNMAKE, x));
-}
-
-/** Kick or ban `target` (id hex), or lift its ban, by a kick after it: only from a rank above its
- *  own, or a plain member kicking itself to leave. An admin is unmade by it too. */
-async function remove(circle, target, op) {
+/** The owner makes a new code. */
+async function newCode(circle) {
   const state = await circleState(circle);
-  const { me, rank } = await standing(state);
-  const leave = target === me, banned = state.is(target) === "banned";
-  if (leave && (op !== "kick" || rank !== 0)) throw new Error("circles: only a plain member leaves");
-  if (!leave && rank <= state.rank(target)) throw new Error("circles: only an admin removes a member, and only the owner an admin");
-  if (banned !== (op === "unban")) throw new Error(`circles: that id is ${banned ? "banned already" : "not banned"}`);
-  const admin = state.rank(target) === ADMIN;
-  await write(circle, [...(admin ? takenOver(state, target) : []),
-    change(state, op === "ban" ? BAN : KICK, target)]);
-}
-
-/** The owner makes a new code, or makes the member `id` an admin, or unmakes it. */
-async function ownerEdit(circle, { op, id, on }) {
-  const state = await circleState(circle), { me } = await standing(state);
-  if (me !== toHex(state.owner)) throw new Error("circles: only the owner makes a new code or an admin");
-  if (op === "code") {
-    const body = ownerListBody(state.name, await newSecret());
-    return await write(circle, [{ kind: LIST, parent: state.list?.link, body }]);
-  }
-  if (!state.members.has(id) || id === me) throw new Error("circles: only a member is made an admin");
-  if (on === (state.rank(id) === ADMIN)) return;
-  await write(circle, on ? [change(state, MAKE, id)]
-    : [...takenOver(state, id), change(state, UNMAKE, id)]);
+  if (toHex(state.owner) !== await myId()) throw new Error("circles: only the owner makes a new code");
+  const body = ownerListBody(state.name, await newSecret());
+  await write(circle, [{ kind: LIST, parent: state.list?.link, body }]);
 }
 
 // ---- the view ------------------------------------------------------------------------------
@@ -699,7 +551,7 @@ async function ownerEdit(circle, { op, id, on }) {
  *  waiting on each, the circles it asked to join, and the keys of the peers linked. */
 async function snapshot() {
   await loadIndex();
-  const me = await store.names.self();
+  const me = await names.self();
   const mine = toHex(me.id);
   const out = { me: mine, circles: [], joining: [], linked: context.linked, excluded: [...excluded] };
   for (const h of circles.keys()) {
@@ -716,6 +568,7 @@ async function snapshot() {
     out.circles.push({
       id: h, owner: toHex(state.owner), name: state.name, rank, in: rank >= 0,
       code: state.secret ? h + toHex(state.secret) : null,
+      lacks: state.lacks.bodies.length + state.lacks.keys.length,
       banned: state.is(mine) === "banned", waiting: !!(await waiting(h)),
       members: members.map(({ id, role, keys, retired }) =>
         ({ id: toHex(id), role, rank: state.rank(toHex(id)), keys, retired })),
@@ -743,7 +596,7 @@ async function act(ask) {
   const known = async () => {
     if (!isId(ask.circle) || !circles.has(ask.circle)) throw new Error("circles: not a circle this node knows");
     const circle = fromHex(ask.circle);
-    await sync(await membersLinked(circle), circle);
+    await eachPeer(await membersLinked(circle), (peer) => read(peer, circle));
     return circle;
   };
   const who = () => { if (!isId(ask.id)) throw new Error("circles: no such id"); return ask.id; };
@@ -753,65 +606,64 @@ async function act(ask) {
     if (!/^[0-9a-f]{96}$/.test(code)) throw new Error("circles: a circle's code is 96 hex digits");
     await knock(fromHex(code.slice(0, 64)), fromHex(code.slice(64)), ask.ttl ?? KNOCK_TTL);
   } else if (ask.op === "accept") await accept(await known(), String(ask.knock));
-  else if (ask.op === "code") await ownerEdit(await known(), { op: "code" });
-  else if (["kick", "ban", "unban"].includes(ask.op)) await remove(await known(), who(), ask.op);
-  else if (ask.op === "admin") {
-    await ownerEdit(await known(), { op: "admin", id: who(), on: !!ask.on });
-  } else if (ask.op === "exclude") {
+  else if (ask.op === "code") await newCode(await known());
+  else if (["kick", "ban", "unban"].includes(ask.op)) await changeCircle(await known(), ask.op, who());
+  else if (ask.op === "admin") await changeCircle(await known(), ask.on ? "make" : "unmake", who());
+  else if (ask.op === "exclude") {
     const k = who();
     if (ask.on) { excluded.add(k); await fs.put("e." + k, new Uint8Array(0)); }
     else { excluded.delete(k); await fs.delete("e." + k); }
     changed();
   } else if (ask.op === "refresh" || ask.op === "keep") {
-    // `keep` is a keeper's call, made by its script: the same catch-up, from every linked peer.
-    await knockAt(linked());                  // again, as one sent before may have been lost
-    await sync(linked());
-    await getBack(linked());
-    await askKnocks(linked());
+    // `keep` is a keeper's call, made by its script: the same catch-up, with every linked
+    // peer. A knock is sent again, as one sent before may have been lost.
+    for (const peer of linked()) guest.linked(peer);
   }
 }
 
 /** The view's calls: `profiles`, the personas' nicks and pictures, or one answered with the
  *  state the view draws, after the change or the error. */
 guest.view = async (request) => (request.op === "profiles"
-  ? await answerView(request, async ({ ids }) => ({ profiles: await store.names.profiles(ids) }))
+  ? await answerView(request, async ({ ids }) => ({ profiles: await names.profiles(ids) }))
   : { ...(await answerView(request, act)), state: await snapshot() });
 
 guest.defer = true;
 
-/** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
- *  node is in and it does not know, catch up on every circle from them, do persona's part, and
- *  ask them for the knocks they hold. A key no peer knew is asked again, of them too. */
-async function catchUp(peers) {
+/** What there is to do with a peer newly linked: hand it this node's waiting knocks, take the
+ *  circles it says this node is in and it does not know, catch up on every circle, do
+ *  persona's part, and ask it for the knocks it holds. */
+guest.linked = (peer) => {
+  todo(peer, "meet", async () => {
+    await loadIndex();
+    await knockAt([peer]);
+    for (const [h, more] of await listedBy(peer)) readLater(peer, fromHex(h), more);
+    todo(peer, "get back", async () => ((await getBack([peer], linked())) ? await render() : null));
+    todo(peer, "ask", () => askKnocks([peer]));
+  });
+};
+/** Persona may be another now, or start knowing nothing of what this app found, so it is told. */
+guest.context = async () => {
   await loadIndex();
-  const met = await store.names.meets(peers);
-  if (met.length === 0) return await getBack([], linked());
-  asking.clear();
-  await knockAt(met);
-  await sync(met);
-  await getBack(met, linked());
-  await askKnocks(met);
-}
-/** The last catch-up, which the service's `caughtUp` waits for. */
-let catchingUp = Promise.resolve();
-guest.context = (ctx, met) => (catchingUp = catchUp(met));
+  if (await names.moved()) for (const peer of linked()) guest.linked(peer);
+  await getBack();
+};
 
 /** A peer's frame: a knock, an ask for knocks, or blobstore's or threadstore's. A
- *  request is answered with its reply; a knock kept, or a push that changed a circle, is a
- *  render for the view. */
+ *  request is answered with its reply; what the others speak of is done as a job. */
 guest.peer = async (caller, frame) => {
   const m = peerJson(frame);
   if (Array.isArray(m?.knocks)) {
-    await handKnocks(caller, new Set(m.knocks)).catch(() => {});
+    todo(caller, "hand", () => handKnocks(caller, new Set(m.knocks)));
     return null;
   }
   if (m?.knock) {
-    return (await takeKnock(caller, m.knock).catch(() => false)) ? await render() : null;
+    const job = async () => ((await takeKnock(caller, m.knock)) ? await render() : null);
+    todo(caller, `knock ${toHex(await sha256([m.knock]))}`, job);
+    return null;
   }
   if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
   const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
-  if (r instanceof Uint8Array) return r;
-  return r && r.changed ? await render() : EMPTY;
+  return r instanceof Uint8Array ? r : null;
 };
 
 // ---- the service ---------------------------------------------------------------------------
@@ -824,9 +676,8 @@ async function onApp(app, body) {
     await namesChecked();
     return toJson(version);
   }
-  const me = toHex((await store.names.self()).id);
+  const me = toHex((await names.self()).id);
   if (ask.op === "circles") {
-    if (ask.caughtUp) await catchingUp;
     const out = [];
     for (const h of circles.keys()) {
       const st = await circleState(fromHex(h));

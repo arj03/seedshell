@@ -9,9 +9,9 @@ const contextOf = (kind, id) => concat([u8(kind), id]);
 const circles = async (request) => fromJson(await host.call("circles", toJson(request)));
 
 /** The spaces this node can open: the circles it is in, and then the rooms. */
-async function spaces(caughtUp = false) {
+async function spaces() {
   const out = [];
-  for (const c of await circles({ op: "circles", caughtUp })) {
+  for (const c of await circles({ op: "circles" })) {
     out.push({ kind: "circle", context: "02" + c.id, name: c.name || "circle", members: null });
   }
   for (const r of context.rooms) {
@@ -36,7 +36,7 @@ async function membersOf(ctx) {
   const out = [];
   if (s.kind === ROOM) {
     for (const p of linkedIn(toHex(s.id))) {
-      const id = await store.names.idOf(fromHex(p)).catch(() => null);
+      const id = await names.idOf(fromHex(p), false);
       if (id) out.push({ id, key: fromHex(p) });
     }
     return out;
@@ -60,7 +60,7 @@ async function readersOf(ctx) {
 async function amIn(ctx) {
   const s = spaceOf(ctx);
   if (s.kind === ROOM) return context.rooms.some((r) => r.id === toHex(s.id));
-  const me = await store.names.self();
+  const me = await names.self();
   return (await membersOf(ctx)).some((m) => equal(m.id, me.id));
 }
 

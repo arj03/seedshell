@@ -37,6 +37,24 @@ const Restore = (() => {
    *  for how long at a time, as a guest has only so long to answer. */
   const KEEP = 30 * 24 * 3600 * 1000, PAGE = 100, TELLS = 1000;
 
+  /** How many updates of a log count, whose key's logs end where `ends` says: Infinity for all
+   *  there will be, or null where its key is retired and the retire does not name it. `log` is
+   *  { start, end, topAt(n) }. One held from past its first update is known by its top where
+   *  it counts to, and where that is not held either nobody can tell yet: undefined. */
+  async function countOf(ends, { start, end, topAt }) {
+    if (!ends) return Infinity;
+    if (start > 1) {
+      for (const { count, top } of ends) {
+        if (count >= start && count <= end && (await topAt(count)) === top) return count;
+      }
+      return undefined;
+    }
+    const log = await topAt(1), at = ends.find((l) => l.log === log);
+    if (!at) return null;
+    if (end < at.count) return Infinity;
+    return (await topAt(at.count)) === at.top ? at.count : null;
+  }
+
   function open(options) {
     const { names, blobs, describe, mayRead = () => true } = options;
     const ends = new Map();                      // author and ref -> where its logs end
@@ -66,12 +84,13 @@ const Restore = (() => {
       const h = await treeIn(store, of);
       if (equal(author, (await names.mine())?.id ?? EMPTY)) return true;
       if (!h) tried.add(nameOf(of));
-      return !h || (h.start < 2 && (await countOf(store, h)) === Infinity);
+      return !h || (h.start < 2 && (await countIn(store, h)) === Infinity);
     }
 
     // Each store here is a peer of the other, and may read all of it.
     const storeAt = (at, admits, more = {}) => Threadstore.open({ ...options, ...more, at,
-      names: { ...names, standing, admit: admits },
+      names: { ...names, standing, admit: admits,
+        fetch: async (ids, peer) => (peer.onFrame ? null : await names.fetch?.(ids, peer)) },
       mayRead: (peer, context) => peer === null || mayRead(peer, context),
       send: async (to, frame, reply) => (to.onFrame
         ? concat([u8(1), await to.onFrame(null, frame)]) : await options.send(to, frame, reply)) });
@@ -91,26 +110,19 @@ const Restore = (() => {
      * which log it is only to who has it. */
     const logOf = (from, h) => from.topAt(h, 1);
 
-    /** How many updates of the log `h` of `from` count: Infinity for all there will be, or null
-     *  where its key is retired and the retire does not name it. Of one not held from its start
-     *  nobody can tell. */
-    async function countOf(from, h) {
-      const logs = endsOf(h);
-      if (!logs || h.start > 1) return Infinity;
-      const log = await logOf(from, h), end = logs.find((l) => l.log === log);
-      if (!end) return null;
-      if (h.end < end.count) return Infinity;
-      return (await from.topAt(h, end.count)) === end.top ? end.count : null;
-    }
+    /** How many updates of the log `h` of `from` count (`countOf`). */
+    const countIn = (from, h) =>
+      countOf(endsOf(h), { start: h.start, end: h.end, topAt: (n) => from.topAt(h, n) });
 
     const alone = oneByOne();                    // as each may move what another reads
     const siding = oneByOne();                   // and what peers have goes to the side in turn
 
+    // One of which nobody can tell yet is left out, as it may be a thief's.
     const posts = (author, context = EMPTY, threads = null) => alone(async () => {
       const all = await store.posts(author, context, threads), counted = new Map();
       for (const h of await store.heads(context, author)) {
-        const n = await countOf(store, h);
-        if (n !== null && n >= h.end) continue;
+        const n = await countIn(store, h);
+        if (n >= h.end) continue;
         const of = n ? (await store.signedPosts(h)).posts.filter((p) => p.count <= n) : [];
         counted.set(toHex(h.author) + h.ref, new Set(of.map((p) => p.id)));
       }
@@ -123,7 +135,7 @@ const Restore = (() => {
     async function settle(context = null, faults = []) {
       const changed = [], moved = new Set();
       for (const h of await store.heads(context)) {
-        const n = await countOf(store, h), behind = endsOf(h) && n === Infinity;
+        const n = await countIn(store, h), behind = endsOf(h) && n === Infinity;
         const odd = behind && faults.some((f) => f.author && equal(f.author, h.author));
         const look = tried.delete(nameOf(h));
         if (n !== null && !odd) continue;
@@ -136,7 +148,7 @@ const Restore = (() => {
       for (const h of await side.heads(context)) {
         if (moved.has(h.tag)) continue;
         const here = await treeIn(store, h), since = `since.${h.tag}`;
-        if (endsOf(h) && (here || (await countOf(side, h)) === null)) {
+        if (endsOf(h) && (here || (await countIn(side, h)) === null)) {
           if (Date.now() - fromJson(await fs.get(since)) < KEEP) continue;
         } else {
           if (here) await store.drop(here);
@@ -156,9 +168,23 @@ const Restore = (() => {
       if (same && (await store.topAt(here, h.end)) === toHex(h.top)) await side.drop(h);
     }
 
+    /** Page back from `peer` the logs here of retired keys, in `context` or with null in any,
+     * as only a log held from its start tells of every post whether it counts. Answers whether
+     * any came. */
+    async function toStart(peer, context) {
+      let came = 0;
+      for (const h of await store.heads(context)) {
+        while (endsOf(h) && h.start) {
+          const n = await store.older(peer, h.author, h.context, null, 4096);
+          if (!n) break;
+          came += n;
+        }
+      }
+      return came > 0;
+    }
+
     /** Take what `peer` has of this author's logs, in any context, with the bodies, and of a
-     * retired device's to the side where it is another version than the one here. And page back
-     * the logs of retired keys, as only from its start one can tell how far a log counts. */
+     * retired device's to the side where it is another version than the one here. */
     async function take(peer, me) {
       for (const { context, author, ref, thread, end } of await store.list(peer, null)) {
         const k = `${toHex(context)}.${ref}`, asked = me.asked.includes(ref);
@@ -173,10 +199,7 @@ const Restore = (() => {
         if (endsOf(here) && asked) await siding(() => compare(peer, here));
         looked.add(look);
       }
-      for (const h of await store.heads()) {
-        if (!endsOf(h)) continue;
-        while (h.start > 1 && (await store.older(peer, h.author, h.context, null, 4096)));
-      }
+      await toStart(peer, null);
     }
 
     /** The post `p` of the log `h` of `from` as its author is shown it: when it was signed, what it
@@ -184,7 +207,7 @@ const Restore = (() => {
     async function shown(from, h, p) {
       const text = describe(p, p.blen ? await blobs.get(h.context, p.bodyHash) : EMPTY);
       return { time: p.time, text, count: p.count,
-        before: p.count ? await from.topAt(h, p.count - 1) : null };
+        before: p.exact ? await from.topAt(h, p.count - 1) : null };
     }
 
     /** Tell persona how far the author's logs go here, and what those asked of posted: the last
@@ -228,6 +251,11 @@ const Restore = (() => {
      * where that took something of this author's. */
     async function sync(peers, context = EMPTY, ...rest) {
       const got = await store.sync(peers, context, ...rest);
+      for (const peer of peers) {
+        // With its start here, a log may go on to where it counts to.
+        if (!(await toStart(peer, context))) continue;
+        got.changed.push(...(await store.sync([peer], context, ...rest)).changed);
+      }
       const look = got.faults.length || tried.size;
       if (look && (await alone(() => settle(context, got.faults))).length) {
         got.changed.push(...(await store.sync(peers, context, "all")).changed);
@@ -263,5 +291,5 @@ const Restore = (() => {
       } };
   }
 
-  return { open };
+  return { open, countOf };
 })();

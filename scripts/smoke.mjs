@@ -325,15 +325,10 @@ const roomWith = (id, ...members) => ({ id, name: `room-${id.slice(0, 2)}`, memb
 const fromGuest = fromJson;
 const ui = (app, m) => app.invoke(writeOp(APP_OP_UI, toJson(m)));
 try {
-  // Each guest is told the context first, and answers it for its own view.
-  // A nick, the names app's, rides in the context as UTF-8, which a guest reads with the
-  // op-frame prelude's decoder, and which comes out whole for the view.
-  const view = await chatApp.invoke(writeOp(APP_OP_CONTEXT,
+  // Each guest is told the context first. Its view has it from the shell.
+  const told = await chatApp.invoke(writeOp(APP_OP_CONTEXT,
     contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB], { [peerB]: "Zoë" })));
-  const told = fromGuest(view);
-  assert(told.type === "context" && told.api === APP_API && told.me === peerA && told.rooms.length === 2,
-    "the view is handed the same context the guest was told");
-  assert(told.nicks[peerB] === "Zoë", "a peer's nick reaches the view through the guest, whatever its characters");
+  assert(told.length === 0, "a guest takes the context, whatever a nick's characters");
   await chatAppB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
   // A frame for a room B is not in reaches B and is not drawn; the next, for the room they
@@ -475,8 +470,7 @@ try {
   assert(B.resolve(JAM_PROTO) === jamB.manifest.app, `B routes "${JAM_PROTO}" to the app it installed`);
 
   // A is in two rooms with B, as far as A knows; B is in one of them.
-  const told = await jamA.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB])));
-  assert(fromGuest(told).me === peerA, "jam's guest hands its view the context");
+  await jamA.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB])));
   await jamB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
   // Cast into the room B is not in, then into the one it is: one link carries both in
@@ -517,8 +511,7 @@ try {
   consent(pipe.blob);
   const pipeB = await B.install(pipe.blob, { onInbound: (claim, from, answer) => { if (answer.length > 0) pipeRenders.push(new Uint8Array(answer)); } });
   assert(B.resolve(PIPE_PROTO) === pipeB.manifest.app, `B routes "${PIPE_PROTO}" to the app it installed`);
-  const told = await pipeA.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB])));
-  assert(fromGuest(told).me === peerA, "the pipe hands its view the context");
+  await pipeA.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerA, [roomWith(ROOM, peerB), roomWith(STRAY, peerB)], [peerB])));
   await pipeB.invoke(writeOp(APP_OP_CONTEXT, contextOf(peerB, [roomWith(ROOM, peerA)], [peerA])));
 
   // Cast into the room B is not in, then into the one it is, as for jam above.

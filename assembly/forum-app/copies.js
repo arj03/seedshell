@@ -30,7 +30,7 @@ function byAuthor(lanes, out = new Map()) {
 /** Whether `peer` holds the body of one of this node's own posts in the space, picked at
  *  random: null when there is none to ask for. */
 async function proves(peer, ctx) {
-  const me = (await store.names.self()).id;
+  const me = (await names.self()).id;
   const mine = (await store.posts(me, ctx)).filter((p) => p.blen);
   // A deleted post's body is let go, so from a random post on, the first held for good.
   const from = Math.floor(Math.random() * mine.length);
@@ -43,7 +43,7 @@ async function proves(peer, ctx) {
 
 /** Ask the linked members of the space what they hold of it, and keep their answers. */
 async function askHolders(ctx) {
-  const me = toHex((await store.names.self()).id), live = new Set();
+  const me = toHex((await names.self()).id), live = new Set();
   const own = (await store.lanes(ctx)).filter((l) => toHex(l.author) === me).map(laneJson);
   await Promise.all((await readersOf(ctx)).map(async (m) => {
     let lanes;
@@ -59,19 +59,19 @@ async function askHolders(ctx) {
 
 /** What the device of persona `id` with the peer key `peer`, in hex, is called, if anything. */
 const deviceOf = async (id, peer) =>
-  (await store.names.keys(id)).find((k) => toHex(k.key.subarray(0, ED)) === peer)?.name;
+  (await names.keys(id)).find((k) => toHex(k.key.subarray(0, ED)) === peer)?.name;
 
 /** Where the space's posts are kept: for each author, how many posts of theirs are known of
  *  and how many are here; and for each member that answered, as of when, whose posts it keeps
  *  and whether it has the newest known of. `device` is what this one, and each, is called. */
 async function copiesOf(ctx) {
-  const me = (await store.names.self()).id, live = await askHolders(ctx), members = await membersOf(ctx);
+  const me = (await names.self()).id, live = await askHolders(ctx), members = await membersOf(ctx);
   const inCircle = ctx[0] === CIRCLE ? new Set(members.map((m) => toHex(m.id))) : null;
   const now = Math.floor(Date.now() / 1000);
   const receipts = [];
   for (const k of await fs.list(`hold.${toHex(ctx)}.`)) {
     const peer = k.slice(k.lastIndexOf(".") + 1), receipt = fromJson(await fs.get(k));
-    const id = await store.names.idOf(fromHex(peer)).catch(() => null);
+    const id = await names.idOf(fromHex(peer)).catch(() => null);
     if (now - receipt.at > RECEIPT_AGE || (inCircle && id && !inCircle.has(toHex(id))) || !Array.isArray(receipt.lanes)) await fs.delete(k);
     else receipts.push({ peer, id, device: id && (await deviceOf(id, peer)), ...receipt });
   }

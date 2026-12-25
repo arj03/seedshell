@@ -71,6 +71,10 @@ function circleCard(c) {
   const card = el("section", {},
     el("h2", {}, el("span", { textContent: c.name || "(unnamed)" }), roleBadge,
       el("span", { className: "muted", textContent: `owner ${c.rank === OWNER ? "you" : short(c.owner)}` })));
+  if (c.lacks) {
+    card.append(el("div", { className: "muted",
+      textContent: "Some of this circle is not here yet, so who is in it may change." }));
+  }
   if (!c.in) {
     const why = c.banned ? "You are banned from this circle." : c.waiting ? "You asked to join again; waiting for a member." : "You are no longer in this circle.";
     card.append(el("div", { className: "muted", textContent: why }));

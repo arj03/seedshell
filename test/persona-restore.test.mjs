@@ -163,6 +163,57 @@ async function robbed() {
 }
 const MINE = ["T 1", "T 2", "U 1", "laptop 1"];
 
+test("one who has a part of a retired log shows what counts there, and nothing past that", async () => {
+  // The phone writes in two threads by turns, once two posts under one signature, and is cut
+  // after each post, whoever has its log from wherever on, with nobody there who has more.
+  const cases = [1, 2, 3, 4, 5, 6, 7, 8].flatMap((last) => [1, 3, 5, 7, 0].flatMap((tail) =>
+    ["first", "after"].map((lanes) => ({ last, tail, lanes }))));
+  for (const { last, tail, lanes } of cases) {
+    const { net, make, become, retire, retired, shown } = author();
+    const [laptop, phone, bob, late] = ["laptop", "phone", "bob", "late"].map((n) => make(n));
+    await become(laptop, 1);
+    await become(phone, 2);
+    const T = await thread(phone, "T"), U = await thread(phone, "U");
+    // Bob has the threads as they were then, with no log, or takes all once it is written.
+    if (lanes === "first") await sync(bob, phone, [T, U]);
+    await say(phone, T, "T 2");
+    await publish(phone, ["U 2", "U 3"].map((s) => ({ thread: U, body: enc(s) })));
+    for (const [t, text] of [[T, "T 3"], [U, "U 4"], [T, "T 4"]]) await say(phone, t, text);
+    await take(laptop, phone);
+    await sync(bob, phone, "all", { tail });
+    const [h] = (await phone.store.heads(CTX)), { posts } = await phone.store.signedPosts(h);
+    const text = new Map([...bodies]), said = (p) => text.get(hex(p.bodyHash));
+    const top = (n) => phone.store.topAt(h, n), log = await top(1);
+    await retire(laptop, 2);
+    const count = posts[last - 1].count;
+    // The retire names a log of the phone's in another place too, which this is not.
+    const other = { log: hex(sha(enc("other"))), count: 3, top: hex(sha(enc("its top"))) };
+    retired.set(2, [other, { log, count, top: await top(count) }]);
+    const right = posts.filter((p) => p.count <= count).map(said).sort();
+    const at = `cut after ${last}, tail ${tail}, lanes ${lanes}`;
+    unlink(net, phone, laptop);
+    for (const [n, from] of [[bob, null], [late, bob]]) {
+      if (from) await n.store.sync([from.key], CTX, "all", { tail });
+      await n.store.review();
+      const is = await shown(n), more = is.filter((s) => !right.includes(s));
+      assert.deepEqual(more, [], `${at}: ${n.name} shows what does not count`);
+      const [{ start }] = await n.store.logs(CTX);
+      if (!start) assert.deepEqual(is, right, `${at}: ${n.name} has the whole log`);
+      if (count < 7) continue;
+      const has = (await n.store.lanes(CTX)).reduce((sum, l) => sum + l.end - l.start, 0);
+      assert.equal(is.length, has, `${at}: ${n.name} shows all it has`);
+    }
+    // And all of it, once there is one again who has the log, which is then read from its start.
+    link(net, laptop);
+    for (const n of [bob, late]) {
+      await n.store.sync([laptop.key], CTX, "logs", { tail });
+      assert.equal((await n.store.logs(CTX))[0].start, 0, `${at}: ${n.name} has all of the log`);
+      await n.store.sync([laptop.key], CTX, "all");
+      assert.deepEqual(await shown(n), right, `${at}: ${n.name} in the end`);
+    }
+  }
+});
+
 test("a stolen device cut from some post on: the rest is gone for everyone, at once", async () => {
   const w = await robbed(), { net, laptop, phone, reader, late, T, retired } = w;
   for (const n of [reader, laptop]) assert.deepEqual(await w.shown(n), MINE, n.name);
