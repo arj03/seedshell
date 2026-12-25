@@ -22,8 +22,9 @@ let rooms = new Map();
 /** What there is to do with each peer, by key in hex: jobs by name, done one a call, in turn.
  *  A peer may have something to say before the shell has told that it is linked. */
 const jobs = new Map();
-/** Have `job()` done with `peer`: once, however often that is asked for before it is. A job
- *  reads a little from that peer and keeps it, and decides nothing. It answers what the view
+/** Have `job()` done with `peer`: once, however often that is asked for before it is. The last
+ *  asked for takes the place of others of its `name`, so that has to say all it is to read. A
+ *  job reads a little from that peer and keeps it, and decides nothing. It answers what the view
  *  is to see of that, if anything, and may ask for more to be done. */
 function todo(peer, name, job) {
   const hex = toHex(peer);

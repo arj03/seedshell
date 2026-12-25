@@ -1,9 +1,8 @@
 # Persona, circles and forum: using them, and how they are built
 
-How to use persona, circles and forum and run a keeper; then how they are put together, and
-the encodings their design documents ([PERSONA](PERSONA.md), [CIRCLES](CIRCLES.md),
-[FORUM](FORUM.md)) left open. The designs say why; this says how. Section numbers (§) are
-seedkernel's.
+How to use persona, circles and forum and run a keeper; then how they are put together. Their
+design documents ([PERSONA](PERSONA.md), [CIRCLES](CIRCLES.md), [FORUM](FORUM.md)) say why, and
+have the rules and the formats; this says how. Section numbers (§) are seedkernel's.
 
 ## Using them
 
@@ -55,9 +54,10 @@ write as you, at the same time if you like, and peers see one person. The names 
 
 - **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added
   it, or on any beside or above that one, such as your first. It can post no more, and what it
-  posted stays, as far as this browser has it: before you confirm, it says in which apps that is. For the first device you need the phrase: press
-  **Retire with the phrase** on it, on any of the others, and type the words. **Use it here** puts
-  that browser in its place, which can then retire it.
+  posted stays, as far as this browser has it: before you confirm, it says in which apps that is.
+  For the first device you need the phrase: press **Retire with the phrase** on it, on any of the
+  others, and type the words. **Use it here** puts that browser in its place, which can then retire
+  it.
 - **If a thief had it,** press **What it posted** on it after that, under **Retired devices**. It
   lists what it posted in each app installed here, and what it did to your devices. Press **Cut
   this and later** at the first in each that was not you, and **Save what is kept**.
@@ -193,21 +193,23 @@ alike (BLOBSTORE.md). Each app routes them in its `guest.peer`, and the drivers 
   circles where they differ, and takes any circle it did not know that it is in; forum catches up
   on the spaces it shares with them, and again on one that Circles says has others in it since.
 
-## Encodings
+## The rules
 
-The designs left the exact bytes open; these are they. Threadstore's are in
-THREADSTORE.md, and Persona's in PERSONA.md.
+What an app shows and allows follows from the posts it holds, by a rule in a file of its own. A
+rule asks nobody, waits for nothing and looks at no clock, so all who hold the same posts work out
+the same, in whatever order they came. The design document has the rule in words. A test writes
+those words out a second time, and holds the file to them as it ships: on every history of a few
+steps, and on long ones at random.
 
-| What | Encoding |
-| --- | --- |
-| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `ends`, `mine`, `logs`, `found`, `page`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
-| Persona boot note | `[persona id 32]`, the persona this node is to be a device of; kept by the shell with the seed and handed back at the `boot` op. |
-| Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[4][name len u8][name][secret 16]`; the circle's code is its id and that secret. Accept (1): `[knock][change ids]`. Kick (2), ban (3), and the owner's making (4) and unmaking (5) an admin: `[target 32][n u16][change ids][m u16][the target's accept post ids]`. The change ids are what it comes after about the same person. |
-| Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
-| Forum space | the threadstore context: `[1][room id 32]` or `[2][circle id 32]`. Kinds: 5 starts a thread, 0 replies, 1 edits and 2 deletes a post of the same author, linked as its parent; an edit's body is the post's new text (a start's, title and text). A body is UTF-8 text, then, when the post shows an image, a zero byte and `[1][image hash 32][size u32][thumbnail]`, the thumbnail a JPEG of at most 8 KB or nothing. The body is a blob of the space, named by the post's hash of it, and the image, a JPEG of at most 256 KB, is another, fetched only when shown. |
+| What it says | In words | Its file | Its test |
+| --- | --- | --- | --- |
+| Which keys a persona has, and where the logs of a retired one end | PERSONA.md, Which keys count | `persona-app/keys.js` | `persona-keys.test.mjs` |
+| How much of a log counts then | the same | `countOf` in `guest-lib/persona-restore.js` | the same |
+| Who is in a circle, and what each may change | CIRCLES.md, The membership rule | `circles-app/rule.js` | `circles-rule.test.mjs` |
+| What the posts of a space show, and which texts and images are held for good | FORUM.md, What is held for good | `forum-app/rule.js` | `forum-rule.test.mjs` |
 
-The KDF is PBKDF2 because WebCrypto has it on every platform the phrase is typed on, and the
-host's crypto has no Argon2.
+The rest of an app reads posts, texts and keys from its peers, which decides nothing (The wire),
+draws what the rule says of them, and signs new ones.
 
 ## The bundles
 
@@ -232,58 +234,20 @@ synced from them. The guest claims the shell's `names` service too: the shell as
 in every app's context. Circles and forum ask the `profiles` call for their views' names and
 pictures.
 
-**Circles** (`circles-app/guest.js`) keeps the circles it is in under `c.<circle>`, its own
-knock while it waits under `j.<circle>`, and knocks peers sent it under `k.<circle>.<knock
-id>`. It computes a circle's members from every post in every writer's lane, by the rule in
-CIRCLES.md (`rule.js`), and leaves out its local exclusions (`e.<id>`). Each knock is checked
-once against the key of its joiner's it names, which the names fetch from a linked peer if need
-be. What it could not go by yet, as a text or a key is not here, it counts, and the view says
-that something is missing: it is asked of each member as that is read from, and until then who
-is in goes by what is here. A circle's context is its id, and its lanes and the bodies they
-name (blobs, kept for good) are served only to a member's current keys. Who is in depends on
-every post, so every node keeps its circles whole (threadstore's "all": every log and lane from
-its start), and fetches the bodies missing after each sync, never while it answers a peer. A
-circle it does not know is taken only if, with the lanes a peer lets it read, the rule puts
-this node in it, which only its own knock can. Before it writes in a circle, a node syncs it
-with the members linked, so that it goes by what its persona's other devices posted. A fresh
-knock is kept by a member of its circle, from its joiner or a member, for the view to show, and
-handed to a member that asks on linking; one expired is dropped. A knock is judged once its
-circle was read from whoever sent it, as they may have said just before that the joiner had
-left.
+**Circles** (`circles-app/guest.js`) reads each circle whole: its lanes, the bodies those name, and
+the keys of those who knocked. It works out who is in from what is here, again whenever something of it
+comes. CIRCLES.md has how one joins, what is read from a peer, and what is kept (Joining, Sync,
+Storage).
 
-**Forum** (`forum-app/`, its guest's files listed in `app.json`) takes a space by thread.
-Catching up, it reads the end of every member's log from the members linked (the last 256
-updates), which names their newest threads, and syncs the threads it holds, each member's ten
-newest, those named by a view, and every thread of an author it keeps, itself among them, whose
-log it reads back to its start (`older`), so that a node that lost its posts gets them back.
-Then it fetches the bodies those posts name that it lacks, as blobs, and keeps them for good
-while it holds the post. A thread is read from the newest posts of each member's lane, with its
-start, and paged back from there; it is synced when opened, and again before this node writes
-in it. A post pushed to a member online brings its thread, whichever it is, and a thread once
-held stays held. Asked to show all, or on a keeper's circle spaces, the whole space is synced:
-every log and every lane, each from its start. In a circle, only members' lanes are taken
-(`accepts`). A thread is drawn from every member's lane of it, in time order, with what each
-post answers. A post shows an image by reference, its hash and size, so reading a thread brings
-no image: the view asks for one only when it scrolls into view, and the guest fetches it then
-from the members linked, its author first, checks it against the hash the signed post names,
-and keeps it to serve to the space. Which texts and images it holds for good follows from the
-posts held and whose it keeps: its own, those of a keeper's circles, and those of a member it
-keeps (`kw.<context>.<author>`). The rule is FORUM.md's, What is held for good (`rule.js`), and
-`hold` (posts.js) holds to it; the rest is in blobstore's cache. The post carries a thumbnail
-of a few KB, so every holder of the post shows it before the image comes, or when nobody who
-has the image is online. A keeper fetches every image of the spaces it keeps. The view cuts an
-image to a JPEG as chat does, and draws a thread as a tree of replies.
+**Forum** (`forum-app/`, its guest's files listed in `guest.js`) takes a space by thread (FORUM.md,
+Reading). `sync.js` says whose posts this node keeps and takes, and reads them. `posts.js` makes
+threads of the posts held, and has the blobstore hold for good what the rule says (`hold`). The view
+cuts an image to a JPEG as chat does, and draws a thread as a tree of replies.
 
-**Who keeps what is asked, not tracked.** Forum's `copies` asks each linked member of a space
-which lanes of it they hold (`LIST`), and keeps each answer as a receipt with its time
-(`hold.<context>.<peer>`): a holder offline still shows, as of when it last answered. A member
-keeps an author's posts when it has every lane of that author this node knows of, from its
-first post; one with only some of their threads, or only a lane's end, is no copy. A holder of
-all of this node's own posts is asked for one body of them, picked at random, as a blob
-(`proves`), so a holder that says it keeps the posts and has dropped them is caught. A receipt
-goes after 30 days, or once its member leaves the circle. Persona's `copies` does the same for
-this node's persona, by `LIST`, its receipts under `hold.<peer>`, for 30 days. Both ask every
-linked peer at once. A receipt is what a peer says it has, not proof that nothing newer exists.
+**Who keeps what is asked, not tracked.** Forum's `copies` asks the members linked which lanes of a
+space they hold (FORUM.md, Who keeps what), and Persona's asks every linked peer the same of this
+node's persona. Each answer is kept with its time for 30 days, so a holder offline still shows, as of
+when it last answered. It is what a peer says it has, not proof that nothing newer exists.
 
 **The shell knows nothing of personas.** A device's key is the node key, which only the embedder
 sets, when it stands the node up, and only the page's crypto derives a key from a seed. So the

@@ -1,19 +1,9 @@
-// Forum's images: blobs (blobstore), kept apart from the posts that show them, fetched when a
-// view shows one, and held for good or in the blobstore's cache.
+// Forum's images: blobs of a space, which its posts show by reference (posts.js, `bodyOf`). So
+// reading a thread brings only their thumbnails, and an image itself is fetched when a view shows
+// it, into the blobstore's cache. Which are held for good is the rule's to say (rule.js).
 
 /** The most bytes of a post's image. */
 const MAX_IMAGE = 256 * 1024;
-
-// A post shows an image by reference: its body is the text, then a zero byte and
-// [1][image hash 32][size u32][thumbnail], the thumbnail a small JPEG of a few KB or nothing.
-// The image is a blob of the space, by its hash, so reading a thread brings only the thumbnail
-// with it, and every holder of the post can show that: a reader fetches the image itself only
-// when its view shows it (`imageOf`), from the members linked, and the blobstore checks it
-// against the hash the signed post names. It serves the image to whoever may read the space.
-//
-// It comes into the blobstore's cache of those kept last, which counts as no copy. Who holds
-// it for good is the rule's to say (rule.js): its poster, and whoever keeps the poster's posts
-// for others.
 
 /** An image the view sends, a JPEG's bytes with its thumbnail's, kept here for `ctx`, for good
  *  once a post shows it, and answered as the post's reference to it; null for none. */

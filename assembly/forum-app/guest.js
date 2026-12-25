@@ -4,46 +4,17 @@
 // A space is a seedshell room or a circle. It is a threadstore context, so one author's posts
 // in two spaces never share a signature, and a space's are served only to it:
 //
-//   context  [1][room id 32]     read by the room's members, as the relay lists them
+//   context  [1][room id 32]     read by the room's members, as the context says
 //            [2][circle id 32]   read by the circle's members, as the circles service says
 //
-// A thread is the lanes with its id, one per member who wrote in it, and one more for each new
-// key a member's persona has signed with since. Its first post (kind START) is its title and
-// text; a reply (kind REPLY) links to the post it answers. A post's body is its text in UTF-8
-// and, when it shows an image, a reference to it. The post names the body by hash, and the
-// body is a blob of the space, fetched with the posts; the image is a blob too, fetched only
-// when a view shows it (images.js). A post is never changed: an edit (kind EDIT) is a post
-// linking the one it replaces the text of, and a deletion (kind DELETE) one linking the post it
-// takes away, whose body every holder then lets go. Only a post's own author's edits and
-// deletions count. The view shows a thread's posts from every member's lanes, in time order,
-// with what each answers.
-//
-// A space is read by thread: the end of each member's log names its newest threads, and this
-// node takes each member's NEWEST of them, those it holds, and every thread of an author it
-// keeps, itself among them, each when the logs show something new in it. The view pages back
-// to older threads, NEWEST of each member's at a time, or asks for all of a space (sync.js). A
-// thread is read the same way: its start and its newest posts, then older ones a page at a time.
-// Then it fetches the bodies they name. A thread is synced before this node writes in it, so
-// that a node that lost posts of its own writes after them.
-//
-// A keeper (node/keeper.mjs) is a member that stores: once its script calls `keep`, it
-// takes every thread of every circle space, and keeps them current as members push and link,
-// so it can serve them back to a member whose node lost them. It writes
-// nothing, and holds nothing of a room: a room is only where it meets members. Any member
-// can do the same for one other member of a space (`keepWhole`): its backup there.
-//
-// Who keeps whose posts is the view's to see (`copies`, Who keeps what, below): this
-// node's own posts, and every member's.
-//
-// The guest is these files, which app.json lists in this order after guest-lib/net.js,
-// base.js and persona-names.js, threadstore's and blobstore's drivers and
-// guest-lib/context.js, whose every entrypoint it defers:
+// The guest is these files, which app.json lists in this order after guest-lib's, threadstore's
+// and blobstore's:
 //
 //   rule.js     what the posts show, and which texts and images are held for good
 //   spaces.js   the rooms and circles, who may read each, and its members
 //   posts.js    what a body holds, the threads the lanes make, and holding to the rule
 //   images.js   the images posts show: checked and fetched
-//   sync.js     the stores, which threads are taken, and catching up with members
+//   sync.js     the stores, whose posts are kept and taken, and catching up with members
 //   copies.js   who keeps what
 //   guest.js    this one: the view's calls and a peer's frames
 //
@@ -85,7 +56,7 @@ const views = {
   /** Take the whole space from now on, not only its newest threads. */
   async all({ space, count = 0 }) {
     const ctx = await spaceArg(space);
-    readAll.add(space);
+    askedAll.add(space);
     for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
     return await listed(space, ctx, count);
   },

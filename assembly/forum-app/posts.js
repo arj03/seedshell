@@ -63,13 +63,15 @@ const inThread = (posts) => shown(posts.sort(byTime));
 const postsOf = async (ctx, thread) =>
   inThread((await byThread(ctx, [toHex(thread)])).get(toHex(thread)) ?? []);
 
+// ---- holding to the rule -------------------------------------------------------------------
+
 /** What the rule has this node hold for good for `posts` (rule.js, `toKeep`). The bodies are
  *  read of those alone whose images count. */
 async function keptFor(ctx, posts) {
   const kept = new Map();               // author, in hex -> whether their posts are kept here
   for (const p of posts) {
     const who = toHex(p.author);
-    if (!kept.has(who)) kept.set(who, await keepsWhole(ctx, p.author));
+    if (!kept.has(who)) kept.set(who, await keepsAuthor(ctx, p.author));
     if (!kept.get(who)) continue;
     await bodiesHeld(ctx, [p]);
     p.image = readBody(p.body).image;
@@ -105,6 +107,7 @@ async function holdNow(ctx, threads) {
   for (const p of aside.texts.values()) await holds(p.bodyHash);
   for (const hash of aside.images.values()) await holds(hash);
   const kept = [texts, images, aside.texts, aside.images];
+  // What may have to go: all that was here, or in a thread what its posts name.
   const named = posts.flatMap((p) => (p.image ? [p.bodyHash, p.image.hash] : [p.bodyHash]));
   for (const h of had ?? named.map(toHex)) {
     if (kept.some((of) => of.has(h)) || !(await blobs.pinned(ctx, fromHex(h)))) continue;
@@ -116,6 +119,8 @@ async function holdNow(ctx, threads) {
   }
   return { ...lacking, held: images.size - lacking.images.length };
 }
+
+// ---- the list of threads, and a post in a few words ------------------------------------------
 
 /** What a post of this node's says, in a few words, for its writer to know it by. */
 function saysOf({ kind }, body) {

@@ -1,21 +1,21 @@
 // Who signs, for the apps here that keep threadstore lanes (circles, forum): the persona app
 // on this node, asked through its service in JSON, keys and ids in hex (docs/PERSONA.md, The
-// service other apps use). Threadstore asks it who signs (docs/THREADSTORE.md, Keys and trees),
+// service). Threadstore asks it who signs (docs/THREADSTORE.md, Keys and trees),
 // naming a key by `ref`, 16 hex digits. `admit` says whether to take something new that a key
 // signed, for refusing what a retired one signs once it is.
 // The apps ask the rest too. app.json lists it after base.js, and requires the service, so
 // it is there whenever the app is.
 
-function personaNames(service = "persona") {
+function personaNames() {
   const app = APP.protocols[0];
-  const ask = async (request) => fromJson(await host.call(service, toJson(request)));
+  const ask = async (request) => fromJson(await host.call("persona", toJson(request)));
   /** Ask `op` of the key `ref` of `id`'s. One not known here, null, is asked of the peer
    *  `from` first. */
-  async function lookUp(op, id, ref, from, more = {}) {
-    const of = { id: toHex(id), ref, ...more }, k = await ask({ op, ...of });
+  async function lookUp(op, id, ref, from) {
+    const request = { op, id: toHex(id), ref }, k = await ask(request);
     if (k !== null || !from) return k;
-    await ask({ op: "fetch", id: of.id, peer: toHex(from) });
-    return await ask({ op, ...of });
+    await ask({ op: "fetch", id: request.id, peer: toHex(from) });
+    return await ask(request);
   }
   let was = EMPTY;                // the persona this node was, as `moved` last had it
   const names = {

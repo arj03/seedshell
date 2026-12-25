@@ -1,9 +1,9 @@
 // Persona's guest: names that outlive keys (PERSONA.md, which has the formats, frames and
 // calls). A persona is the hash of its top key, and posts about keys say which others it has:
 // a key adds another, or retires it. They are threadstore posts, with the persona's nick and
-// picture beside them, and sync as any are. This keeps them, works
-// out which keys count, signs this node's own, and answers other apps which key an id had and
-// which id a peer key belongs to (onApp).
+// picture beside them, and sync as any are. This keeps them, has the rule work out which keys
+// count (keys.js), signs this node's own, and answers other apps which key an id had and which id
+// a peer key belongs to (onApp).
 //
 // The top key comes from a recovery phrase, or is the node's own where it was booted with none.
 // The phrase never reaches the guest: it drafts what the top key is to sign (`draft`), the view
@@ -44,7 +44,6 @@ const logs = new Map(), found = new Map();
 let myKey = null;
 
 const personaOf = (id) => personas.get(toHex(id));
-const zero = (bytes) => bytes.every((b) => b === 0);
 const refOf = (id) => toHex(concat([[id[0] | 0x80], id.subarray(1, 8)]));
 
 /** Load what is stored, once. */
@@ -82,12 +81,12 @@ function deviceBody(over, name, request) {
   return concat([fromHex(over ?? OWN), u8(n.length), n, request]);
 }
 
-const read = new Map();       // persona id, by whom and body hash, hex -> what that says, checked
+const deviceSays = new Map(); // persona id, by whom and body hash, hex -> what that says, checked
 /** What `body`, by its `hash`, that the key `by` of `id` signed, says of a device: { over, name,
  *  key }, `key` null where it names none that counts. */
 async function readDevice(id, by, hash, body) {
   const h = toHex(id) + by + toHex(hash);
-  if (!read.has(h)) {
+  if (!deviceSays.has(h)) {
     const says = { over: null, name: "", key: null };
     try {
       const r = new Reader(body);
@@ -95,9 +94,9 @@ async function readDevice(id, by, hash, body) {
       says.name = nameText(utf8Decode(r.bytes(r.u8())));
       says.key = await requested(id, r.rest(), by);
     } catch {}
-    read.set(h, says);
+    deviceSays.set(h, says);
   }
-  return read.get(h);
+  return deviceSays.get(h);
 }
 /** What `body` says of a key that is retired: { whom, names, logs }, or null. */
 function readRetire(body) {
@@ -668,8 +667,8 @@ async function find({ id }) {
   return { id, known: !!p?.tree, closed: closed(p), devices: devicesJson(p) };
 }
 
-/** Fetch and keep the personas `ids`, in hex, to serve to whoever restores one on a new device.
- * */
+/** Fetch and keep the personas `ids`, in hex, to serve to whoever restores one on a new
+ *  device. */
 async function keep(ids) {
   want(ids);
   let held = 0, profiles = 0;

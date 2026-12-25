@@ -9,19 +9,6 @@ const FORUM = APP.protocols[0];
 const NEWEST = 10, LOG_TAIL = 256;
 /** More than any log or lane has: all of it. */
 const ALL = 0xffffffff;
-/** The spaces, in hex, taken whole. */
-const readAll = new Set();
-
-/** Whether this node keeps circle spaces for their members: `keeper`, in its fs, once
- *  `keep` is called. */
-let keeper = null;
-async function keeping() {
-  if (keeper === null) keeper = !!(await fs.get("keeper"));
-  return keeper;
-}
-/** Whether this node keeps all of the space, every log and lane from its start: a circle's,
- *  on a keeper. */
-const keepsAll = async (ctx) => ctx[0] === CIRCLE && (await keeping());
 
 /** Bodies and images: blobs of a space, served to whoever may read it. */
 const blobs = Blobs.open({ send: sendAs(FORUM, "blobs"), mayRead });
@@ -52,14 +39,37 @@ async function accepts(author, ctx) {
   return known.ids.has(toHex(author));
 }
 
-/** Whether this node keeps `author`'s posts in the space for others, and the images they
- *  show: its own, every member's of a circle on a keeper, and one a member chose to keep
- *  (`keepWhole`, `kw.<context>.<author>`). */
-async function keepsWhole(ctx, author) {
+// ---- what this node keeps, and what it takes ---------------------------------------------------
+// To keep someone's posts is to hold them with the images they show, for whoever needs them back.
+// To take all of something is to read every log and lane of it from its start: what this node
+// keeps, and what the user asked for all of. Of the rest it takes the newest.
+
+/** Whether this node keeps circle spaces for their members: `keeper`, in its fs, once
+ *  `keep` is called. */
+let keeper = null;
+async function keeping() {
+  if (keeper === null) keeper = !!(await fs.get("keeper"));
+  return keeper;
+}
+/** Whether it keeps the whole space: a circle's, on a keeper. */
+const keepsSpace = async (ctx) => ctx[0] === CIRCLE && (await keeping());
+/** Whether it keeps `author`'s posts there: its own, all in a space it keeps, and those of one
+ *  the user chose to keep (`keepWhole`, `kw.<context>.<author>`). */
+async function keepsAuthor(ctx, author) {
   if (equal(author, (await names.self()).id)) return true;
-  if (await keepsAll(ctx)) return true;
+  if (await keepsSpace(ctx)) return true;
   return !!(await fs.get(`kw.${toHex(ctx)}.${toHex(author)}`));
 }
+
+/** The spaces, in hex, the user asked for all of (`all`), until this app starts again. */
+const askedAll = new Set();
+/** Whether it takes all of the space. */
+const takesSpace = async (ctx) => askedAll.has(toHex(ctx)) || (await keepsSpace(ctx));
+/** Whether it takes all that `author` wrote there. */
+const takesAuthor = async (ctx, author) =>
+  (await takesSpace(ctx)) || (await keepsAuthor(ctx, author));
+
+// ---- reading from peers, at once ---------------------------------------------------------------
 
 /** Sync `threads` of the space from `peers`, with every log, as that says when each post was
  *  signed: of one not held yet the last `tail` items, and of a lane too. Answers the threads
@@ -94,7 +104,7 @@ async function readStarts(ctx, peers, threads) {
   for (const l of await store.lanes(ctx)) {
     const th = toHex(l.thread);
     if (!l.start || !threads.includes(th)) continue;
-    const start = (await byThread(ctx, [th])).get(th).find(isStart);
+    const start = (await store.posts(null, ctx, [l.thread])).find(isStart);
     if (start && !equal(start.author, l.author)) continue;
     while (await laneBack(ctx, peers, l, ALL)) came = true;
   }
@@ -105,7 +115,7 @@ async function readStarts(ctx, peers, threads) {
  *  newest PAGE posts, as the view opens a thread at its newest, or all where this node takes
  *  all, and then the threads' starts. Answers whether anything came. */
 async function takeThreads(ctx, peer, threads) {
-  const tail = (await isWhole(ctx)) ? 0 : PAGE;
+  const tail = (await takesSpace(ctx)) ? 0 : PAGE;
   const changed = await readPosts(ctx, [peer], threads.map(fromHex), tail);
   return (await readStarts(ctx, [peer], threads)) || changed.length > 0;
 }
@@ -117,12 +127,6 @@ const linkedKeys = async (ctx) => (await readersOf(ctx)).map((m) => m.key);
 const heldThreads = async (ctx) =>
   new Set((await store.lanes(ctx)).map((l) => toHex(l.thread)));
 
-/** Whether this node takes all of the space, every log and lane from its start: one the user
- *  asked for all of, or a keeper's. */
-const isWhole = async (ctx) => readAll.has(toHex(ctx)) || (await keepsAll(ctx));
-/** Whether it takes all that `author` wrote there. */
-const takesAll = async (ctx, author) => (await isWhole(ctx)) || (await keepsWhole(ctx, author));
-
 /** The threads of the space to take, in hex: of those the logs held show a lane behind in,
  *  those held, each member's newest as its log has them, and every one of an author it takes
  *  all of, this node among them, so that a node that lost its own posts gets them back. */
@@ -133,7 +137,7 @@ async function threadsToTake(ctx) {
     const who = toHex(t.author), th = toHex(t.thread), n = (seen.get(who) ?? 0) + 1;
     seen.set(who, n);
     if (t.held >= t.count) continue;
-    if (!all.has(who)) all.set(who, await takesAll(ctx, t.author));
+    if (!all.has(who)) all.set(who, await takesAuthor(ctx, t.author));
     if (held.has(th) || n <= NEWEST || all.get(who)) take.add(th);
   }
   return [...take];
@@ -175,12 +179,13 @@ async function hasOlder(ctx, all) {
  *  answers that something came. */
 const later = (peer, ctx, name, work) => todo(peer, `${toHex(ctx)} ${name}`,
   async () => ((await work()) ? { type: "changed", space: toHex(ctx) } : null));
-/** The same with `list`, of hex, hashes or posts by their texts, `n` at a time. */
+/** The same with `list`, of hex, hashes or posts by their texts, `n` at a time. Each job is
+ *  named by all it reads, as it takes the place of one of the same name. */
 function fewLater(peer, ctx, name, list, n, work) {
+  const hexOf = (x) => (typeof x === "string" ? x : toHex(x.bodyHash ?? x));
   for (let i = 0; i < list.length; i += n) {
-    const few = list.slice(i, i + n), [first] = few;
-    const which = typeof first === "string" ? first : toHex(first.bodyHash ?? first);
-    later(peer, ctx, `${name} ${which}`, () => work(few));
+    const few = list.slice(i, i + n);
+    later(peer, ctx, `${name} ${few.map(hexOf)}`, () => work(few));
   }
 }
 
@@ -189,9 +194,9 @@ function fewLater(peer, ctx, name, list, n, work) {
  *  takes all of is read back to its start, to know every thread, and so are their lanes. */
 function readSpace(peer, ctx) {
   later(peer, ctx, "logs", async () => {
-    await readPosts(ctx, [peer], [], (await isWhole(ctx)) ? 0 : LOG_TAIL);
+    await readPosts(ctx, [peer], [], (await takesSpace(ctx)) ? 0 : LOG_TAIL);
     for (const l of await store.logs(ctx)) {
-      if (l.start && (await takesAll(ctx, l.author))) logToStart(peer, ctx, l.author);
+      if (l.start && (await takesAuthor(ctx, l.author))) logToStart(peer, ctx, l.author);
     }
     readShown(peer, ctx);
   });
@@ -202,7 +207,7 @@ function readShown(peer, ctx) {
     readThreads(peer, ctx, await threadsToTake(ctx));
     const came = await readStarts(ctx, [peer], [...(await heldThreads(ctx))]);
     for (const l of await store.lanes(ctx)) {
-      if (l.start && (await takesAll(ctx, l.author))) laneToStart(peer, ctx, l);
+      if (l.start && (await takesAuthor(ctx, l.author))) laneToStart(peer, ctx, l);
     }
     return (await readTexts(peer, ctx)) && came;
   });
@@ -251,8 +256,8 @@ async function readTexts(peer, ctx, threads = null) {
 }
 const readImages = (peer, ctx, images) => fewLater(peer, ctx, "image", images, 4,
   async (few) => { await blobs.fetch([peer], ctx, few, { pinned: true }); });
-/** A peer says threads of a space have something new, or with none named, that its author has
- *  started over there. A keeper takes no room's. */
+/** A peer says threads of a space have something new, or with none named, that other
+ *  posts count there now. A keeper takes no room's. */
 function hasNews(peer, ctx, threads) {
   if (!spaceOf(ctx)) return;
   const named = threads.map(toHex);
@@ -264,14 +269,13 @@ function hasNews(peer, ctx, threads) {
   });
 }
 
-/** Persona's part (guest-lib/persona-restore.js), with `peers` too. Where this node signed
- *  posts of its user's again, the members are told. */
+/** Persona's part (guest-lib/persona-restore.js), with `peers` too. A space where other posts
+ *  count now is caught up on, and its members are told. */
 async function getBack(peers = [], all = peers) {
   for (const ctx of await store.review(peers, all)) {
-    const { id } = await names.self(), members = await linkedKeys(ctx);
-    const threads = [...grouped(await store.posts(id, ctx)).keys()];
+    const members = await linkedKeys(ctx);
     await hold(ctx);
-    for (const peer of members) await readTexts(peer, ctx, threads);
+    for (const peer of members) readSpace(peer, ctx);
     await store.push(members, ctx, []);
   }
 }

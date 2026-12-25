@@ -50,7 +50,7 @@ test("a blob is served only for a context the peer may read, and as nothing when
   assert.equal(await held(member, CTX, a), null, "asking keeps nothing");
 });
 
-test("fetch answers those held, and asks peers in turn for the rest, keeping what checks", async () => {
+test("fetch answers those held, and asks the peers for the rest, keeping what checks", async () => {
   const net = network();
   const reader = node(net, { name: "reader" }), one = node(net, { name: "one" }), two = node(net, { name: "two" });
   const [a, b, c, d] = ["a", "b", "c", "d"].map(blob);

@@ -23,11 +23,6 @@
 // Each of these names those before it about the same person, so the end of that chain says
 // whether they are in, whoever signed what first (rule.js).
 //
-// app.json puts in front of it: rule.js, guest-lib/net.js and base.js,
-// guest-lib/persona-names.js, threadstore's driver (`Threadstore`), blobstore's (`Blobs`) and
-// guest-lib/context.js (the context and the entrypoints), whose every entrypoint it defers, as
-// it does its own onApp.
-//
 // Posts, all in the thread whose id is the circle id (ids are 32 bytes, a link is the
 // author's id and the post's id):
 //   LIST    owner only, newest counts: [4][name length u8][name utf8][secret 16]
@@ -67,6 +62,8 @@ const DOMAIN_KNOCK = utf8Encode("circles-knock-v3\0"), DOMAIN_CODE = utf8Encode(
 const blobs = Blobs.open({ send: sendAs(CIRCLES, "blobs"), mayRead });
 /** Who is who, as persona has it. */
 const names = personaNames();
+/** This node's persona, by its id in hex. */
+const myId = async () => toHex((await names.self()).id);
 /** What each kind of post says, for its writer to know it by. */
 const SAYS = ["the circle's name or code", "let someone in", "removed someone, or lifted a ban",
   "banned someone", "made someone an admin", "unmade an admin"];
@@ -177,12 +174,13 @@ async function postsOf(circle) {
   return out;
 }
 
-/** Fetch from `peers` the bodies missing of `circle`'s posts, and keep them for good.
- *  Answers whether any came. */
-async function fetchBodies(circle, peers) {
+/** Get from `peer` the bodies missing of `circle`'s posts, and keep them for good. Answers
+ *  whether any came. */
+async function fetchBodies(circle, peer) {
   const missing = new Map();
   for (const p of await postsOf(circle)) if (!p.body) missing.set(toHex(p.bodyHash), p.bodyHash);
-  return missing.size > 0 && (await blobs.fetch(peers, circle, [...missing.values()], { pinned: true })).size > 0;
+  const got = await blobs.fetch([peer], circle, [...missing.values()], { pinned: true });
+  return got.size > 0;
 }
 
 // ---- knocks ---------------------------------------------------------------------------------
@@ -324,30 +322,30 @@ async function listedBy(peer) {
     if (!held.has(h)) held.set(h, await heldIn(l.context));
     const at = `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
     const here = held.get(h).get(at);
-    // A tree not held is more, though empty: a new key's that started over with nothing.
     out.set(h, !!out.get(h) || !here || l.end > here.end || l.start < here.start);
   }
   return out;
 }
 
 /** Take from `peer` what is new of `circle`, unless it has no `more`, and the texts and keys
- *  that are missing. A circle not known here is taken if this node turns out to be in it,
- *  which it can be only by a knock of its own. Answers whether anything moved. */
+ *  that are missing. Answers whether anything moved. */
 async function read(peer, circle, more = true) {
   const came = more && (await store.sync([peer], circle, "all")).changed.length > 0;
-  const bodies = await fetchBodies(circle, [peer]);
+  const bodies = await fetchBodies(circle, peer);
   if (came || bodies) changed();
-  return (await adopt(circle, peer)) || came || bodies;
+  const keys = await fetchKeys(circle, peer);
+  return (await adopt(circle)) || came || bodies || keys;
 }
-/** The same as a job, after which the view sees how the circles are then. */
-const readLater = (peer, circle, more) => todo(peer, `read ${toHex(circle)}`, async () => {
-  await loadIndex();
-  return (await read(peer, circle, more)) ? await render() : null;
-});
+/** The same as a job, after which the view sees how the circles are then. With no `more` it is
+ *  another job, so that it never takes the place of one that has. */
+const readLater = (peer, circle, more = true) =>
+  todo(peer, `${more ? "read" : "fill"} ${toHex(circle)}`, async () => {
+    await loadIndex();
+    return (await read(peer, circle, more)) ? await render() : null;
+  });
 
-/** Persona's part (guest-lib/persona-restore.js), with `peers` too. Where this node signed
- *  posts of its user's again, a circle of theirs is known by them, and the members are told.
- *  */
+/** Persona's part (guest-lib/persona-restore.js), with `peers` too. A circle where other posts
+ *  count now is read again, and its members are told. */
 async function getBack(peers = [], all = peers) {
   const back = await store.review(peers, all);
   if (back.length) changed();
@@ -358,25 +356,30 @@ async function getBack(peers = [], all = peers) {
   return back.length > 0;
 }
 
-/** Get from `peer` the keys that `circle` lacks. One not known here, whose lanes are held, is
- *  taken if this node is a member: its owner is the writer with a post whose id is the circle
- *  id (only the owner can have started it), whatever time its posts claim. Answers whether
- *  anything moved. */
-async function adopt(circle, peer) {
-  const h = toHex(circle), known = circles.has(h);
-  const owner = circles.get(h) ??
-    (await store.posts(null, circle, [circle])).find((p) => equal(p.id, circle))?.author;
-  if (!owner) return false;
-  let { members, lacks } = known ? await circleState(circle) : await stateBy(circle, owner);
-  const had = lacks.keys.length;
-  if (had) {
-    await names.fetch(lacks.keys, peer);
-    ({ members, lacks } = known ? await circleState(circle) : await stateBy(circle, owner));
-  }
-  if (known) return lacks.keys.length < had;
-  if (!members.has(await myId())) return false;
-  circles.set(h, owner);
-  await fs.put("c." + h, owner);
+/** The state of `circle` by what is here, also of one not known: its owner is then the writer
+ *  with a post whose id is the circle id (only the owner can have started it), whatever time its
+ *  posts claim. Null while that is not here. */
+async function stateHere(circle) {
+  if (circles.has(toHex(circle))) return await circleState(circle);
+  const posts = await store.posts(null, circle, [circle]);
+  const first = posts.find((p) => equal(p.id, circle));
+  return first ? await stateBy(circle, first.author) : null;
+}
+/** Get from `peer` the keys that `circle` lacks. Answers whether any came. */
+async function fetchKeys(circle, peer) {
+  const lacking = async () => (await stateHere(circle))?.lacks.keys ?? [];
+  const had = await lacking();
+  if (!had.length) return false;
+  await names.fetch(had, peer);
+  return (await lacking()).length < had.length;
+}
+/** Take a circle not known here if this node is in it, which it can be only by a knock of its
+ *  own. Answers whether it did. */
+async function adopt(circle) {
+  const h = toHex(circle), state = circles.has(h) ? null : await stateHere(circle);
+  if (!state?.members.has(await myId())) return false;
+  circles.set(h, state.owner);
+  await fs.put("c." + h, state.owner);
   await fs.delete("j." + h);
   changed();
   return true;
@@ -432,7 +435,7 @@ const sendKnock = sendAs(CIRCLES, "knock"), sendKnocksAsk = sendAs(CIRCLES, "kno
 /** Hand `peer` the knocks held here for the circles both are in, but those in `skip` (hex). */
 async function handKnocks(peer, skip) {
   await loadIndex();
-  const me = toHex((await names.self()).id), them = await names.idOf(peer).catch(() => null);
+  const me = await myId(), them = await names.idOf(peer).catch(() => null);
   for (const h of them ? circles.keys() : []) {
     const state = await circleState(fromHex(h));
     if (!state.members.has(me) || !state.members.has(toHex(them))) continue;
@@ -461,7 +464,7 @@ async function waiting(h) {
 /** Send this node's waiting knocks to `peers`. A peer not in the circle drops it. A knock is
  *  dropped here once this node holds itself in. */
 async function knockAt(peers) {
-  const me = toHex((await names.self()).id);
+  const me = await myId();
   for (const key of await fs.list("j.")) {
     const h = key.slice(2);
     if (circles.has(h) && (await circleState(fromHex(h))).members.has(me)) { await fs.delete(key); continue; }
@@ -469,7 +472,6 @@ async function knockAt(peers) {
     if (k) await Promise.all(peers.map((p) => sendKnock(p, k.bytes).catch(() => {})));
   }
 }
-
 
 /** The linked members of `circle`, and `also`. */
 async function membersLinked(circle, also = []) {
@@ -516,9 +518,6 @@ async function write(circle, items, also = []) {
   await tell(circle, also);
 }
 
-/** This node's persona, by its id in hex. */
-const myId = async () => toHex((await names.self()).id);
-
 async function accept(circle, knockId) {
   const state = await circleState(circle);
   const kept = await fs.get(`k.${toHex(circle)}.${knockId}`);
@@ -551,8 +550,7 @@ async function newCode(circle) {
  *  waiting on each, the circles it asked to join, and the keys of the peers linked. */
 async function snapshot() {
   await loadIndex();
-  const me = await names.self();
-  const mine = toHex(me.id);
+  const mine = await myId();
   const out = { me: mine, circles: [], joining: [], linked: context.linked, excluded: [...excluded] };
   for (const h of circles.keys()) {
     const circle = fromHex(h);
@@ -676,7 +674,7 @@ async function onApp(app, body) {
     await namesChecked();
     return toJson(version);
   }
-  const me = toHex((await names.self()).id);
+  const me = await myId();
   if (ask.op === "circles") {
     const out = [];
     for (const h of circles.keys()) {

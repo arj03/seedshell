@@ -70,8 +70,9 @@ someone in two circles can be recognised in both.
 1. A member gives Eve the circle's **code**, by whatever channel they share. It is the circle id and
    a secret that the owner lists.
 2. Her node signs a knock and sends it to every peer it is linked to, to each it links to later, and
-   to all again when she refreshes, until she is in or the knock expires. A member keeps it and
-   shows it in its view. Any other peer drops it, and so does a member that holds her in already.
+   to all again when she refreshes, until she is in or the knock expires. A member first reads the
+   circle from whoever sent it, as they may just have said that she is out. Then it keeps the knock
+   and shows it in its view, or drops it if it holds her in already. Any other peer drops it.
 3. Any member accepts it: a post in that member's lane, pushed to the members linked and to Eve.
 4. Her node, pushed a circle it does not know, asks that peer which lanes it may read, syncs them,
    finds its own knock accepted, and takes the circle.
@@ -149,12 +150,12 @@ All are in the circle's thread, each in its writer's lane, signed with the circl
 so it cannot be served as another circle's:
 
 ```
-list     owner only: the circle's name. Its parent is the list it replaces, and the last counts.
-         [4][name length u8][name utf8][secret 16]
-accept   any member: a knock, carried whole.      [knock][change id 32 ..]
-kick     [target id 32][n u16][change id 32 ..][m u16][target's accept post id 32 ..]
-ban      the same as a kick
-make     and unmake, owner only: the same as a kick, but naming no accepts
+list     kind 0, owner only: the circle's name. Its parent is the list it replaces, and the last
+         counts.  [4][name length u8][name utf8][secret 16]
+accept   kind 1, any member: a knock, carried whole.  [knock][change id 32 ..]
+kick     kind 2  [target id 32][n u16][change id 32 ..][m u16][target's accept post id 32 ..]
+ban      kind 3, the same as a kick
+make     kind 4, and unmake, 5, owner only: the same as a kick, but naming no accepts
 
 knock    [3][circle id 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32],
          then a hybrid signature, by the joiner's key `ref` names, over "circles-knock-v3\0" ‖

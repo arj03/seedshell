@@ -84,7 +84,7 @@ async function copiesOf(ctx) {
   const authors = [];
   for (const id of new Set([...members.map((m) => toHex(m.id)), ...known.keys(), toHex(me)])) {
     const count = sum(known.get(id)), held = sum(here.get(id));
-    authors.push({ id, count, held, here: !held ? null : held < count ? "part" : "whole", kept: await keepsWhole(ctx, fromHex(id)) });
+    authors.push({ id, count, held, here: !held ? null : held < count ? "part" : "whole", kept: await keepsAuthor(ctx, fromHex(id)) });
   }
   const holders = receipts.map(({ peer, id, device, at, lanes, proved }) => {
     const trees = {};

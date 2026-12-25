@@ -86,11 +86,12 @@ So what counts depends only on which posts a node holds, and not on who sent the
 order. A persona has at most 64 keys, retired ones too, counted from the top down, so a thief's
 cannot crowd out those above.
 
-The rule is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts alone: it asks
-nobody and waits for nothing. `test/persona-keys.test.mjs` holds that file against the three rules
-above, written out a second time, on every history of a few steps that a few devices can make. And at
-random, on the stores the apps use: once the stolen device is retired where it was stolen, all is as
-if there had been no thief.
+The rule is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts alone: it
+asks nobody and waits for nothing. How much of a log counts by it is for each app to say, as only
+that has the logs (`countOf` in `assembly/guest-lib/persona-restore.js`).
+`test/persona-keys.test.mjs` holds both against the three rules above, written out a second time,
+on every history of a few steps that a few devices can make. And at random, on the stores the apps
+use: once the stolen device is retired where it was stolen, all is as if there had been no thief.
 
 ## Several devices
 
@@ -109,8 +110,9 @@ come. Every node that hears of it refuses anything new the phone signs, whoever 
   takes the log from any peer, checks that it goes through that point, and then takes no more. One
   that does not go there is let go again.
 - **What the laptop had not seen does not count.** Say the phone posted while the laptop was away,
-  or in an app the laptop does not have. The Persona app says so before Ann retires it. Once the laptop meets a peer that has that post, the Persona app says so, and Ann can retire the
-  phone again with that too.
+  or in an app the laptop does not have. The Persona app says so before Ann retires it. Once the
+  laptop meets a peer that has that post, the Persona app says so, and Ann can retire the phone
+  again with that too.
 - **Cutting is retiring again at an earlier point.** Ann picks the first post in a room that is not
   hers, and that and all after it is gone for everyone. The texts and images are no longer fetched,
   as they are kept apart from the log.
@@ -180,7 +182,8 @@ top seed   = SHA-256("persona-top-v1\0" ‖ root)
 persona id = SHA-256(top key)          the key's 1,984 bytes: Ed25519 and ML-DSA-65
 ```
 
-The KDF is slow on purpose, because a phrase is easier to guess than a random seed. The top key
+The KDF is slow on purpose, because a phrase is easier to guess than a random seed. It is PBKDF2, as
+WebCrypto has that wherever a phrase is typed, and the host's crypto has no Argon2. The top key
 is a blob whose hash is the id (BLOBSTORE.md), so any peer that has the persona can give it. If
 the phrase is lost, the first device can no longer be retired, and the user should start a new
 persona while a device still works.

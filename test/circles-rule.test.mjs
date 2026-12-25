@@ -98,7 +98,7 @@ function agree(posts, people, at) {
 }
 
 /** What the owner holds in the end of what they and six people did, who hear of each other now and
- *  then: the owner has two devices, and at times some posts are gone, as a takeover cut them. */
+ *  then: the owner has two devices, and at times some posts are gone, as a retire cut them. */
 function history() {
   const has = new Map([OWNER, "phone", ...PEOPLE].map((x) => [x, new Map()])), all = [...has.values()];
   const meet = (x, y) => {

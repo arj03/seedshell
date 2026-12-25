@@ -135,7 +135,8 @@ that peer, and the `next` op does one a call, in turn:
   line is, and no call runs out of time over it.
 - **A job decides nothing.** What is shown, and who may do what, is worked out from what is held,
   whatever order it came in.
-- **A job is there once,** by its name, however often it is asked for before it is done. Asked for
+- **A job is there once,** by its name, however often it is asked for before it is done. The last asked
+  for takes the place of the others, so the name has to say all that the job is to read. Asked for
   again while it runs, it is done again after the others.
 - **It stays until the peer has answered.** A peer that lets a request go unanswered is asleep, most
   likely, and is asked nothing more until it is heard from or its next turn comes (`sendAs`). One no

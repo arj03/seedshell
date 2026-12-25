@@ -19,8 +19,8 @@ const FILES = ["browser/bytes.js", "assembly/guest-lib/base.js", "assembly/forum
   "assembly/forum-app/posts.js"].map(source).join("\n");
 const enc = (s) => new TextEncoder().encode(s), dec = (b) => new TextDecoder().decode(b);
 /** The forum's own files, with the stores they stand on as given. */
-function forum({ blobs, store, keepsWhole } = {}) {
-  const given = { HOST: {}, utf8Encode: enc, utf8Decode: dec, blobs, store, keepsWhole };
+function forum({ blobs, store, keepsAuthor } = {}) {
+  const given = { HOST: {}, utf8Encode: enc, utf8Decode: dec, blobs, store, keepsAuthor };
   const make = new Function(...Object.keys(given), `${FILES}
     return { toKeep, shown, hold, bodyOf, REPLY, EDIT, DELETE, START };`);
   return make(...Object.values(given));
@@ -160,7 +160,7 @@ function space(name) {
     aside: async () => copies(s.aside),
   };
   const { hold } = forum({ blobs, store,
-    keepsWhole: async (ctx, author) => s.kept.has(hex(author)) });
+    keepsAuthor: async (ctx, author) => s.kept.has(hex(author)) });
   s.hold = (threads) => hold(CTX, threads);
   /** What is held for good. */
   s.pinned = async () => {

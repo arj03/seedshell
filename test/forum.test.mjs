@@ -9,6 +9,7 @@ import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
 import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
 import { PersonaPhrase as P, bootFrom, deviceOf } from "./persona-seed.mjs";
 
+import { APP_OP_NEXT } from "../browser/app-api.js";
 import { toJson as enc, fromJson as dec } from "../browser/bytes.js";
 const hex = (b) => Buffer.from(b).toString("hex");
 const bundles = {};
@@ -322,6 +323,34 @@ test("a space's newest threads are read first, then older ones a page at a time,
   // What is written while a member is there reaches it, and it keeps what it had.
   await forum(ann, { op: "start", space: roomSpace, title: "topic 24", text: "" });
   await until(async () => (await titles(bob, roomSpace)).length === 24, 8000, "bob gets the new one");
+});
+
+test("a thread opened while its space is caught up on keeps no other from coming", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await alone(ann);
+  const threads = [];
+  for (const title of ["one", "two", "three"]) {
+    threads.push((await forum(ann, { op: "start", space: roomSpace, title, text: "" })).thread);
+  }
+  await together([ann, bob]);
+  assert.equal((await titles(bob, roomSpace)).length, 3);
+  // Ann answers in each while Bob is away.
+  await alone(ann);
+  for (const thread of threads) {
+    await forum(ann, { op: "reply", space: roomSpace, thread, text: "more" });
+  }
+  await ann.context({ rooms: [{ id: ROOM, name: "town", members: [ann.me, bob.me] }] });
+  await bob.idle();
+
+  // He opens the newest once her logs are read, and what they show is still to come.
+  bob.work = () => {};
+  const next = () => bob.op("forum", APP_OP_NEXT, Buffer.from(ann.me, "hex"));
+  const view = async (request) => dec(await bob.ui("forum", enc({ space: roomSpace, ...request })));
+  await view({ op: "catchUp" });
+  for (let i = 0; i < 2; i++) await next();
+  await view({ op: "catchUp", thread: threads.at(-1) });
+  while ((await next()).length);
+  for (const thread of threads) assert.equal((await view({ op: "thread", thread })).posts.length, 2);
 });
 
 test("a long thread opens at its start and newest posts, and shows older ones a page at a time", async () => {

@@ -23,8 +23,7 @@ text, and an image it shows, are blobs, fetched when they are shown.
   edit. An edit's time is past that of the one before it, as another device's clock may be
   ahead.
 - A post names its **body** by hash and length. The body is a blob of the space, fetched with
-  the posts and kept for as long as the post is. An **image** is another blob, which the body
-  names, fetched only when it is shown.
+  the posts. An **image** is another blob, which the body names, fetched only when it is shown.
 - **In a circle, only members' posts are taken,** besides this node's own. In a room, every
   author's are.
 
