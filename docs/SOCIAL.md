@@ -11,8 +11,8 @@ seedkernel's.
 which works like any other, nick and all, and lasts as long as the browser keeps its key, but
 nothing restores it anywhere else. For one that can be restored from a recovery phrase, open
 the Persona app: **Create persona** shows a 12-word recovery phrase; write it down, then **I
-wrote them down: use this persona**. Each browser has a key of its own, which it can only take
-by restarting: the view makes a new one, has the phrase sign that it is the persona's first
+wrote them down: use this persona**. That gives the browser a new key, which it can only take
+by restarting: the view makes one, has the phrase sign that it is the persona's first
 device, and asks the shell to restart with it. The shell asks you, keeps the key's seed (never
 the phrase) on the device, and reloads, with what the apps kept. Apps reading names through
 Persona know you by the persona id.
@@ -42,22 +42,26 @@ can write at once. Your posts and circles come from the peers linked. Once they 
 
 **When a browser lost your posts and kept its key,** as after you cleared an app, it asks **Is this
 your latest?** and shows what has come back. You can write nothing until you say yes, as what you
-wrote could contradict what was lost.
+wrote could contradict what was lost. If one is not yours, someone else has that key: press
+**Something here isn't mine** and type the phrase. The browser gets a new key, which can retire the
+old one and cut what it posted.
 
 **To use a persona on several devices,** do not type the phrase on each. On the new one press
 **Add to a persona I have** and paste the persona id, which **Copy persona id** gives on a
-device that has it. The browser restarts with a key of its own and shows a code. Link the two,
+device that has it. The browser keeps its key and shows a code. Link the two,
 in a room, and type the code under **Your devices** on the other, with a name for it. Both then
 write as you, at the same time if you like, and peers see one person. The names are public.
 
 - **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added
   it, or on any beside or above that one, such as your first. It can post no more, and what it
   posted stays, as far as this browser has it. For the first device you need the phrase: press
-  **Use the phrase** on any of the others, tick it as retired, and press **Only change the devices**.
-- **If a thief had it,** press **What it posted** on it after that. It lists what it posted in each
-  app, once you have opened that app, and what it did to your devices. Press **Cut from here** at
-  the first in each that was not you, and **Save what is kept**. That and all after it is gone for
-  everyone who learns of it: devices the thief added are out, and those they retired are in use.
+  **Retire with the phrase** on it, on any of the others, and type the words. **Use it here** puts
+  that browser in its place, which can then retire it.
+- **If a thief had it,** press **What it posted** on it after that, under **Retired devices**. It
+  lists what it posted in each app installed here, and what it did to your devices. Press **Cut
+  this and later** at the first in each that was not you, and **Save what is kept**.
+  That and all after it is gone for everyone who learns of it: devices the thief added are out,
+  and those they retired are in use.
 - **If a post is missing,** link to a peer that has it. It then shows there as **not counted**: press
   **Keep** on it, and save.
 

@@ -94,13 +94,17 @@ const views = {
     const held = (await byThread(ctx, [thread])).get(thread) ?? [], { missing } = gapsIn(held);
     const all = inThread(held), recent = all.slice(-n);
     const shows = [...all.filter((p) => isStart(p) && !recent.includes(p)), ...recent];
+    const devices = new Map();             // author and ref -> what that device is called
+    for (const h of new Set(shows.map((p) => toHex(p.author)))) {
+      for (const k of await store.names.keys(fromHex(h))) devices.set(h + k.ref, k.name);
+    }
     const posts = shows.map((p) => {
       const { text, image } = readBody(p.body);
       return {
         id: toHex(p.id), link: toHex(p.link), author: toHex(p.author), time: p.time, kind: p.kind,
         parent: p.parent.author.some((x) => x) ? toHex(concat([p.parent.author, p.parent.id])) : null,
         text, image: image ? { hash: toHex(image.hash), size: image.size, thumb: image.thumb } : null,
-        edited: !!p.edited, deleted: !!p.deleted,
+        edited: !!p.edited, deleted: !!p.deleted, device: devices.get(toHex(p.author) + p.ref),
       };
     });
     const older = shows.length < all.length || missing > 0;

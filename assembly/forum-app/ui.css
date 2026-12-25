@@ -72,14 +72,14 @@ ul.threads li.thread:has(.thread-thumb) { position: relative; padding-right: 5.2
 .badge.safe { background: #143b26; color: #8fe0b0; }
 .badge.thin { background: #3d3414; color: #f0d27a; }
 .badge.alone { background: #451c1c; color: #f3a3a3; }
-ul.copies-list { list-style: none; margin: 0.4em 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.2em; font-size: 0.88em; }
+ul.copies-list { list-style: none; margin: 0.4em 0 0; padding: 0; display: flex; flex-direction: column; gap: 0.3em; }
 ul.copies-list li { display: flex; align-items: center; gap: 0.4em; }
 .copies-map-wrap { overflow-x: auto; margin: 0.6em 0; }
-table.copies-map { border-collapse: collapse; font-size: 0.85em; }
-.copies-map th, .copies-map td { padding: 0.25em 0.45em; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
+table.copies-map { border-collapse: collapse; }
+.copies-map th, .copies-map td { padding: 0.4em 0.8em; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
 .copies-map th:first-child, .copies-map td:first-child { text-align: left; }
 .copies-map th { font-weight: 500; color: var(--muted); }
 .copies-map tr.alone td:first-child { color: #f3a3a3; }
 .copies-map .live { color: #8fe0b0; }
-.copies-map button { font-size: 0.85em; padding: 0 0.45em; }
+.copies-map button { padding: 0.15em 0.7em; }
 p.fine { font-size: 0.8em; }

@@ -43,8 +43,9 @@ has one member, Ann, and what any of her devices signs is hers.
 
 ## Posts about keys
 
-A post adds a key, or retires one. It is a threadstore post (THREADSTORE.md) in the tree of the
-key that signs it, under the context `persona`, and syncs as any other does.
+A post adds a key, retires one, or renames the one that signs it. It is a threadstore post
+(THREADSTORE.md) in the tree of the key that signs it, under the context `persona`, and syncs as
+any other does.
 
 ```
 add        kind 1
@@ -57,6 +58,9 @@ retire     kind 2
 body       [ref 8][n u16] n × [id of a retire of it that this one comes after 32]
            [m u16] m × [first 32][count u32][top 32]
 first      the hash of the log's first update, its top when it had one
+
+rename     kind 3
+body       the name the device that signs it has from then on, UTF-8, at most 32 characters
 ```
 
 - **A key has to agree,** by signing the request, so nobody can add a key whose holder did not
@@ -85,9 +89,10 @@ device is retired where it was stolen, all is as if there had been no thief.
 
 ## Several devices
 
-**Adding one.** The new device restarts with a new key and shows a code, the first 16 digits of
-the hash of the persona's id and that key. The user types the code on a device that has the
-persona, which asks the peers linked for their requests and adds the one whose key gives that code.
+**Adding one.** The new device keeps its key and shows a code, the first 16 digits of the hash of
+the persona's id and that key. The user types the code on a device that has the persona, which
+asks the peers linked for their requests and adds the one whose key gives that code. The key is
+then no persona of its own any more, for good: to leave, the device takes a new one.
 Each device writes its own trees, so two that write at once make no fork.
 
 **Retiring one.** Say Ann retires her phone on her laptop. The laptop signs that, with its own key.
@@ -225,7 +230,8 @@ some disks for a while. Nothing a node key signs can shorten that, as a thief co
 ## The profile
 
 A persona has a **nick and a small picture**, which people and apps know it by. The shell asks
-the bundle's `names` service, so a nick is the same in every app on every node that holds it.
+the bundle's `names` service, so a nick is the same in every app on every node that holds it. It
+gives each device's name with it, as in `ann (laptop)`.
 
 It is a post of kind 0 beside those about keys, by any of the persona's devices. Its body is a
 blob: `[nick length u8][nick, UTF-8][picture, a JPEG or nothing]`, the nick at most 32 characters
@@ -275,7 +281,7 @@ and node keys and pictures as bytes. No call can change which keys count.
 | `self()` | what this node signs as: `id`, `ref` and `key`, or null |
 | `idOf(peer key)` | the persona that has this key in use, or null. For a peer on a live link |
 | `keyOf(id, ref?)` | the key `ref` names, also a retired one, to check what it signed; by default one in use |
-| `keys(id)` | every key the persona has had, with its `ref` and whether it is in use |
+| `keys(id)` | every key the persona has had, with its `ref`, its device's name and whether it is in use |
 | `admit(id, ref)` | whether to take something new that key signed: true if it is in use. Null if the key is not known here |
 | `ends(groups)` | for each `[id, refs]`, by ref how far the logs of that key count: null for one in use, and else what its last retire names. Nothing for a ref that is not one of the id's |
 | `fetch(id?, peer)` | fetches a persona's keys from a linked peer, or with no id the peer's own |

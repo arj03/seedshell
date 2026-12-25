@@ -48,9 +48,12 @@ const rootOf = async (fill) => await P.root(await phraseOf(fill), ROUNDS);
 const setProfile = async (n, nick, picture = null) =>
   fromJson(await n.ui("persona", toJson({ op: "profile", nick, picture })));
 /** What the shell asks for the context's nicks: `{ [key]: nick }`. */
-const names = async (n) => fromJson(await n.op("persona", "names"));
+const names = async (n) => {
+  const { version, ...nicks } = fromJson(await n.op("persona", "names"));
+  return nicks;
+};
 const named = (n, of, nick) =>
-  until(async () => (await names(n))[of.me] === nick, 8000, `${n.name} to name ${of.name} ${nick}`);
+  until(async () => (await names(n))[of.me]?.replace(/ \(.*/, "") === nick, 8000, `${n.name} to name ${of.name} ${nick}`);
 /** A picture as the view makes one: JPEG bytes. */
 const JPEG = cat([0xff, 0xd8, 0xff, 0xe0], Buffer.alloc(200, 7));
 
@@ -159,6 +162,44 @@ test("a device that lost its store is the same device, by the note it boots with
   assert.equal(await idOf(other, again.key), hex(boot.id));
 });
 
+test("a browser becomes a device with the key it has, and is one still once it lost its store", async () => {
+  const laptop = await nodeOf("laptop", await bootFrom(await rootOf(37))), { id } = laptop.boot;
+  const { identity } = deviceOf(id), phone = await nodeOf("phone", { identity });
+  const bob = await nodeOf("bob");
+  await setProfile(laptop, "ann");
+  await setProfile(phone, "old");
+  const part = await link(laptop, phone);
+  await laptop.context();
+  await meet(phone, bob);
+  for (const n of [laptop, bob]) await named(n, phone, "old");
+  const join = async (to) => (await act(phone, { op: "join", id: to })).state;
+  assert.deepEqual([await join(hex(id)), await join(null), await join(hex(id))], ["asking", "own", "asking"]);
+  const reloaded = await nodeOf("reloaded", { identity, from: phone });
+  assert.equal(reloaded.booted.state, "asking", "a reload does not forget it");
+  await add(laptop, phone, "phone");
+  await added(phone);
+  for (const n of [laptop, bob]) {
+    await knows(n, phone, id, "the phone is ann's");
+    await named(n, phone, "ann");
+  }
+  await act(phone, { op: "rename", name: "old phone" });
+  await until(async () => (await device(laptop, "old phone"))?.key === phone.me, 8000, "its new name");
+  assert.equal((await names(laptop))[phone.me], "ann (old phone)");
+
+  // What the user said of the browser's own persona is no word on ann's.
+  await part();
+  const lost = await nodeOf("lost", { identity });
+  await lost.context({ lost: 1 });
+  await confirm(lost);
+  assert.deepEqual([(await status(lost)).state, (await status(lost)).held], ["own", false]);
+  await link(laptop, lost);
+  await lost.context({ lost: 1 });
+  await added(lost);
+  assert.equal((await status(lost)).held, true, "it may have posted as ann before");
+  const says = async () => (await status(lost)).found.flatMap((f) => f.versions[0].posts.map((p) => p.text));
+  await until(async () => (await says()).join() === "took the name old phone", 8000, "what it posted, with its text");
+});
+
 test("a persona's nick and picture: kept by peers, and an attacker's is gone with their device", async () => {
   const root = await rootOf(7);
   const a = await nodeOf("a", await bootFrom(root)), b = await nodeOf("b"), id = hex(a.boot.id);
@@ -167,7 +208,7 @@ test("a persona's nick and picture: kept by peers, and an attacker's is gone wit
   // Set in the view, the profile names this node at once, for the shell's context.
   const s = await setProfile(a, "  ann ", JPEG);
   assert.deepEqual([s.ok, s.profile.nick, s.profile.picture], [true, "ann", JPEG]);
-  assert.deepEqual(await names(a), { [a.me]: "ann" });
+  assert.deepEqual(await names(a), { [a.me]: "ann (laptop)" });
   await named(b, a, "ann");
   const { nick, picture, hash } = (await ask(b, { op: "profiles", ids: [id] }))[id];
   assert.deepEqual([nick, picture, hash.length], ["ann", JPEG, 64],
@@ -266,7 +307,7 @@ test("a persona's other device: added by the code it shows, it writes as the per
   await knows(bob, phone, id, "bob hears of the phone");
   await added(phone);
   assert.deepEqual((await status(phone)).found, [], "with nothing to confirm");
-  assert.deepEqual(await names(bob), { [laptop.me]: "ann", [phone.me]: "ann" });
+  assert.deepEqual(await names(bob), { [laptop.me]: "ann (laptop)", [phone.me]: "ann (phone)" });
   for (const other of [first, ref]) {
     await assert.rejects(act(phone, { op: "retire", ref: other }), /only a device above it/);
   }
@@ -320,7 +361,7 @@ test("a retired device: what it posted counts for everyone, and nothing it signs
   await named(eve, laptop, "ann");
   for (const n of [laptop, bob, eve]) {
     await ask(n, { op: "fetch", id: hex(id), peer: phone.me });
-    assert.equal((await names(n))[laptop.me], "ann", n.name);
+    assert.equal((await names(n))[laptop.me], "ann (laptop)", n.name);
   }
 });
 
@@ -346,7 +387,7 @@ test("a stolen device: retired where it was stolen, and what it did since is und
   // Retired as it is, it adds nothing more. Retired from the thief's nick on, that is undone.
   const ref = await retire(laptop, "phone");
   await knows(bob, phone, null, "the stolen key is nobody");
-  assert.equal((await names(bob))[theirs.me], "mallory");
+  assert.equal((await names(bob))[theirs.me], "mallory (theirs)");
   const [{ versions: [{ posts }] }] = (await status(laptop)).found;
   assert.deepEqual(posts.map((p) => p.text),
     ["nick: ann", "added watch", "nick: mallory", "retired watch", "added theirs"]);

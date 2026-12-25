@@ -74,19 +74,21 @@ export const APP_OP_BOOT = "boot";
 export const NAMES_SERVICE = "names";
 export const APP_OP_NAMES = "names";
 
-/** The longest nick the context carries; a longer one is cut. */
-export const MAX_NICK = 32;
+/** The longest nick the context carries, with a device's name; a longer one is cut. */
+export const MAX_NICK = 80;
 /** The most nicks the context carries. */
 export const MAX_NICKS = 4096;
 
 /** A names app's answer (`APP_OP_NAMES`) as `{ nick, nicks }` for the context: this node's
- *  own nick ("" for none), and the others' by key hex. Anything malformed is left out. */
+ *  own nick ("" for none), and the others' by key hex; and its `version`, a number it moves
+ *  when what it knows of keys does, and as it starts. Anything malformed is left out. */
 export function readNames(bytes, me) {
     let said = null;
     try { said = fromJson(bytes); } catch {}
     const nicks = new Map();
     let nick = "";
-    if (typeof said !== "object" || said === null || Array.isArray(said)) return { nick, nicks };
+    if (typeof said !== "object" || said === null || Array.isArray(said)) return { nick, nicks, version: 0 };
+    const version = Number.isSafeInteger(said.version) ? said.version : 0;
     for (const [key, value] of Object.entries(said)) {
         if (!/^[0-9a-f]{64}$/.test(key) || typeof value !== "string") continue;
         const called = value.trim().slice(0, MAX_NICK);
@@ -94,7 +96,7 @@ export function readNames(bytes, me) {
         if (key === me) nick = called;
         else if (nicks.size < MAX_NICKS) nicks.set(key, called);
     }
-    return { nick, nicks };
+    return { nick, nicks, version };
 }
 
 /** A view may have the node's key come from a seed of its own (an app's `boot` message): the
@@ -211,15 +213,16 @@ export function admitGate(pins, consents, hash) {
 /** The context as the `ctx` op carries it, with all keys and ids in lowercase hex:
  *
  *    { type: "context", api, me, nick, rooms: [{ id, name, members: [key] }], linked: [key],
- *      contacts: [key], nicks: { [key]: nick }, lost }
+ *      contacts: [key], nicks: { [key]: nick }, namesVersion, lost }
  *
  *  Its `type` is what a view tells a render by (view-lib/app.js).
  *  Nicks are what the names app says (`NAMES_SERVICE`), empty without one; the key is what
- *  the channel authenticated. `lost` is when an app that signs with this node's key last lost
+ *  the channel authenticated. `namesVersion` is that app's `version` (`readNames`), so every
+ *  app is told again once it moves. `lost` is when an app that signs with this node's key last lost
  *  what it kept here, in ms, or 0.
  *  Everything is sorted so the same context always gives the same string, which lets the
  *  shell detect changes by comparing strings. Contact secrets are never included. */
-export function contextJson({ me, nick, rooms, linked, contacts, nicks, lost = 0 }) {
+export function contextJson({ me, nick, rooms, linked, contacts, nicks, namesVersion = 0, lost = 0 }) {
     const sorted = (keys) => [...keys].sort();
     return JSON.stringify({
         type: "context", api: APP_API, me, nick,
@@ -227,6 +230,7 @@ export function contextJson({ me, nick, rooms, linked, contacts, nicks, lost = 0
         linked: sorted(linked),
         contacts: sorted(contacts),
         nicks: Object.fromEntries([...nicks].sort(([a], [b]) => (a < b ? -1 : 1))),
+        namesVersion,
         lost,
     });
 }

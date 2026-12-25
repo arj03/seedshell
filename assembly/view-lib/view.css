@@ -44,7 +44,7 @@ header h1 { font-size: 1em; margin: 0; font-weight: 600; }
 header .who { color: var(--muted); font-size: 0.85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 main { flex: 1; min-height: 0; overflow: auto; padding: 0.8em; display: flex; flex-direction: column; gap: 0.8em; }
 section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 0.7em 0.8em; }
-section h2 { font-size: 0.95em; margin: 0 0 0.5em; display: flex; align-items: center; gap: 0.5em; flex-wrap: wrap; }
+section h2 { font-size: 1.25em; margin: 0 0 0.5em; display: flex; align-items: center; gap: 0.5em; flex-wrap: wrap; }
 .muted { color: var(--muted); }
 .me { color: var(--me); }
 .peer { color: var(--peer); }
@@ -65,7 +65,9 @@ button { cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--me); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.small { font-size: 0.8em; padding: 0.1em 0.5em; }
-#notice { min-height: 1.4em; font-size: 0.85em; }
+#notice { flex: none; min-height: 1.4em; }
+/* What went wrong is in view, however long the page. */
+#notice:not(:empty) { position: sticky; bottom: 0; padding: 0.5em 0.8em; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; }
 .empty { color: var(--muted); font-style: italic; }
 code.code { word-break: break-all; user-select: all; color: var(--text); }
 .avatar-sm { width: 1.4em; height: 1.4em; border-radius: 50%; object-fit: cover; vertical-align: middle; margin-right: 0.3em; }

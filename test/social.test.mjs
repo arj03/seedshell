@@ -54,7 +54,7 @@ async function sees(n, id, thread) {
   const space = "02" + id, circle = await circleOf(n, id);
   for (const peer of n.linked) await forum(n, { op: "catchUp", space, thread, peer }).catch(() => {});
   const names = fromJson(await n.op("persona", "names"));
-  const nicks = circle.members.flatMap((m) => m.keys.map((k) => names[k] ?? "?")).sort();
+  const nicks = circle.members.flatMap((m) => m.keys.map((k) => (names[k] ?? "?").replace(/ \(.*/, ""))).sort();
   const { posts } = await forum(n, { op: "thread", space, thread });
   return JSON.stringify([nicks, posts.map((p) => p.text)]);
 }
@@ -121,6 +121,24 @@ test("a stolen device: one retire settles persona, circles and forum, for newcom
   for (const n of [cat, bob, fresh]) {
     await until(async () => (await sees(n, id, thread)) === three, 8000, `${n.name} sees the same as all`);
   }
+});
+
+test("a browser linked before it is made a device has the persona's circles and threads then", async () => {
+  const boot = await bootFrom(await P.root(await P.newPhrase(new Uint8Array(16).fill(43)), 1000));
+  const [laptop, phone] = [await person("laptop", boot), await person("phone")];
+  await meet(laptop, phone);
+  await nick(laptop, "ann");
+  const { id } = (await circles(laptop, { op: "create", name: "club" })).circles[0], space = "02" + id;
+  const { thread } = await forum(laptop, { op: "start", space, title: "Hello", text: "All" });
+  const { code } = await act(phone, { op: "join", id: Buffer.from(boot.id).toString("hex") });
+  await act(laptop, { op: "add", code, name: "phone" });
+  await until(async () => (await act(phone, { op: "status" })).state === "current", 8000, "it is added");
+  await phone.context();
+  await until(async () => (await circleOf(phone, id))?.in, 8000, "it is in the circle");
+  const { posts } = await forum(phone, { op: "thread", space, thread });
+  assert.deepEqual(posts.map((p) => [p.text, p.device]), [["Hello\nAll", "laptop"]]);
+  const kept = await forum(laptop, { op: "copies", space });
+  assert.deepEqual([kept.device, kept.holders.map((h) => h.device)], ["laptop", ["phone"]]);
 });
 
 test("a phone lets someone in as it is retired, unheard by some: in the end all see the same", async () => {

@@ -777,8 +777,9 @@ guest.defer = true;
 /** Peers newly linked: hand them this node's waiting knocks, take the circles they say this
  *  node is in and it does not know, catch up on every circle from them, do persona's part, and
  *  ask them for the knocks they hold. A key no peer knew is asked again, of them too. */
-async function catchUp(met) {
+async function catchUp(peers) {
   await loadIndex();
+  const met = await store.names.meets(peers);
   if (met.length === 0) return await getBack([], linked());
   asking.clear();
   await knockAt(met);

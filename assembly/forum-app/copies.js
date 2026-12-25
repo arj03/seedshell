@@ -57,9 +57,13 @@ async function askHolders(ctx) {
   return live;
 }
 
+/** What the device of persona `id` with the peer key `peer`, in hex, is called, if anything. */
+const deviceOf = async (id, peer) =>
+  (await store.names.keys(id)).find((k) => toHex(k.key.subarray(0, ED)) === peer)?.name;
+
 /** Where the space's posts are kept: for each author, how many posts of theirs are known of
  *  and how many are here; and for each member that answered, as of when, whose posts it keeps
- *  and whether it has the newest known of. */
+ *  and whether it has the newest known of. `device` is what this one, and each, is called. */
 async function copiesOf(ctx) {
   const me = (await store.names.self()).id, live = await askHolders(ctx), members = await membersOf(ctx);
   const inCircle = ctx[0] === CIRCLE ? new Set(members.map((m) => toHex(m.id))) : null;
@@ -69,7 +73,7 @@ async function copiesOf(ctx) {
     const peer = k.slice(k.lastIndexOf(".") + 1), receipt = fromJson(await fs.get(k));
     const id = await store.names.idOf(fromHex(peer)).catch(() => null);
     if (now - receipt.at > RECEIPT_AGE || (inCircle && id && !inCircle.has(toHex(id))) || !Array.isArray(receipt.lanes)) await fs.delete(k);
-    else receipts.push({ peer, id, ...receipt });
+    else receipts.push({ peer, id, device: id && (await deviceOf(id, peer)), ...receipt });
   }
   // How far each lane goes, as far as this node knows: its own copy, the count the logs held
   // show, and what the members said they hold.
@@ -82,14 +86,14 @@ async function copiesOf(ctx) {
     const count = sum(known.get(id)), held = sum(here.get(id));
     authors.push({ id, count, held, here: !held ? null : held < count ? "part" : "whole", kept: await keepsWhole(ctx, fromHex(id)) });
   }
-  const holders = receipts.map(({ peer, id, at, lanes, proved }) => {
+  const holders = receipts.map(({ peer, id, device, at, lanes, proved }) => {
     const trees = {};
     for (const [author, theirs] of byAuthor(lanes)) {
       const all = [...known.get(author).values()];
       if (!all.every((l) => theirs.get(laneKey(l))?.start === 0)) continue;
       trees[author] = all.every((l) => theirs.get(laneKey(l)).end >= l.end) ? "current" : "older";
     }
-    return { peer, id: id ? toHex(id) : null, live: live.has(peer), at, proved, trees };
+    return { peer, id: id ? toHex(id) : null, device, live: live.has(peer), at, proved, trees };
   });
-  return { me: toHex(me), authors, holders };
+  return { me: toHex(me), device: await deviceOf(me, context.me), authors, holders };
 }

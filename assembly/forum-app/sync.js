@@ -261,7 +261,8 @@ async function getBack(peers = [], all = peers) {
 
 /** Peers newly linked: do persona's part, and catch up on the spaces shared with them, the
  *  circles they just gave back among them. */
-guest.context = async (_, peers) => {
+guest.context = async (_, met) => {
+  const peers = await store.names.meets(met);
   await getBack(peers, linked());
   if (peers.length === 0) return;
   const keeps = await keeping();

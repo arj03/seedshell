@@ -5,16 +5,17 @@
 // a device by restarting with a new random key (`app.boot`) on what it keeps, with a note for the
 // guest: the persona's id. The shell hands it the note after every boot.
 //
-// A browser becomes a device with no phrase too: it restarts the same way and shows a code, which
-// the user types on a device the persona has.
+// A browser becomes a device with no phrase too, with the key it has: it shows a code, which the
+// user types on a device the persona has.
 //
 // It is also where the persona's profile is set: a nick, and a small picture, cut here to a
 // square JPEG of at most PICTURE_BYTES, which the guest signs with this node's key.
 //
 //   call    { op: "status" } | { op: "find", id } | { op: "profile", nick, picture } |
-//           { op: "confirm" }, the posts shown are the latest | { op: "add", code, name } and
-//           { op: "retire", ref, cuts }, the devices below this one, with where some logs of a
-//           retired one are cut | { op: "draft", ... } and { op: "say", ... }, what the phrase signs
+//           { op: "confirm" }, the posts shown are the latest | { op: "join", id }, ask to be one
+//           of that persona's devices, or with null no more | { op: "rename", name }, this device |
+//           { op: "add", code, name } and { op: "retire", ref, cuts }, the devices below this one,
+//           with where some logs of a retired one are cut | { op: "draft", ... } and { op: "say", ... }, what the phrase signs
 //   render  { type: "status" }, after a boot; { type: "changed" }, something taken from a peer
 /** A persona id as this view shows it: its first 16 digits. */
 const long = (h) => (h ? short(h, 16) + "…" : "?");
@@ -37,8 +38,8 @@ const PROFILE_NOTE = "What peers and every app call you. Your persona's key sign
 
 let status = null;
 /** The phrase being shown or typed, once derived: { words, seed, top, id, created }, `seed` and
- * `top` the top key's; and of a persona found, `found`, and which of its devices the user
- * `says` are retired, by its key's ref. */
+ * `top` the top key's; and of a persona found, `found`, which of its devices the user `says` are
+ * retired, by its key's ref, and the ref of the one to take the place of, `over`, if named. */
 let chosen = null;
 /** The refs of the device the user is about to retire, and of the retired one whose posts show.
  * */
@@ -56,7 +57,7 @@ function draw() {
   const s = status ?? { state: "own" };
   $("who").textContent = s.id ? `persona ${long(s.id)}` : "no persona";
   const [title, detail] = STATES[s.state] ?? [null, s.state];
-  $("kind").textContent = title ?? `Persona ${long(s.id)}`;
+  $("kind").textContent = title ?? `Persona ${s.id}`;
   $("standing").textContent = detail;
   $("code").textContent = s.state === "asking" ? s.code.replace(/.{4}(?=.)/g, "$& ") : "";
   // Creating or restoring a persona, or joining one, is a screen of its own.
@@ -67,6 +68,7 @@ function draw() {
   show("create-pane", !!chosen?.created);
   show("restore-pane", restoring);
   show("join-pane", !!chosen?.joining);
+  show("copies", s.state === "current" && !chosen);
   show("new-key", s.state === "retired" || s.state === "current");
   if (restoring) drawFound();
   drawLatest(s);
@@ -83,7 +85,7 @@ const timeText = (ms) => new Date(ms).toLocaleString();
  * sets its time. From each on a retired device's can be cut, with all after it. */
 function cutRows(f, v) {
   const keeps = kept.get(f.log)?.count ?? f.count;
-  const older = el("button", { className: "small" }, "Show older");
+  const older = el("button", {}, "Show older");
   older.addEventListener("click", () => run(async () => {
     shows *= 2;
     await refresh();
@@ -92,7 +94,7 @@ function cutRows(f, v) {
     const says = `${p.text ?? "a post whose text is not here"} · ${timeText(p.time)} `;
     if (f.own || !p.before) return el("li", {}, says);
     const gone = p.count > keeps, title = "This and all it signed after it goes, for everyone";
-    const button = el("button", { className: "small", title }, gone ? "Keep" : "Cut from here");
+    const button = el("button", { title }, gone ? "Keep" : "Cut this and later");
     button.addEventListener("click", () => {
       const from = gone ? v.posts.find((q) => q.count > p.count) : p;
       const all = { count: v.end, top: v.top };
@@ -104,18 +106,32 @@ function cutRows(f, v) {
   return v.older ? [...rows, el("li", {}, older)] : rows;
 }
 
-/** The persona's devices, and on one that is above others what changes those. */
+/** The persona's devices, those retired apart, and on one that is above others what changes those. */
 function drawDevices(s) {
   const { devices = [], found = [] } = s, mine = devices.find((d) => d.ref === s.ref);
   $("devices").hidden = !!chosen || !s.self || !s.id;
   $("devices-add").hidden = s.held;
-  $("devices-list").replaceChildren(...devices.flatMap((d) => {
-    const says = [d.name, short(d.key), d.key === me && "this one", d.retired && "retired",
+  const rows = (d) => {
+    const says = [d.name, short(d.key), d.key === me && "this one",
       !d.retired && mine?.over === d.ref && "this browser is in its place"];
     const row = el("li", {}, says.filter(Boolean).join(" · "), " ");
+    if (d === mine && !s.held) {
+      const rename = el("button", {}, "Rename");
+      rename.addEventListener("click", () => {
+        $("rename").hidden = false;
+        $("new-name").value = d.name;
+        $("new-name").focus();
+      });
+      row.append(rename);
+    }
+    if (d !== mine && !d.below && !d.retired) {
+      const phrase = el("button", {}, "Retire with the phrase");
+      phrase.addEventListener("click", () => usePhrase(d.ref));
+      row.append(phrase);
+    }
     const logs = found.filter((f) => f.ref === d.ref), sure = retiring === d.ref;
     if (!d.below || s.held || (d.retired && !logs.length)) return [row];
-    const button = el("button", { className: "small" },
+    const button = el("button", {},
       d.retired ? "What it posted" : sure ? "Sure? Retire" : "Retire");
     button.addEventListener("click", () => run(async () => {
       if (d.retired) opened = opened === d.ref ? null : d.ref;
@@ -126,15 +142,26 @@ function drawDevices(s) {
     row.append(button);
     if (opened !== d.ref) return [row];
     const cuts = Object.fromEntries([...kept].filter(([log]) => logs.some((f) => f.log === log)));
-    const save = el("button", { className: "small primary", id: "cut-save" }, "Save what is kept");
+    const save = el("button", { className: "primary", id: "cut-save" }, "Save what is kept");
     save.addEventListener("click", () => run(async () => {
       await change({ op: "retire", ref: d.ref, cuts });
       kept.clear();
       draw();
     }));
     return [row, ...foundRows(logs), ...(Object.keys(cuts).length ? [el("li", {}, save)] : [])];
-  }));
+  };
+  const retired = devices.filter((d) => d.retired);
+  $("retired").hidden = $("devices").hidden || !retired.length;
+  $("devices-list").replaceChildren(...devices.filter((d) => !d.retired).flatMap(rows));
+  $("retired-list").replaceChildren(...retired.flatMap(rows));
 }
+$("rename").addEventListener("submit", (e) => {
+  e.preventDefault();
+  run(async () => {
+    await change({ op: "rename", name: $("new-name").value });
+    $("rename").hidden = true;
+  });
+});
 /** Change the devices, and draw where that leaves them. */
 async function change(request) {
   status = await ask({ shows, ...request });
@@ -160,7 +187,7 @@ const foundRows = (found) => found.flatMap((f) => f.versions.flatMap((v, i) => {
   const name = `${APP_NAMES[f.app] ?? f.app}${which} · ${versionText(f, v)} `;
   const head = el("li", { className: "latest-app" }, name);
   if (!i) return [head, ...cutRows(f, v)];
-  const button = el("button", { className: "small" }, "Take this one instead");
+  const button = el("button", {}, "Take this one instead");
   button.addEventListener("click", () => {
     kept.set(f.log, { count: v.end, top: v.top });
     draw();
@@ -192,8 +219,9 @@ function drawFound() {
       : `Found persona ${long(chosen.id)}. Its devices:`;
   $("found-use").hidden = f.closed;
   // One the phrase itself added is what this browser most likely takes the place of.
-  const place = $("found-place"), first = f.devices.findLast((d) => d.first && !d.retired)?.ref;
-  const was = chosen.placed ? place.value : first ?? "";
+  const place = $("found-place"), first = f.devices.findLast((d) => d.first && !d.retired);
+  const named = f.devices.find((d) => d.ref === chosen.over) ?? first;
+  const was = chosen.placed ? place.value : named?.ref ?? "";
   place.replaceChildren(el("option", { value: "" }, "a new device"), ...f.devices.map((d) =>
     el("option", { value: d.ref }, `in place of ${d.name} ${short(d.key)}`)));
   place.value = was;
@@ -231,17 +259,16 @@ function drawProfile(s) {
 async function refresh() {
   status = await ask({ op: "status", shows });
   draw();
-  if (status.self && !copiesAsked) { copiesAsked = true; await showCopies(); }
+  if (status.state === "current" && !copiesAsked) { copiesAsked = true; await showCopies(); }
 }
 
 // ── who keeps this persona ──────────────────────────────────────────────────────────────
 let copiesAsked = false;
 async function showCopies() {
   const { holders } = await ask({ op: "copies" });
-  $("copies").hidden = !holders;
   if (!holders) return;
   const current = holders.filter((h) => h.keys === "current");
-  const since = (h) => (h.live ? "linked now" : `as of ${new Date(h.at * 1000).toLocaleString()}`);
+  const since = (h) => (h.live ? "linked now" : `as of ${timeText(h.at * 1000)}`);
   $("copies-text").textContent = current.length
     ? `${current.length} peer${current.length === 1 ? " keeps" : "s keep"} your persona as it is.`
     : "No peer has your persona as it is: link to someone, and it is theirs to keep too.";
@@ -260,7 +287,7 @@ async function derive(words, created) {
   notice("Deriving from the phrase…");
   const root = await PersonaPhrase.root(normal);
   const { seed, top, id } = await PersonaPhrase.topOf(root, app.keysOf);
-  chosen = { words: normal, seed, top, created, id: toHex(id), says: {} };
+  chosen = { words: normal, seed, top, created, id: toHex(id), says: {}, over: chosen?.over };
   notice(`This phrase makes persona ${long(chosen.id)}.`);
   return chosen;
 }
@@ -294,28 +321,30 @@ $("create").addEventListener("click", () => run(async () => {
   await derive(words, true);
   draw();
 }));
-for (const id of ["restore", "move-on"]) {
-  $(id).addEventListener("click", () => {
-    chosen = { created: false };
-    notice("");
-    draw();
-  });
+/** The screen to type a phrase on, to take the place of the device whose ref is `over`, if named. */
+function usePhrase(over = null) {
+  chosen = { created: false, over };
+  notice("");
+  draw();
 }
+for (const id of ["restore", "move-on"]) $(id).addEventListener("click", () => usePhrase());
+$("not-mine").addEventListener("click", () => usePhrase(status.ref));
 const cancel = () => { chosen = null; $("words").value = ""; $("phrase").textContent = ""; notice(""); draw(); };
 for (const id of ["cancel", "cancel-restore", "cancel-join"]) {
   $(id).addEventListener("click", cancel);
 }
 
-/** Ask the shell to restart the browser with a new key, as a device of persona `id`. */
-function startDevice(id) {
-  if (!/^[0-9a-f]{64}$/.test(id)) throw new Error("A persona id is 64 hex digits.");
-  app.boot(crypto.getRandomValues(new Uint8Array(32)), fromHex(id), true);
-  notice("The shell asks you to confirm, then the browser restarts and shows a code.");
-}
+/** Ask the shell to restart the browser with a new key, on what it keeps, with `note`. */
+const newKey = (note) => app.boot(crypto.getRandomValues(new Uint8Array(32)), note, true);
 $("join").addEventListener("click", () => { chosen = { joining: true }; notice(""); draw(); });
-$("join-use").addEventListener("click", () =>
-  run(async () => startDevice($("join-id").value.trim().toLowerCase())));
-$("new-key").addEventListener("click", () => run(async () => startDevice(status.id)));
+$("join-use").addEventListener("click", () => run(async () => {
+  status = await ask({ op: "join", id: $("join-id").value.trim().toLowerCase() });
+  cancel();
+}));
+$("new-key").addEventListener("click", () => {
+  newKey(fromHex(status.id));
+  notice("The shell asks you to confirm, then the browser restarts and shows a code.");
+});
 $("device-add").addEventListener("click", () => run(async () => {
   const code = $("device-code").value, name = $("device-name").value;
   await change({ op: "add", code, name });
@@ -358,10 +387,12 @@ $("found-start").addEventListener("click", () =>
   run(() => start($("found-name").value, $("found-place").value || null)));
 $("found-place").addEventListener("change", draw);
 $("copy").addEventListener("click", () => copyText(status.id));
-$("forget").addEventListener("click", () => {
-  app.boot(null);
-  notice("The shell asks you to restart the browser as its own key.");
-});
+// A key the persona added stays its device's, so without the persona the browser needs another.
+$("forget").addEventListener("click", () => run(async () => {
+  if (status.state === "asking") return await change({ op: "join", id: null });
+  newKey(new Uint8Array(1));
+  notice("The shell asks you to confirm, then the browser restarts with a new key.");
+}));
 
 $("nick").addEventListener("input", () => { draft.nick = $("nick").value; });
 $("nick").addEventListener("keydown", (e) => { if (e.key === "Enter") $("save").click(); });

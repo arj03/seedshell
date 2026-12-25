@@ -594,6 +594,7 @@ const appRows = (tab) => page(tab, text("app-list"));
 const openApp = (tab, name) => page(tab, `[...document.querySelectorAll("#app-list .app-row")]
   .find((li) => li.querySelector(".app-row-name").textContent === ${JSON.stringify(name)}).querySelector("button.primary").click()`);
 const spaceNames = (tab) => forum(tab, "[...document.getElementById('space').options].map((o) => o.textContent).join(' | ')");
+const spaceShown = (tab) => forum(tab, "document.getElementById('space').selectedOptions[0]?.textContent");
 const pickSpace = (tab, name) => forum(tab, `(() => { const s = document.getElementById('space');
   s.value = [...s.options].find((o) => o.textContent === ${JSON.stringify(name)}).value; s.dispatchEvent(new Event('change')); })()`);
 const threadTitles = (tab) => forum(tab, "[...document.querySelectorAll('#threads .title')].map((e) => e.textContent).join(' | ')");
@@ -1247,7 +1248,7 @@ try {
   await persona(D, click("create"));
   await waitFor("D: a new persona shows its 12 words", async () => (await persona(D, text("phrase"))).split(" ").length === 12);
   await waitFor("D: and, once derived, the persona they make", async () => /makes persona [0-9a-f]{16}/.test(await persona(D, text("notice"))));
-  check(await persona(D, "!document.getElementById('create-pane').hidden && document.getElementById('me').hidden"),
+  check(await persona(D, `${shown("create-pane")} && !(${shown("me")}) && !(${shown("copies")})`),
     "D: making a persona is a screen of its own");
   const phrase = await persona(D, text("phrase"));
   // A switch the shell does not make is never silent: asked for with no click, it is refused,
@@ -1281,7 +1282,7 @@ try {
   await waitFor("D: the forum names this node by its persona's nick and picture", async () =>
     (await forum(D, text("who"))) === "you are ann" && (await forum(D, "!!document.querySelector('#who img')")));
   check(/^you are [0-9a-f]{8} · no nick/.test(await forum(E, text("who"))), "E: and a browser with no nick by the start of its id, saying where one comes from");
-  await waitFor("E: the shell names D by its persona's nick, from E's Persona app", async () => (await page(E, text("room-list"))).includes("ann"));
+  await waitFor("E: the shell names D by its persona's nick, from E's Persona app", async () => (await page(E, text("room-list"))).includes("ann ("));
 
   // 33. a thread in the room, read and answered in the other tab
   await startThread(D, "Hello forum", "Anyone here?");
@@ -1371,11 +1372,17 @@ try {
   await openThread(D, "Hello forum");
   await waitFor("D: with D's post, E's edited answer and the one E deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
   //     As D's posts were lost here, no app signs until D says what came back is the latest
-  await waitFor("D: is asked whether that is the latest, and says so", async () => {
-    if (!(await persona(D, shown("latest")))) return false;
-    await persona(D, click("confirm"));
-    return true;
-  }, 30000);
+  const asksOf = async () => persona(D, `${shown("latest")} && ${text("latest-list")}`);
+  await waitFor("D: is asked whether that is the latest", async () => /Forum/.test(await asksOf()), 30000);
+  //     Persona is dropped again, and starts knowing nothing of what the others found: they say so
+  //     again, and its view, left in front, shows it, with none of them opened
+  await openApp(D, "Persona");
+  const ran = await persona(D, "window.ran = Math.random()");
+  await drop(D, "persona.skb");
+  await waitFor("D: a new Persona is in", async () => (await persona(D, "window.ran")) !== ran, 30000);
+  await waitFor("D: and lists what the forum and circles found, by itself", async () =>
+    /Forum.*Circles|Circles.*Forum/.test(await asksOf()), 30000);
+  await persona(D, click("confirm"));
   await waitFor("D: and is asked no more", async () => persona(D, `!${shown("latest")}`), 30000);
 
   // 37. both clear what circles and forum keep, so neither holds anything the other could give
@@ -1418,20 +1425,20 @@ try {
   await waitFor("E: and has the circle's thread, as D's device still counts", async () =>
     (await threadTitles(E)) === "Circle only", 30000);
   await back(E);
-  const press = (label) => `[...document.querySelectorAll('#devices-list button')]
+  const press = (label) => `[...document.querySelectorAll('#devices button, #retired button')]
     .find((b) => b.textContent === '${label}').click()`;
   await openApp(E, "Persona");
   await persona(E, press("Retire"));
   await persona(E, press("Sure? Retire"));
   await waitFor("E: retires D's device, and may see what it posted", async () =>
-    / · retired .*What it posted/.test(await persona(E, text("devices-list"))), 30000);
+    /What it posted/.test(await persona(E, text("retired-list"))), 30000);
   await openApp(E, "Forum");
   await openApp(E, "Persona");
   await persona(E, press("What it posted"));
   await waitFor("E: the circle's thread is there, by what it says", async () =>
-    /Forum · .*Circle only/.test(await persona(E, text("devices-list"))), 30000);
-  await persona(E, "[...document.querySelectorAll('#devices-list li')].find((l) => l.textContent.includes('Circle only') && l.querySelector('button')).querySelector('button').click()");
-  check(/Circle only.*Keep/.test(await persona(E, "document.querySelector('#devices-list li.gone')?.textContent")), "E: cuts the thread, and may still keep it");
+    /Forum · .*Circle only/.test(await persona(E, text("retired-list"))), 30000);
+  await persona(E, "[...document.querySelectorAll('#retired-list li')].find((l) => l.textContent.includes('Circle only') && l.querySelector('button')).querySelector('button').click()");
+  check(/Circle only.*Keep/.test(await persona(E, "document.querySelector('#retired-list li.gone')?.textContent")), "E: cuts the thread, and may still keep it");
   await persona(E, click("cut-save"));
   await waitFor("E: saved, it asks no more", async () => persona(E, "!document.getElementById('cut-save')"), 30000);
   await openApp(E, "Forum");
@@ -1453,23 +1460,45 @@ try {
   await waitFor("D: its key counts no more, and it may have a new one", async () =>
     persona(D, `${shown("new-key")} && status.state === 'retired'`), 30000);
   await persona(D, click("new-key"), true);
-  await waitFor("D: comes back with a code for a device that counts", async () =>
+  /** Whether `tab`, with the phrase typed, offers to take the place of the device `ref` says. */
+  const offers = (tab, ref) => waitFor(`${tab.name}: with the phrase, offers to take that one's place`, async () =>
+    persona(tab, `${shown("found")} && document.getElementById('found-place').value === (${ref})`), 60000);
+  const typesPhrase = (tab) => persona(tab, `document.getElementById('words').value = '${phrase}'; ${click("find")}`);
+  const showsCode = () => waitFor("D: shows a code for a device that counts", async () =>
     /^([0-9a-f]{4} ){3}[0-9a-f]{4}$/.test(await persona(D, text("code"))), 60000);
-  const asks = await persona(D, text("code"));
-  await waitFor("E: adds it by the code, once the two are linked", async () => {
-    await persona(E, `document.getElementById('device-code').value = '${asks}';
-      document.getElementById('device-name').value = 'laptop'; ${click("device-add")}`);
-    return /laptop · [0-9a-f]{8}/.test(await persona(E, text("devices-list")));
-  }, 60000);
+  const addsD = async (name) => {
+    const asks = await persona(D, text("code"));
+    await waitFor("E: adds it by the code, once the two are linked", async () => {
+      await persona(E, `document.getElementById('device-code').value = '${asks}';
+        document.getElementById('device-name').value = '${name}'; ${click("device-add")}`);
+      return (await persona(E, text("devices-list"))).includes(`${name} · `);
+    }, 60000);
+  };
+  const cannotWrite = async () => /can't write/.test(await forum(D, text("notice")));
+  await showsCode();
+  await openApp(D, "Forum");
+  await waitFor("D: its forum says meanwhile that it can't write", cannotWrite, 30000);
+  await addsD("laptop 2");
   await waitFor("D: is one of the persona's devices, with nothing to confirm", async () =>
     persona(D, `${text("standing")}.startsWith('This browser is one of its devices')
       && !${shown("latest")}`), 30000);
-  await openApp(D, "Forum");
-  await waitFor("D: is in the circle, and has its thread", async () => {
-    if (!(await spaceNames(D)).split(" | ").includes("◯ friends")) { await back(D); return false; }
-    await pickSpace(D, "◯ friends");
-    return (await threadTitles(D)) === "Moved";
-  }, 60000);
+  // D cannot retire E, which added it, but with the phrase
+  await persona(D, press("Retire with the phrase"));
+  await typesPhrase(D);
+  await offers(D, `status.devices.find((d) => !d.below && !d.retired && d.ref !== status.ref).ref`);
+  await persona(D, click("cancel-restore"));
+  // and where some of what a cleared browser gets back is not the user's, so may it itself
+  await persona(D, click("not-mine"));
+  await typesPhrase(D);
+  await offers(D, "status.ref");
+  await persona(D, click("cancel-restore"));
+  await persona(D, `${press("Rename")}; document.getElementById('new-name').value = 'old laptop';
+    document.getElementById('rename').requestSubmit()`);
+  await waitFor("E: has the name D gave itself", async () =>
+    /old laptop · [0-9a-f]{8}/.test(await persona(E, text("devices-list"))), 30000);
+  await waitFor("D: its forum goes to the circle by itself, and has its thread", async () =>
+    (await spaceShown(D)) === "◯ friends" && (await threadTitles(D)) === "Moved", 60000);
+  check(!(await cannotWrite()), "D: and no longer says that it can't write");
   await startThread(D, "Two devices", "Me too.");
   await waitFor("D: and writes there", async () => (await postsShown(D)) === "Me too.", 30000);
   await waitFor("E: has what D wrote, as its own persona's", async () =>
@@ -1482,7 +1511,7 @@ try {
   const found = [{ app: "forum", log: "00", ref, own: false, device: "laptop", count: 1,
     versions: [version("bob", "a"), version("cat", "b")] }];
   const told = { type: "status", state: "current", id: personaId, self: personaId, held: false, devices: [device], found };
-  const list = text("devices-list");
+  const list = text("retired-list");
   await openApp(E, "Persona");
   await waitFor("E: is shown two versions, and takes the other", async () => {
     await page(E, `document.querySelector('.app-frame[title="Persona UI"]').contentWindow
@@ -1505,8 +1534,49 @@ try {
   await waitFor("E: takes a new key, in place of the one it had, which it may retire", async () => {
     const { seed, dir } = await booted();
     return seed !== before.seed && /^[0-9a-f]{64}$/.test(dir)
-      && persona(E, `status?.state === 'current' && ${list}.includes('this browser is in its place')`);
+      && persona(E, `status?.state === 'current' && ${text("devices-list")}.includes('this browser is in its place')`);
   }, 60000);
+  // 40. D stops using the persona, for which it takes a new key, and is added to it again with
+  //     that one: it does not restart, and its forum, left open, goes to the circle by itself
+  await persona(D, click("forget"), true);
+  await waitFor("D: comes back as a persona of its own", async () =>
+    (await persona(D, text("kind"))) === "This browser's own persona", 60000);
+  await openApp(D, "Forum");
+  await waitFor("D: whose forum has the room alone", async () => (await spaceNames(D)) === "#forum", 30000);
+  await page(D, "window.sameRun = true");
+  await persona(D, `${click("join")}; document.getElementById('join-id').value = '${personaId}'; ${click("join-use")}`);
+  await showsCode();
+  await addsD("tablet");
+  await waitFor("D: its forum goes to the circle, and has what was written there", async () =>
+    (await spaceShown(D)) === "◯ friends" && (await threadTitles(D)).includes("Two devices"), 60000);
+  check(!(await cannotWrite()), "D: and does not say that it can't write");
+  await startThread(D, "Third", "With no restart.");
+  await waitFor("D: and writes there", async () => (await postsShown(D)) === "With no restart.", 30000);
+  check(await page(D, "window.sameRun === true"), "D: all without a restart");
+  await waitFor("E: the Network tab says which of its devices that is", async () =>
+    (await page(E, text("room-list"))).includes("(tablet)"), 30000);
+  // 41. D removes its apps and installs them again: a reload leaves its key, and so whose device it
+  //     is, as they were
+  const pill = await page(D, text("identity-pill"));
+  for (const name of ["Forum", "Circles", "Persona"]) {
+    await page(D, `[...document.querySelectorAll('#app-list .app-row')]
+      .find((li) => li.querySelector('.app-row-name').textContent === '${name}')
+      .querySelectorAll('button').forEach((b) => { if (b.textContent === 'Remove') b.click(); })`);
+    await waitFor(`D: ${name} is removed`, async () => !(await appRows(D)).includes(name));
+  }
+  check((await page(D, "localStorage.getItem('shell.seed')")) === null, "D: and the seed Persona gave is gone with it");
+  for (const [file, name] of [["persona.skb", "Persona"], ["circles.skb", "Circles"], ["forum.skb", "Forum"]]) {
+    await drop(D, file);
+    await waitFor(`D: ${name} installs again`, async () => (await appRows(D)).includes(name));
+  }
+  await send("Page.reload", {}, D.sid);
+  await waitFor("D: is the persona's device still, by the key it had", async () =>
+    (await isDevice(D)) && (await persona(D, "status.id")) === personaId && (await page(D, text("identity-pill"))) === pill, 60000);
+  for (const tab of [D, E]) {
+    const said = await page(tab, "[...document.querySelectorAll('#shell-log div')].map((d) => d.textContent)");
+    const most = Math.max(...said.map((l) => said.filter((x) => x === l).length));
+    check(most < 60, `${tab.name}: no app is told of the same over and over`);
+  }
   check(threwIn(D, E).length === 0, "D, E: no page or view threw");
 
 } catch (err) {

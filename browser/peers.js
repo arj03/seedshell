@@ -82,6 +82,8 @@ export class Peers {
     this.wanted = new Map();
     /** Peer nicks: key hex → nick, as the names app gives them. */
     this.nicks = new Map();
+    /** The names app's version, as it gives that with them. */
+    this.namesVersion = 0;
     /** Ask the names app again (`names`). */
     this.rename = oneAtATime(() => this.askNames());
     /** `{ origin, client }` for the current relay, or null. */
@@ -123,6 +125,7 @@ export class Peers {
       linked: this.linked.keys(),
       contacts: this.contacts.keys(),
       nicks: this.nicks,
+      namesVersion: this.namesVersion,
       lost: this.lost,
     });
   }
@@ -245,7 +248,11 @@ export class Peers {
   async askNames() {
     let said;
     try { said = await this.names(); } catch { return; }
-    const { nick, nicks } = said ? readNames(said, this.me) : { nick: "", nicks: new Map() };
+    const { nick, nicks, version } = said ? readNames(said, this.me) : { nick: "", nicks: new Map(), version: 0 };
+    if (version !== this.namesVersion) {
+      this.namesVersion = version;
+      this.changed();
+    }
     const same = nick === this.nick && nicks.size === this.nicks.size
       && [...nicks].every(([key, called]) => this.nicks.get(key) === called);
     if (same) return;

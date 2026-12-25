@@ -585,11 +585,19 @@ const STORE = "apps.v3";
 // directly under its claimed protocols, and other apps' calls under its claimed services,
 // never through the shell.
 
-/** Call op `op` on `rec`'s guest. What an app that serves names heard may change a nick. */
+/** Call op `op` on `rec`'s guest. What an app that serves names heard may change a nick, and
+ *  another may have told that one something. */
 async function invokeApp(rec, op, bytes) {
   const call = rec.guest.invoke(writeOp(op, bytes));
   if (servesNames(rec)) void call.then(() => peers.heard(), () => peers.rename());
+  else void call.then(namesPageReads, () => {});
   return await call;
+}
+/** Have the names app's view, if it is the one in front, read again what it shows, by the last
+ *  context: any other reads it as it is shown. */
+function namesPageReads() {
+  const rec = installedApps.get(activeAppKey);
+  if (rec?.context && servesNames(rec)) deliverRender(rec, rec.context, { isContext: true });
 }
 
 // ── nicks ───────────────────────────────────────────────────────────────
@@ -769,6 +777,7 @@ async function installApp(bundleBytes, peeked, fresh) {
         if (!oneWay) return;
         deliverRender(record, answer, { fromPeer: true });
         if (servesNames(record)) peers.heard();
+        else namesPageReads();
       },
     });
   } finally {
@@ -799,8 +808,13 @@ const appKey = (label) => `${STORE}.app.${label}`;
 let appOrder = [];
 try { appOrder = JSON.parse((await kept.get(`${STORE}.order`)) ?? "[]"); } catch {}
 
-/** Keep `rec` with the node. If the store is full, say so; the app still runs until reload. */
+/** Keep `rec` with the node. If the store is full, say so; the app still runs until reload.
+ *  One installed again after it was removed has the seed it gave kept again too, as this node
+ *  still runs from that. */
 function keepApp(rec) {
+  if (booted?.app === rec.key && localStorage.getItem(SEED_STORE) === null) {
+    localStorage.setItem(SEED_STORE, JSON.stringify(booted));
+  }
   const order = [...appOrder.filter((k) => k !== rec.key), rec.key];
   if (!kept.set(appKey(rec.key), rec.bundleBytes)) {
     shellPrint(`${rec.name} will not be here after a reload.`, "err");
@@ -1096,7 +1110,8 @@ function removeApp(key) {
   const deleted = held ? `, and the ${byteSize(held)} it keeps in this browser deleted` : "";
   // Its seed goes too (`forgetApp`), so say that this browser's key changes with it.
   const seed = booted?.app !== key ? ""
-    : " This browser's key comes from its seed: after a reload, it is the browser's own.";
+    : " This browser's key comes from its seed: after a reload, it is the browser's own, " +
+      `unless ${rec.name} is installed again first.`;
   const asked = `Remove ${rec.name} ${rec.version}? The app will be uninstalled${deleted}.`;
   if (!confirm(asked + seed)) return;
   void queueAppChange(() => {

@@ -16,6 +16,7 @@ const IMAGE_SIDE = 1280, IMAGE_BYTES = 200 * 1024, THUMB_SIDE = 160, THUMB_BYTES
 const MAX_INDENT = 6;
 let ctx = null, me = null;
 let space = null, open = null;        // the space shown, and the thread open in it
+let chosenSpace = null;               // the space the user chose, if any: else it is the first
 let answering = null;                 // the post a reply answers
 let editing = null;                   // the post of this node's being edited, instead
 const profiles = {};                  // author id -> { nick, picture } from persona, or null
@@ -43,8 +44,10 @@ const nameOf = (id) => (id === me ? "you" : called(id, profiles[id]?.nick));
 /** An author as shown on a post: their picture and name. */
 const who = (id) => el("span", { className: `who ${id === me ? "me" : "peer"}` }, avatar(profiles[id]), nameOf(id));
 
-/** Show one of the panes: the overview, a new thread, one thread, or who keeps the space. */
+/** Show one of the panes: the overview, a new thread, one thread, or who keeps the space. What
+ *  went wrong before is no word on what it shows. */
 function pane(name) {
+  notice("");
   for (const p of ["threads-pane", "start-pane", "thread-pane", "copies-pane"]) $(p).hidden = p !== name;
 }
 /** Whether the overview is in front, and no thread is on its way to replace it. */
@@ -85,7 +88,7 @@ async function showThreads(asking = true) {
   if (!here()) return;
   me = mine;
   drawWho(me, profiles[me]);
-  if (!spaces.some((s) => s.context === space)) space = spaces[0]?.context ?? null;
+  space = (spaces.find((s) => s.context === chosenSpace) ?? spaces[0])?.context ?? null;
   const pick = $("space");
   pick.replaceChildren(...spaces.map((s) => el("option", { value: s.context, textContent: `${s.kind === "room" ? "#" : "◯ "}${s.name}` })));
   if (!space) {
@@ -207,7 +210,9 @@ function drawThread({ thread, count, posts, older, missing }) {
 function postEl(p, text, isStart) {
   const node = el("div", { className: `post${p.author === me ? " mine" : ""}${isStart ? " start" : ""}` });
   node.dataset.link = p.link;
-  const meta = el("div", { className: "meta" }, who(p.author), el("span", { textContent: when(p.time) }));
+  const meta = el("div", { className: "meta" }, who(p.author));
+  if (p.device) meta.append(el("span", {}, `(${p.device})`));
+  meta.append(el("span", { textContent: when(p.time) }));
   if (p.edited) meta.append(el("span", { className: "edited", textContent: "edited" }));
   if (p.astray) {
     meta.append(el("span", { className: "edited", textContent: "answers an older post" }));
@@ -299,7 +304,12 @@ async function showCopies() {
   if ((await loadProfiles(ids)) && here()) drawCopies(c);
 }
 
-function drawCopies({ me: mine, authors, holders }) {
+/** A name with its device's, where that has one. */
+const onDevice = (name, device) => (device ? `${name} (${device})` : name);
+/** What a member that keeps posts is called. */
+const holderName = (h) => onDevice(h.id ? nameOf(h.id) : short(h.peer), h.device);
+
+function drawCopies({ me: mine, device, authors, holders }) {
   const own = authors.find((a) => a.id === mine);
   const keeping = holders.filter((h) => h.trees[mine] === "current" && h.proved !== false);
   const older = holders.filter((h) => h.trees[mine] === "older");
@@ -317,22 +327,22 @@ function drawCopies({ me: mine, authors, holders }) {
   const held = others.reduce((n, a) => n + (a.here ? a.held : 0), 0), kept = others.filter((a) => a.kept).length;
   $("copies-give").textContent = `You hold ${plural(held, "post")} of others here` +
     (kept ? `, and keep ${plural(kept, "member")}'s whole for them.` : ".");
-  drawMap(mine, authors, holders);
+  drawMap(mine, device, authors, holders);
 }
 
 /** One member that keeps this node's posts, and how sure that is. */
 function holderRow(h, what) {
   const bits = [what, h.live ? "linked now" : `as of ${ago(h.at)}`];
   if (h.proved) bits.push("checked");
-  return el("li", {}, avatar(h.id && profiles[h.id]), `${h.id ? nameOf(h.id) : short(h.peer)} · ${bits.join(" · ")}`);
+  return el("li", {}, avatar(h.id && profiles[h.id]), `${holderName(h)} · ${bits.join(" · ")}`);
 }
 
 /** The space as a table: a row for each member's posts, a column for each who keeps some. */
-function drawMap(mine, authors, holders) {
+function drawMap(mine, device, authors, holders) {
   const mark = { current: "●", older: "◐" };
-  const head = el("tr", {}, el("th", { textContent: "posts of" }), el("th", { textContent: "you" }),
+  const head = el("tr", {}, el("th", { textContent: "posts of" }), el("th", {}, onDevice("you", device)),
     ...holders.map((h) => el("th", { className: h.live ? "live" : "", title: h.live ? "linked now" : `as of ${ago(h.at)}` },
-      h.id ? nameOf(h.id) : short(h.peer))), el("th"));
+      holderName(h))), el("th"));
   const rows = authors.filter((a) => a.count).sort((a, b) => (a.id === mine ? -1 : b.id === mine ? 1 : b.count - a.count)).map((a) => {
     const elsewhere = holders.filter((h) => h.trees[a.id] && h.id !== a.id).length + (a.id !== mine && a.here === "whole" ? 1 : 0);
     const keep = a.id === mine ? "" : button(a.kept ? "Kept ✓" : "Keep", () => run(async () => {
@@ -437,7 +447,7 @@ $("lightbox").addEventListener("click", closeLightbox);
 
 // ── the rest of what a person does here ──────────────────────────────────────────────────
 
-$("space").addEventListener("change", () => { space = $("space").value; run(showThreads); });
+$("space").addEventListener("change", () => { space = chosenSpace = $("space").value; run(showThreads); });
 // Focus only on a person's own click: a view may not take focus without one.
 $("new").addEventListener("click", (e) => {
   images.start = null;

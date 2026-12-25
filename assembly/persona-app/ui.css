@@ -15,15 +15,16 @@ input[type="number"] { width: 5em; }
 .avatar-pick { padding: 0; border: none; background: none; cursor: pointer; border-radius: 50%; }
 .avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; display: block; }
 .avatar-empty { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-2); font-size: 1.4em; }
-.profile-row button.save { padding: 0.35em 1em; }
-.kind { font-weight: 600; margin: 0 0 0.3em; }
+button { padding: 0.35em 1em; }
+.kind { font-weight: 600; margin: 0 0 0.3em; overflow-wrap: anywhere; }
 #standing { margin: 0 0 0.4em; }
 button.primary { background: #17344a; border-color: #2b5a7a; color: #e6f4ff; padding: 0.35em 0.9em; }
 #found { margin-top: 0.6em; }
+#join-id { width: 100%; }
 
 .latest-app { font-weight: 600; margin-top: 0.4em; }
 
 /* who keeps this persona */
-ul.copies-list { list-style: none; margin: 0.3em 0 0.5em; padding: 0; font-size: 0.9em; display: flex; flex-direction: column; gap: 0.15em; }
+ul.copies-list { list-style: none; margin: 0.3em 0 0.5em; padding: 0; display: flex; flex-direction: column; gap: 0.4em; }
 li.gone { opacity: 0.5; text-decoration: line-through; }
 li.gone button { text-decoration: none; }

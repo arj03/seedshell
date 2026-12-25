@@ -17,10 +17,14 @@ function personaNames(service = "persona") {
     await ask({ op: "fetch", id: of.id, peer: toHex(from) });
     return await ask({ op, ...of });
   }
+  let was = EMPTY;                // the persona this node was, as `meets` last had it
   const names = {
     async self() {
       const me = await ask({ op: "self" });
-      if (!me) throw new Error("names: this node's key is no persona's current key");
+      if (!me) {
+        throw new Error("This device is not one of your persona's now, so it can't write. " +
+          "Open Persona to see why.");
+      }
       return me;
     },
     /** The key `ref` names of `id`'s (null: one in use), { ref, key }, or null. */
@@ -45,9 +49,16 @@ function personaNames(service = "persona") {
       }
       return id ? fromHex(id) : null;
     },
-    /** Every key `id` has had, { ref, key, current }. */
+    /** Every key `id` has had, { ref, key, current, name }, `name` its device's, if any. */
     async keys(id) { return await ask({ op: "keys", id: toHex(id) }); },
     async version() { return await ask({ op: "version" }); },
+    /** The peers to catch up with: those `met`, or once this node is another persona's, all. */
+    async meets(met) {
+      const me = await ask({ op: "self" });
+      if (!me || equal(me.id, was)) return met;
+      was = me.id;
+      return linked();
+    },
     /** The profiles of the personas `ids` (hex), for a view to draw them by. */
     async profiles(ids) { return await ask({ op: "profiles", ids }); },
   };

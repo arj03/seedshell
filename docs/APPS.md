@@ -80,7 +80,7 @@ things and reads none of the answers. Each answer goes to the view, to the peer 
 | The shell, op `ctx` | `onHost([3]["ctx"][JSON])`: the node's context, below. | After the install, and when the context changes. A guest that threw at it is told again then, and once the app that serves `names` has taken something in. | Render bytes too. |
 | The shell, op `ui` | `onHost([2]["ui"][bytes …])`: whatever the app's own view posted with `call`. | When the view calls. | The **answer** to that call. |
 | The shell, op `boot` | `onHost([4]["boot"][note …])`: the note this app kept with the seed the node booted from (`boot`, under The view), or an empty one when the node's key is its own or another app's seed gave it. So an app knows from its first op whose key it holds. | Once after each install, before the context. | Render bytes. |
-| The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick }`: what it calls this node and each peer it can name. The shell puts them in the context (`nick`, `nicks`). |
+| The shell, op `names` | `onHost([5]["names"])`, to the app that claims the `names` service alone. | After each `ctx` it is told, each one-way peer frame it answers, and each of its view's calls. | UTF-8 JSON `{ [key]: nick, version }`: what it calls this node and each peer it can name, and a number it moves when what it knows of keys does, and as it starts. The shell puts them in the context (`nick`, `nicks`, `namesVersion`), so every app is told once that number moves. |
 | Another app | `onApp(app id, bytes)` under a service the app claims. | When that app calls. | The **answer** to that call, which goes back to that app's guest and nowhere else. |
 
 The shell calls only a guest whose bundle has a `shell` entry, so the last row is the only
@@ -165,6 +165,7 @@ prelude's `utf8Decode`, since its realm has no `TextDecoder`:
   "linked": ["<key>"],
   "contacts": ["<key>"],
   "nicks": { "<key>": "<what the names app calls that peer>" },
+  "namesVersion": 0,
   "lost": 0
 }
 ```

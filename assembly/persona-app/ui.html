@@ -20,12 +20,12 @@
     <p id="standing" class="muted"></p>
     <p id="code" class="code"></p>
     <div class="inline" id="active" hidden>
-      <button id="copy" class="small">Copy persona id</button>
-      <button id="new-key" class="small"
+      <button id="copy">Copy persona id</button>
+      <button id="new-key"
               title="If someone else may have this one. It shows a code to type on a device above it, and what this browser keeps comes along">Give this browser a new key</button>
-      <button id="move-on" class="small"
+      <button id="move-on"
               title="To retire any of your devices, or to close the persona">Use the phrase</button>
-      <button id="forget" class="small" title="Go back to this browser's own key; the phrase can add this browser again, with a peer or keeper that holds the persona">Stop using it in this browser</button>
+      <button id="forget" title="It restarts with a new key, as a new persona of its own, and can be added again">Stop using it in this browser</button>
     </div>
     <div class="inline" id="start" hidden>
       <button id="create">Create persona</button>
@@ -42,12 +42,16 @@
     <p id="latest-none">None yet: link to someone who has them.</p>
     <div class="inline">
       <button id="confirm" class="primary">Yes, this is my latest</button>
-      <button id="latest-again" class="small">Look again</button>
+      <button id="not-mine">Something here isn't mine</button>
+      <button id="latest-again">Look again</button>
     </div>
     <p class="muted">This browser lost posts, so until you say so you can read
       in every app, but not write, and your own posts from before may not show. If something
       newer is missing, link to a peer that has it first: what you wrote after these may
       otherwise be lost.</p>
+    <p class="muted">Yes means that nothing newer is missing, not that all of it is yours. If some of
+      it is not, someone else has this browser's key. Press <b>Something here isn't mine</b> and
+      type your phrase: this browser gets a new key, and can cut what the old one posted.</p>
   </section>
 
   <section id="profile" hidden>
@@ -58,8 +62,8 @@
       </button>
       <input id="nick" type="text" maxlength="32" autocapitalize="off" autocomplete="off" spellcheck="false"
              aria-label="Nick" placeholder="a nick: peers see the start of your key" />
-      <button id="save" class="save">Save</button>
-      <button id="unpick" class="save" hidden>Remove picture</button>
+      <button id="save">Save</button>
+      <button id="unpick" hidden>Remove picture</button>
     </div>
     <input id="picture-file" type="file" accept="image/*" hidden />
     <p class="muted" id="profile-note"></p>
@@ -68,29 +72,39 @@
   <section id="devices" hidden>
     <h2>Your devices</h2>
     <ul id="devices-list" class="copies-list"></ul>
+    <form id="rename" class="inline" autocomplete="off" hidden>
+      <label for="new-name">Device name:</label>
+      <input id="new-name" type="text" size="30" maxlength="32" required />
+      <button>Save</button>
+    </form>
     <div id="devices-add">
       <p>To add a browser, press <b>Add to a persona I have</b> there and paste your persona id.
         It shows a code. Link the two, in a room, and type the code here.</p>
       <div class="inline">
         <input id="device-code" type="text" autocapitalize="off" autocomplete="off"
                spellcheck="false" aria-label="The code it shows" placeholder="the code it shows" />
-        <input id="device-name" type="text" maxlength="32" autocomplete="off"
-               aria-label="A name for it" placeholder="a name, such as phone" />
-        <button id="device-add" class="small">Add</button>
+        <input id="device-name" type="text" size="30" maxlength="32" autocomplete="off"
+               aria-label="Device name" placeholder="device name, such as phone" />
+        <button id="device-add">Add</button>
       </div>
       <p class="muted">A device you retire can post no more. What it posted stays, as far as this
-        browser has it. If a thief had it, look at <b>What it posted</b> after, and cut from the
-        first that is not yours; each app's posts show there once you have opened it. Only the
-        phrase can retire a device it added, or a new one in its place. Anyone who knows you can
-        see the names.</p>
+        browser has it. Only the phrase can retire a device it added, or a new one in its place.
+        Anyone who knows you can see the names.</p>
     </div>
+  </section>
+
+  <section id="retired" hidden>
+    <h2>Retired devices</h2>
+    <ul id="retired-list" class="copies-list"></ul>
+    <p class="muted">If a thief had one, look at <b>What it posted</b>, and cut from the first that is
+      not yours. An app's posts show there once it is installed.</p>
   </section>
 
   <section id="copies" hidden>
     <h2>Who keeps your persona</h2>
-    <p id="copies-text"></p>
+    <p id="copies-text">Asking the peers linked…</p>
     <ul id="copies-list" class="copies-list"></ul>
-    <button id="copies-again" class="small">Ask again</button>
+    <button id="copies-again">Ask again</button>
     <p class="muted">Peers that hold your persona can hand it to a new device you restore it on,
       and the ones that hold your profile give your nick and picture back: restoring needs one of
       them linked. Whoever is linked is asked; the others show as of when they last answered.</p>
@@ -102,8 +116,10 @@
       but do not give your posts: to restore it on another device you also need a linked peer or
       keeper that holds them. Anyone who has the words can be you.</p>
     <p class="phrase" id="phrase"></p>
-    <input id="use-name" type="text" maxlength="32" autocomplete="off"
-           aria-label="A name for this browser" placeholder="a name for this browser, such as laptop" />
+    <div class="inline">
+      <label for="use-name">Device name:</label>
+      <input id="use-name" type="text" maxlength="32" autocomplete="off" placeholder="such as laptop" />
+    </div>
     <div class="inline">
       <button id="use" class="primary">I wrote them down: use this persona</button>
       <button id="cancel" type="button">Cancel</button>
@@ -122,9 +138,8 @@
       <button id="join-use" class="primary">Add this browser</button>
       <button id="cancel-join" type="button">Cancel</button>
     </div>
-    <p class="muted">The browser restarts with a new key, after the shell asks you to confirm,
-      and shows a code to type on that device. The phrase is not needed, and is better not typed
-      here.</p>
+    <p class="muted">It shows a code then, to type on that device. The phrase is not needed, and is
+      better not typed here. What you posted in this browser before stays under the name it had.</p>
   </section>
 
   <section id="restore-pane" hidden>
@@ -144,17 +159,18 @@
         <ul id="found-devices" class="copies-list"></ul>
         <div class="inline">
           <label>This browser is <select id="found-place"></select></label>
-          <input id="found-name" type="text" maxlength="32" autocomplete="off"
-                 aria-label="A name for this browser" placeholder="a name, such as laptop" />
+          <input id="found-name" type="text" size="30" maxlength="32" autocomplete="off"
+                 aria-label="Device name" placeholder="device name, such as laptop" />
           <button id="found-start" class="primary">Use it here</button>
         </div>
         <div class="inline">
-          <button id="only-say" class="small">Only change the devices</button>
-          <button id="close" class="small"></button>
+          <button id="only-say">Only change the devices</button>
+          <button id="close"></button>
         </div>
         <p class="muted">In place of a device you lost, this browser gets its posts from the peers
           linked, and you retire the lost one here, under <b>Your devices</b>, once they have come. It
-          restarts as the persona, after the shell asks you to confirm. On a device that has the
+          restarts as the persona, after the shell asks you to confirm. If someone else had that device,
+          this is also how you see and cut what they posted. On a device that has the
           persona already, tick those to retire, and press <b>Only change the devices</b>.</p>
         <p class="muted"><b>Close it for good</b> if someone else may have these words: then
           the persona counts for nothing, for everyone who hears of it, and you create
