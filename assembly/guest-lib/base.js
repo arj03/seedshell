@@ -34,6 +34,32 @@ class Reader {
 
 const sha256 = (parts) => host.call("crypto/sha256", parts);
 
+/** A queue: what it is given runs one at a time, each after the one before. A call that runs out
+ *  of time is cut off wherever it is (seedkernel §12.3) and never ends what it began, so after as
+ *  long as a call may take nobody waits for that any more. */
+function oneByOne() {
+  let last = Promise.resolve(), began = Infinity;       // when what runs now did, if any
+  return (fn) => {
+    if (Date.now() - began > (HOST.deadlineMs ?? Infinity)) {
+      last = Promise.resolve();
+      began = Infinity;
+    }
+    const run = last.then(() => {
+      began = Date.now();
+      return fn();
+    });
+    last = run.catch(() => {}).then(() => { began = Infinity; });
+    return run;
+  };
+}
+/** What `fn` gives, worked out once: all who ask meanwhile wait for that, and if it fails, the
+ *  next to ask tries again. */
+function once(fn) {
+  const inTurn = oneByOne();
+  let got = null;
+  return async () => (got ??= await inTurn(async () => got ?? { it: await fn() })).it;
+}
+
 /** Whether `h` is 32 bytes in hex: a key, or an id. */
 const isId = (h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h);
 
@@ -75,9 +101,27 @@ const fs = {
 function peerJson(frame) {
   try { return fromJson(frame); } catch { return null; }
 }
+/** The peers that let a request go unanswered, by key in hex, and when: asleep, most likely. One is
+ *  not asked again for QUIET ms, as long as a dead link lasts, or until it is heard from
+ *  (context.js): waiting for it once takes most of the time a call has. */
+const silent = new Map(), QUIET = 30000;
 /** How a part of an app named `name` sends a peer its frames: as `{ [name]: frame }`. */
-const sendAs = (protocol, name) => (peer, frame, reply) =>
-  netSend(peer, protocol, toJson({ [name]: frame }), reply);
+const sendAs = (protocol, name) => async (peer, frame, reply) => {
+  const to = toHex(peer), at = Date.now();
+  if (reply && at - (silent.get(to) ?? 0) < QUIET) return u8(0);
+  const got = await netSend(peer, protocol, toJson({ [name]: frame }), reply);
+  // One not linked now is told of at once, and may be again soon.
+  if (reply && !got[0] && Date.now() - at > 1000) silent.set(to, Date.now());
+  return got;
+};
+/** Do `fn` with each of `peers`: with the first alone, as the others mostly have the same, and
+ *  then with the rest side by side. So it takes as long as two of them and not as all, which with
+ *  a few in a room is more than a call has. */
+async function eachPeer(peers, fn) {
+  for (let i = 0, n = 1; i < peers.length; i += n, n = 32) {
+    await Promise.all(peers.slice(i, i + n).map(fn));
+  }
+}
 
 /** Answer a view's call, a request object, with `run(request)`: `{ ok: true, ...result }`,
  *  or `{ ok: false, error }` when it throws. */

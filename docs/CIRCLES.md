@@ -101,9 +101,9 @@ someone in two circles can be recognised in both.
 - **A kick or ban keeps those the target let in,** by naming the target's own accepts: had Bob
   kicked Carol, whom she let in would stay. Unless a removal names it, an accept by someone out
   counts for nothing. Whom a member let in also stays as it leaves.
-- **Removing an admin moves nobody else.** As Ann kicks Bob, or only unmakes him, she puts out in
-  her own name whoever was out by his word, all under one signature. So Eve stays out, and Bob, if
-  let in again, is a plain member. A kick of his that Ann had not seen counts for nothing, unless
+- **Removing an admin moves nobody else.** As Ann kicks Bob, or only unmakes him, she says in her
+  own name where each stands whom he last kicked, banned or lifted a ban of, all under one
+  signature. So Eve stays out, and Bob, if let in again, is a plain member. A kick of his that Ann had not seen counts for nothing, unless
   she makes him an admin again. An admin that wants to leave has to be unmade first.
 - **The one removed is not told.** It may no longer read the circle's lanes, so it is served nothing
   new, and may go on believing it is a member. That changes nothing, because every other node
@@ -122,7 +122,8 @@ counts      a kick or ban of the owner's;
               writer is in, or has left, or the last kick or ban of them names this accept.
 
 x           is the owner                                                           → in
-            has a ban as the last kick or ban of them that counts                  → banned
+            has a ban as the last kick or ban of them that counts, and no
+              word of the owner's after it                                         → banned
             has an accept that counts, and one after each kick, ban and leave,
               by a knock that no accept before those has                           → in
             the same, but for a leave                                              → has left

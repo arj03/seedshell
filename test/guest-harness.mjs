@@ -39,7 +39,8 @@ function drivers(patch) {
     if (store.split(patch[0]).length !== 2) throw new Error("patch: " + patch[0]);
     store = store.replace(patch[0], () => patch[1]);
   }
-  return new Function("host", "utf8Encode", "utf8Decode", "toHex", "fromHex", "concat", "EMPTY", "toJson", "fromJson", "netSend",
+  return new Function("host", "HOST", "utf8Encode", "utf8Decode", "toHex", "fromHex", "concat",
+    "EMPTY", "toJson", "fromJson", "netSend",
     `${BASE}\n${store}\n${RESTORE}\n${BLOBS}\nreturn { Threadstore, Restore, Blobs };`);
 }
 const plain = drivers();
@@ -129,7 +130,8 @@ export function node(net, { name, patch, app = "forum", seed = sha(new TextEncod
     out.set(answer, 1);
     return out;
   };
-  const { Threadstore, Restore, Blobs } = (patch ? drivers(patch) : plain)(host, ...prelude, netSend);
+  const made = patch ? drivers(patch) : plain;
+  const { Threadstore, Restore, Blobs } = made(host, {}, ...prelude, netSend);
   const self = { name, key: kp.publicKey, fs: store, host, Threadstore, Blobs, calls: () => calls, verifies: () => verifies };
   const send = (peer, frame, reply) => netSend(peer, app, frame, reply);
   // An app names whose a frame is; here blobstore's are told by a first byte of 0xff.

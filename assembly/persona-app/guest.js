@@ -52,23 +52,19 @@ let said = null;
 // one while held, as persona-restore.js says both.
 const logs = new Map(), found = new Map();
 let myKey = null;
-let ready = null;
 
 const personaOf = (id) => personas.get(toHex(id));
 const zero = (bytes) => bytes.every((b) => b === 0);
 const refOf = (id) => toHex(concat([[id[0] | 0x80], id.subarray(1, 8)]));
 
 /** Load what is stored, once. */
-function load() {
-  ready ??= (async () => {
-    myKey = await host.call("identity/hybrid-key", EMPTY);
-    said = fromJson((await fs.get("said")) ?? toJson(null));
-    for (const k of await fs.list("logs.")) logs.set(k.slice(5), fromJson(await fs.get(k)));
-    if (said?.by !== toHex(myKey.subarray(0, ED))) said = null;
-    for (const id of await store.authors(ABOUT)) await walk(id);
-  })();
-  return ready;
-}
+const load = once(async () => {
+  myKey = await host.call("identity/hybrid-key", EMPTY);
+  said = fromJson((await fs.get("said")) ?? toJson(null));
+  for (const k of await fs.list("logs.")) logs.set(k.slice(5), fromJson(await fs.get(k)));
+  if (said?.by !== toHex(myKey.subarray(0, ED))) said = null;
+  for (const id of await store.authors(ABOUT)) await walk(id);
+});
 
 // ---- posts about keys -----------------------------------------------------------------------
 // A post of kind DEVICE adds a key: [over 8][n u8][name, UTF-8][request], `over` the ref of one it
@@ -184,8 +180,8 @@ function mayRetire(keys, by, k) {
 /** Work out again which keys `id` has, by the posts held. Which trees count goes by the keys, so
  *  it is done until it stays the same: once for each device between the top key and the last.
  *  Answers whether anything moved. One at a time, so that none ends on what another began on. */
-let walking = Promise.resolve();
-const walk = (id) => (walking = walking.catch(() => {}).then(() => walkNow(id)));
+const walking = oneByOne();
+const walk = (id) => walking(() => walkNow(id));
 async function walkNow(id) {
   const top = personaOf(id)?.top ?? (await blobs.get(ABOUT, id));
   if (top?.length !== KEY) return false;
@@ -562,9 +558,10 @@ async function meet(peer) {
   if (got?.[0] === 1 && got.length === 33) wanted.add(toHex(got.subarray(1)));
 }
 
-/** The answer to a peer's `join`: this node's request, where it is to be a device of `id`. */
+/** The answer to a peer's `join`: this node's request, while it asks to be a device of `id`, and
+ *  not once it was, or a thief could add one that is retired again. */
 async function answerJoin([id, ref]) {
-  if (!self || signer() || !(id instanceof Uint8Array) || !equal(id, self)) return EMPTY;
+  if ((await stand()).state !== "asking" || !equal(id, self)) return EMPTY;
   const body = concat([id, myKey, fromHex(ref)]);
   return concat([body, await host.call("identity/sign-hybrid", [DOMAIN_DEVICE, body])]);
 }
@@ -710,10 +707,12 @@ async function confirmLatest() {
 }
 
 /** The devices of persona `p` as the view draws them: whether each is retired, and may be from
- *  here (`below`), and the ref of the one it takes the place of, or zeros. */
+ *  here (`below`), the ref of the one it takes the place of, or zeros, and the `apps` here that
+ *  have posts of it. */
 const devicesJson = (p) => [...(p?.keys.values() ?? [])].map((k) => ({ name: k.name, ref: k.ref,
   key: toHex(k.key.subarray(0, ED)), retired: !k.live, first: k.level === 1, below: isBelow(k),
-  over: k.over }));
+  over: k.over,
+  apps: [...logs].filter(([, all]) => all.some((l) => l.ref === k.ref)).map(([app]) => app) }));
 
 async function status({ shows = 50 } = {}) {
   const me = signer(), held = !!mine()?.held;
@@ -820,6 +819,7 @@ async function onApp(app, body) {
   }
   if (ask.op === "version") return toJson(version);
   if (ask.op === "fetch") {
+    if (ask.ids) return toJson(!!(await askProfiles(idsIn(ask.ids))));
     if (id) wanted.add(toHex(id));
     else await meet(peer);
     await syncAll([peer]);

@@ -140,6 +140,7 @@ function drawDevices(s) {
       draw();
     }));
     row.append(button);
+    if (sure && !d.retired) return [row, el("li", { className: "muted" }, retireText(d))];
     if (opened !== d.ref) return [row];
     const cuts = Object.fromEntries([...kept].filter(([log]) => logs.some((f) => f.log === log)));
     const save = el("button", { className: "primary", id: "cut-save" }, "Save what is kept");
@@ -155,6 +156,10 @@ function drawDevices(s) {
   $("devices-list").replaceChildren(...devices.filter((d) => !d.retired).flatMap(rows));
   $("retired-list").replaceChildren(...retired.flatMap(rows));
 }
+/** What retiring the device `d` here keeps, and what is lost by it. */
+const retireText = ({ apps }) => "What it posted and this browser does not have goes, for " +
+  `everyone. Here are posts of it in: ${apps.map(appName).join(", ") || "no app"}. If it ` +
+  "posted elsewhere, install that app here first, and link to a peer that has them.";
 $("rename").addEventListener("submit", (e) => {
   e.preventDefault();
   run(async () => {
@@ -169,6 +174,7 @@ async function change(request) {
 }
 
 const APP_NAMES = { forum: "Forum", circles: "Circles", persona: "Your persona" };
+const appName = (app) => APP_NAMES[app] ?? app;
 const nameOf = (p) => p.nick ?? short(p.peer);
 
 /** Who has version `v` of the log `f`, when its last post was signed, and how many do not
@@ -184,7 +190,7 @@ function versionText(f, v) {
  * one. */
 const foundRows = (found) => found.flatMap((f) => f.versions.flatMap((v, i) => {
   const which = i ? ", another version" : "";
-  const name = `${APP_NAMES[f.app] ?? f.app}${which} · ${versionText(f, v)} `;
+  const name = `${appName(f.app)}${which} · ${versionText(f, v)} `;
   const head = el("li", { className: "latest-app" }, name);
   if (!i) return [head, ...cutRows(f, v)];
   const button = el("button", {}, "Take this one instead");
@@ -218,14 +224,16 @@ function drawFound() {
         "then continue again."
       : `Found persona ${long(chosen.id)}. Its devices:`;
   $("found-use").hidden = f.closed;
-  // One the phrase itself added is what this browser most likely takes the place of.
-  const place = $("found-place"), first = f.devices.findLast((d) => d.first && !d.retired);
-  const named = f.devices.find((d) => d.ref === chosen.over) ?? first;
-  const was = chosen.placed ? place.value : named?.ref ?? "";
-  place.replaceChildren(el("option", { value: "" }, "a new device"), ...f.devices.map((d) =>
-    el("option", { value: d.ref }, `in place of ${d.name} ${short(d.key)}`)));
-  place.value = was;
-  chosen.placed = true;
+  const place = $("found-place");
+  if (!chosen.placed) {
+    // One the phrase itself added is what this browser most likely takes the place of.
+    const first = f.devices.findLast((d) => d.first && !d.retired);
+    const named = f.devices.find((d) => d.ref === chosen.over) ?? first;
+    place.replaceChildren(el("option", { value: "" }, "a new device"), ...f.devices.map((d) =>
+      el("option", { value: d.ref }, `in place of ${d.name} ${short(d.key)}`)));
+    place.value = named?.ref ?? "";
+    chosen.placed = true;
+  }
   $("found-name").hidden = place.value !== "";
   // How far the logs of one retired had come is known where its posts are: on another device.
   const here = chosen.id === status?.id && status.state === "current";
@@ -237,7 +245,7 @@ function drawFound() {
   }));
   $("only-say").hidden = !here;
   $("close").hidden = !f.known;
-  $("close").textContent = CLOSE;
+  $("close").textContent = chosen.closing ? `Sure? ${CLOSE}` : CLOSE;
 }
 
 /** The profile section, for a node that holds the current key of its persona (`self`): one
@@ -356,16 +364,16 @@ $("find").addEventListener("click", () => run(async () => {
   const c = await derive($("words").value, false);
   c.found = await ask({ op: "find", id: c.id });
   c.says = {};
-  c.placed = false;
+  c.placed = c.closing = false;
   notice("");
   draw();
 }));
 // Closing takes a second click: the persona then counts for nothing anywhere it reaches.
 const CLOSE = "Close it for good";
 $("close").addEventListener("click", () => run(async () => {
-  if ($("close").textContent === CLOSE) {
-    $("close").textContent = `Sure? ${CLOSE}`;
-    return;
+  if (!chosen.closing) {
+    chosen.closing = true;
+    return draw();
   }
   status = await ask({ op: "say", ...(await signed({ close: true })) });
   cancel();

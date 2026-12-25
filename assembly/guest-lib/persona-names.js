@@ -11,7 +11,7 @@ function personaNames(service = "persona") {
   const ask = async (request) => fromJson(await host.call(service, toJson(request)));
   /** Ask `op` of the key `ref` of `id`'s. One not known here, null, is asked of the peer
    *  `from` first. */
-  async function known(op, id, ref, from, more = {}) {
+  async function lookUp(op, id, ref, from, more = {}) {
     const of = { id: toHex(id), ref, ...more }, k = await ask({ op, ...of });
     if (k !== null || !from) return k;
     await ask({ op: "fetch", id: of.id, peer: toHex(from) });
@@ -28,10 +28,10 @@ function personaNames(service = "persona") {
       return me;
     },
     /** The key `ref` names of `id`'s (null: one in use), { ref, key }, or null. */
-    keyOf: (id, ref = null, from = null) => known("keyOf", id, ref, from),
+    keyOf: (id, ref = null, from = null) => lookUp("keyOf", id, ref, from),
     /** Whether to take something new the key `ref` of `id`'s signed: true, false, or null where
      *  the key is not known. */
-    admit: (id, ref, from = null) => known("admit", id, ref, from),
+    admit: (id, ref, from = null) => lookUp("admit", id, ref, from),
     /** What persona-restore.js asks and says: of each `[id, context, refs]`, where the logs of
      *  those keys end; what this node answers for; how far the logs of its user's devices go in
      *  this app; and what there is of the retired ones. */
@@ -41,6 +41,9 @@ function personaNames(service = "persona") {
     logs: (logs) => ask({ op: "logs", app, logs }),
     found: (logs) => ask({ op: "found", app, logs }),
     page: (top, posts, last) => ask({ op: "page", app, top, posts, last }),
+    /** Have the keys of the personas `ids` asked for, all at once, as one by one takes longer
+     *  than a call has. Each is asked for once. */
+    fetch: (ids) => ask({ op: "fetch", ids: ids.map(toHex) }),
     async idOf(peer, fetch = true) {
       let id = await ask({ op: "idOf", peer: toHex(peer) });
       if (!id && fetch) {
@@ -57,6 +60,7 @@ function personaNames(service = "persona") {
       const me = await ask({ op: "self" });
       if (!me || equal(me.id, was)) return met;
       was = me.id;
+      known.clear();                 // so all are met again if this call does not get to the end
       return linked();
     },
     /** The profiles of the personas `ids` (hex), for a view to draw them by. */

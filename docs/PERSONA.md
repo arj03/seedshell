@@ -92,7 +92,8 @@ device is retired where it was stolen, all is as if there had been no thief.
 **Adding one.** The new device keeps its key and shows a code, the first 16 digits of the hash of
 the persona's id and that key. The user types the code on a device that has the persona, which
 asks the peers linked for their requests and adds the one whose key gives that code. The key is
-then no persona of its own any more, for good: to leave, the device takes a new one.
+then no persona of its own any more, for good: a circle it owned has no owner left, and to leave,
+the device takes a new key.
 Each device writes its own trees, so two that write at once make no fork.
 
 **Retiring one.** Say Ann retires her phone on her laptop. The laptop signs that, with its own key.
@@ -102,8 +103,8 @@ come. Every node that hears of it refuses anything new the phone signs, whoever 
 - **Everyone counts the same.** A node that has more of a log ignores the rest. One that has less
   takes the log from any peer, checks that it goes through that point, and then takes no more. One
   that does not go there is let go again.
-- **What the laptop had not seen does not count.** Say the phone posted while the laptop was away.
-  Once the laptop meets a peer that has that post, the Persona app says so, and Ann can retire the
+- **What the laptop had not seen does not count.** Say the phone posted while the laptop was away,
+  or in an app the laptop does not have. The Persona app says so before Ann retires it. Once the laptop meets a peer that has that post, the Persona app says so, and Ann can retire the
   phone again with that too.
 - **Cutting is retiring again at an earlier point.** Ann picks the first post in a room that is not
   hers, and that and all after it is gone for everyone. The texts and images are no longer fetched,
@@ -284,7 +285,7 @@ and node keys and pictures as bytes. No call can change which keys count.
 | `keys(id)` | every key the persona has had, with its `ref`, its device's name and whether it is in use |
 | `admit(id, ref)` | whether to take something new that key signed: true if it is in use. Null if the key is not known here |
 | `ends(groups)` | for each `[id, refs]`, by ref how far the logs of that key count: null for one in use, and else what its last retire names. Nothing for a ref that is not one of the id's |
-| `fetch(id?, peer)` | fetches a persona's keys from a linked peer, or with no id the peer's own |
+| `fetch(id?, peer)`, `fetch(ids)` | fetches a persona's keys from a linked peer, or with no id the peer's own; or those of all of `ids` not asked for yet, at once |
 | `profiles(ids)` | the nick and picture of each, fetched from linked peers when not held |
 | `version()` | a number that changes whenever this node learns something of a persona's keys |
 | `mine()`, `logs(app, logs)`, `found(app, logs)` | for `guest-lib/persona-restore.js`, persona's part in each app, which says what each is |

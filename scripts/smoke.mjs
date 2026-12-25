@@ -627,8 +627,8 @@ try {
 
   // A names app's answer: this node's own nick, the others', and nothing malformed.
   const me = "a".repeat(64), peer = "b".repeat(64);
-  const said = readNames(utf8(JSON.stringify({ [me]: "  ada ", [peer]: "x".repeat(40), zz: "bad", ["c".repeat(64)]: 7 })), me);
-  assert(said.nick === "ada" && said.nicks.size === 1 && said.nicks.get(peer) === "x".repeat(32),
+  const said = readNames(utf8(JSON.stringify({ [me]: "  ada ", [peer]: "😀".repeat(90), zz: "bad", ["c".repeat(64)]: 7, version: 5 })), me);
+  assert(said.nick === "ada" && said.nicks.size === 1 && said.nicks.get(peer) === "😀".repeat(80) && said.version === 5,
     "a names answer gives this node's nick and the others', cut to length, and drops what is malformed");
   assert(readNames(utf8("not json"), me).nicks.size === 0 && readNames(utf8("[]"), me).nick === "", "and nothing for nonsense");
 

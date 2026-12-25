@@ -40,7 +40,12 @@ async function imageOf(ctx, ref, author = null) {
   }
   const readers = await readersOf(ctx);
   const order = readers.filter((m) => author && equal(m.id, author)).concat(readers.filter((m) => !author || !equal(m.id, author)));
-  return (await blobs.fetch(order.map((m) => m.key), ctx, [ref.hash], { pinned })).get(toHex(ref.hash)) ?? null;
+  // One after another, as an image is large and any of them will do.
+  for (const { key } of order) {
+    const got = await blobs.fetch([key], ctx, [ref.hash], { pinned });
+    if (got.size) return got.get(toHex(ref.hash));
+  }
+  return null;
 }
 
 /** Let the images of `ctx` go to the cache, once this node keeps one author's posts there no

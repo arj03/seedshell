@@ -94,16 +94,15 @@ let excluded = new Set();         // id hex
 let version = Math.floor(Math.random() * 0x100000000);
 const memo = new Map();           // circle hex -> state
 let namesVersion = -1;
-const verified = new Set();       // knock id hex whose signature checked
+const verified = new Set();       // the hash of each knock whose signature checked, in hex
 
-/** Read the index once: every caller waits on the same read, so none sees it half done. */
-let indexed = null;
-const loadIndex = () => (indexed ??= (async () => {
+/** Read the index once, so that nobody sees it half done. */
+const loadIndex = once(async () => {
   const known = new Map();
   for (const k of await fs.list("c.")) known.set(k.slice(2), await fs.get(k));
   for (const k of await fs.list("e.")) excluded.add(k.slice(2));
   circles = known;
-})());
+});
 
 const changed = () => { version = (version + 1) >>> 0; memo.clear(); };
 
@@ -113,7 +112,6 @@ async function namesChecked() {
   const nv = await store.names.version();
   if (nv === namesVersion) return;
   namesVersion = nv;
-  verified.clear();
   changed();
 }
 
@@ -231,8 +229,6 @@ async function knockCurrent(k, from = null) {
  *  key is refused; an accepted one counts for good. */
 async function knockValid(k, from = null, live = false) {
   if (live && !fresh(k)) return false;
-  const h = toHex(k.id);
-  if (verified.has(h)) return !live || (await knockCurrent(k, from));
   let key = await store.names.keyOf(k.joiner, k.ref).catch(() => null);
   for (const p of key ? [] : [...(from ? [from] : []), ...linked()]) {
     key = await store.names.keyOf(k.joiner, k.ref, p).catch(() => null);
@@ -240,6 +236,8 @@ async function knockValid(k, from = null, live = false) {
   }
   if (!key) return false;
   if (live && !(await knockCurrent(k, from))) return false;
+  const h = toHex(await sha256([k.bytes]));
+  if (verified.has(h)) return true;
   if (!(await signedBy(key.key, k.sig, [DOMAIN_KNOCK, k.body]))) return false;
   verified.add(h);
   return true;
@@ -304,7 +302,9 @@ function judge(o, changes) {
   const is = (x) => {
     if (x === o) return "in";
     if (!of.has(x)) return "out";
-    if (out.get(x).some((c) => c.kind === BAN)) return "banned";
+    // The owner's stands until their next word, which they only have once it is lifted.
+    const stands = (c) => c.kind === BAN && (c.by !== o || said(x).includes(c));
+    if (out.get(x).some(stands)) return "banned";
     if (!letIn(x, out.get(x))) return "out";
     return letIn(x, [...out.get(x), ...leaves(x)]) ? "in" : "left";
   };
@@ -339,8 +339,10 @@ async function circleState(circle) {
   if (hit) return hit;
   const owner = circles.get(h), at = version, members = new Map();
   if (!owner) return { circle, owner, members };
-  const o = toHex(owner), lists = [], changes = [];
-  for (const p of await postsOf(circle)) {
+  const o = toHex(owner), lists = [], changes = [], posts = await postsOf(circle);
+  await store.names.fetch(posts.filter((p) => p.kind === ACCEPT && p.body)
+    .map((p) => p.body.subarray(33, 65)));      // each knock's joiner
+  for (const p of posts) {
     const c = { id: toHex(p.id), by: toHex(p.author), kind: p.kind };
     if (c.by !== o && (p.kind === LIST || p.kind >= MAKE)) continue;
     const says = p.kind === LIST ? parseOwnerList(p.body)
@@ -433,17 +435,19 @@ async function listedBy(peer) {
  *  to be in it, which it can be only by a knock of its own. Answers whether anything moved. */
 async function sync(peers, only = null) {
   let moved = false;
-  for (const p of peers) {
+  const all = new Set();
+  await eachPeer(peers, async (p) => {
     const of = only ? new Map([[toHex(only), true]]) : await listedBy(p);
     for (const [h, more] of of) {
       const circle = fromHex(h);
       const came = more && (await store.sync([p], circle, "all")).changed.length > 0;
       const bodies = await fetchBodies(circle, [p]);
-      // Tried each time, as a key it goes by may not have been here before.
-      const took = await adopt(circle);
-      moved ||= came || bodies || took;
+      moved ||= came || bodies;
+      all.add(h);
     }
-  }
+  });
+  // Tried each time, as a key it goes by may not have been here before.
+  for (const h of all) moved = (await adopt(fromHex(h))) || moved;
   if (moved) changed();
   return moved;
 }
@@ -653,11 +657,12 @@ function change(state, kind, target) {
   const names = list(state.tips(target)), keep = list([...state.counts].filter(own));
   return { kind, body: concat([fromHex(target), names, keep]) };
 }
-/** Whoever is out by the word of `admin`, put out by the owner's, who is about to unmake it. */
+/** What `admin` last said of each they kicked or banned, or lifted a ban of, said by the owner,
+ *  who is about to unmake them, so that all stay as they are. */
 function takenOver(state, admin) {
   const by = [...state.out].filter(([, last]) => last.some((c) => c.by === admin));
-  return by.map(([x]) => [x, state.is(x)]).filter(([, is]) => is === "out" || is === "banned")
-    .map(([x, is]) => change(state, is === "banned" ? BAN : KICK, x));
+  const as = { banned: BAN, out: KICK };
+  return by.map(([x]) => change(state, as[state.is(x)] ?? UNMAKE, x));
 }
 
 /** Kick or ban `target` (id hex), or lift its ban, by a kick after it: only from a rank above its

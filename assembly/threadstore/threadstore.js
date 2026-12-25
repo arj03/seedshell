@@ -24,7 +24,8 @@
 //                                        new root of that key's, told its context and its log's
 //                                        top after `peer`, and standing, for each
 //                                        [author, context, refs], those of the refs whose
-//                                        trees count there
+//                                        trees count there. And if it has fetch(authors), it
+//                                        hears of all an answer is about before any is taken
 //     at,                                what its keys in fs begin with (default: nothing)
 //     mayRead(peer, context),            whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
@@ -170,16 +171,13 @@ const Threadstore = (() => {
     const { at = "", send, names, mayRead = () => true, accepts = () => true,
       onPush = (peer, context, threads) => sync([peer], context, threads),
       now = () => Date.now(), maxAnswer = MAX_ANSWER } = options;
-    const locks = new Map();
+    const locks = new Map();                        // tag -> its queue
 
     /** Run `fn` with tree `t` to itself, so two reads never save over each other: with the one
      *  held by then, where `t` was empty. */
     function locked(t, fn) {
-      const run = (locks.get(t.tag) ?? Promise.resolve()).then(() => fn(held.get(t.tag) ?? t));
-      const tail = run.then(() => {}, () => {});
-      locks.set(t.tag, tail);
-      tail.then(() => locks.get(t.tag) === tail && locks.delete(t.tag));
-      return run;
+      if (!locks.has(t.tag)) locks.set(t.tag, oneByOne());
+      return locks.get(t.tag)(() => fn(held.get(t.tag) ?? t));
     }
 
     // ---- what is stored ----
@@ -218,10 +216,9 @@ const Threadstore = (() => {
       }
     }
 
-    let started = null;
     /** Before anything is read, each tree's record is. One kept in another format, or not as
      *  long as it says, is deleted, after the files no other names, to be fetched again. */
-    const ready = () => (started ??= (async () => {
+    const ready = once(async () => {
       const others = [];
       for (const key of await fs.list(at + "t.")) {
         const bytes = (await fs.get(key)) ?? fail("a record that cannot be read");
@@ -234,10 +231,7 @@ const Threadstore = (() => {
       const files = [...(await fs.list(at + "d.")), ...(await fs.list(at + "tl."))];
       const loose = files.filter((key) => !held.has(key.slice(at.length).split(".")[1]));
       for (const key of [...loose, ...others]) await fs.delete(key);
-    })().catch((e) => {
-      started = null;
-      throw e;
-    }));
+    });
     const signedRoot = (t) => fs.read(`${at}t.${t.tag}`, 1, SIGNED);
 
     // A tree has three series of items, each of one size, CHUNK to a file: its log's updates, by
@@ -584,18 +578,21 @@ const Threadstore = (() => {
       beside.forEach((node, i) => nodes.set(numberOf(node), path[i]));
     }
 
-    /** Take one tree's part of an answer from `r`: its root and the updates that are new, or
-     *  only its name; then each lane on its own, as of an update in the log held, or one proven
-     *  by its path. */
-    async function take(r, ctx) {
+    /** One tree's part of an answer, from `r`: its root and the updates that are new, or only its
+     *  name; and lanes. */
+    function readPart(r) {
       const root = r.u8() ? readRoot(r.bytes(SIGNED).slice()) : null;
-      let log = root && readRun(r, UPDATE);
+      const log = root && readRun(r, UPDATE);
       const author = root?.author ?? r.bytes(32).slice(), ref = root?.ref ?? readRef(r);
       const lanes = Array.from({ length: r.u16() }, () => ({ thread: r.bytes(32).slice(),
         index: r.u32(), path: Array.from({ length: r.u8() }, () => r.bytes(32)),
         run: readRun(r, FIELDS) }));
+      return { root, log, author, ref, lanes };
+    }
+    /** Take what `readPart` read: each lane on its own, as of an update in the log held, or one
+     *  proven by its path. */
+    async function take({ root, log, author, ref, lanes }, ctx) {
       const { context, peer } = ctx;
-      if (!(await accepts(author, context))) return;
       try {
         const t = await treeOf(author, ref, context), had = held.has(t.tag);
         const newer = root && (!had || root.count > t.end);
@@ -668,7 +665,7 @@ const Threadstore = (() => {
       const changed = [], faults = [], self = await names.self().catch(() => null);
       const flags = WANTS[what] ?? 0, wanted = flags ? threads : what, all = flags & LANES;
       const own = self?.id ?? ZERO32, author = flags & OWN ? own : null;
-      for (const peer of peers) {
+      await eachPeer(peers, async (peer) => {
         const ctx = { peer, context, tail, changed, faults, back: [] };
         try {
           for (let more = true; ;) {
@@ -687,7 +684,10 @@ const Threadstore = (() => {
             if (!reply.length) break;
             const r = new Reader(reply);
             more = r.u8() === 1;
-            for (let n = r.u16(); n > 0; n--) await take(r, ctx);
+            const read = Array.from({ length: r.u16() }, () => readPart(r)), taken = [];
+            for (const part of read) if (await accepts(part.author, context)) taken.push(part);
+            await names.fetch?.(taken.map((part) => part.author));
+            for (const part of taken) await take(part, ctx);
             // Of a log or lane too long for an answer the end came.
             for (const [t, thread] of ctx.back.splice(0)) await readBack(t, thread, ctx);
             for (const t of all && !tail ? await trees(context, author) : []) {
@@ -699,7 +699,7 @@ const Threadstore = (() => {
             if (took === before) break;
           }
         } catch (e) { faults.push({ peer, why: e.message }); }
-      }
+      });
       return { changed, faults };
     }
 
@@ -769,8 +769,9 @@ const Threadstore = (() => {
 
     // ---- writing ----
 
-    /** New posts after those of tree `t`, each { thread, kind, parent, body }: `thread` null
-     *  starts a thread, and "previous" is the thread of the item before. A post holds its
+    /** New posts after those of tree `t`, each { thread, kind, parent, body, after }: `thread`
+     *  null starts a thread, and "previous" is the thread of the item before. Its time is past
+     *  `after`, that of another device's post, whose clock may be ahead. A post holds its
      *  body's hash and length, and the body is the caller's to keep. Answers [{ thread,
      *  post }]. */
     async function makePosts(t, items) {
@@ -782,7 +783,8 @@ const Threadstore = (() => {
         const thread = item.thread === "previous" ? previous : item.thread;
         const lane = laneOf(t, thread && toHex(thread));
         const [prior] = await keptOf(t, lane, lane.end - 1, lane.end);
-        last = Math.max(now(), last + 1, prior ? timeOf(prior.subarray(72)) + 1 : 0);
+        const past = [last, item.after ?? 0, prior ? timeOf(prior.subarray(72)) : 0];
+        last = Math.max(now(), ...past.map((ms) => ms + 1));
         const fields = concat([timeBytes(last), u8(item.kind ?? 0),
           item.parent ?? new Uint8Array(64), await sha256([body]), u32(body.length)]);
         const id = await idOf(t.author, thread ?? ZERO32, fields);

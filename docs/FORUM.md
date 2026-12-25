@@ -19,7 +19,8 @@ text, and an image it shows, are blobs, fetched when they are shown.
   new key a member's persona has signed with since. Its id is the id of its first post.
 - A **post** is never changed. An **edit** is a post linking the one whose text it replaces,
   and a **deletion** one linking the post it takes away. Only a post's own author's edits and
-  deletions count; the newest edit is shown, and a deletion stands over every edit.
+  deletions count; the newest edit is shown, and a deletion stands over every edit. An edit's time
+  is past that of the one before it, as another device's clock may be ahead.
 - A post names its **body** by hash and length. The body is a blob of the space, fetched with
   the posts and kept for as long as the post is. An **image** is another blob, which the body
   names, fetched only when it is shown.

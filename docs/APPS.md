@@ -93,8 +93,8 @@ for its protocols, `onApp` or `onHost` for its services, and `onHost` for the ti
 The builder puts a prelude in front of every app's guest: `browser/bytes.js` (`toHex`,
 `fromHex`, `concat`, `EMPTY`, `toJson`, `fromJson`), and guest-lib's `net.js` (`netSend`),
 `base.js` (integers as bytes, `Reader`, `fs`, `sha256`, `isId`, `signedBy`, `peerJson`,
-`sendAs`, `answerView`) and `context.js`, which defines `onHost` and `onPeer`, so a guest is written
-as what it does with each caller:
+`oneByOne`, `once`, `eachPeer`, `sendAs`, `answerView`) and `context.js`, which defines `onHost`
+and `onPeer`, so a guest is written as what it does with each caller:
 
 ```js
 guest.peer = (caller, frame) => …;   // a peer's frame: its reply as bytes, a render, or null

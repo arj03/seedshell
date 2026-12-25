@@ -81,7 +81,7 @@ function circleCard(c) {
     el("code", { className: "code", textContent: c.code, title: "Give this to whoever should ask to join" }),
     " ", button("Copy code", () => copyText(c.code)),
     // A new code voids the old, and the requests made with it: for a code that leaked.
-    c.rank === OWNER ? armed("New code", () => ask({ op: "code", circle: c.id })) : ""));
+    c.rank === OWNER ? armed("New code", c.id, () => ask({ op: "code", circle: c.id })) : ""));
 
   const members = el("ul", { className: "rows" });
   for (const m of c.members) {
@@ -94,14 +94,14 @@ function circleCard(c) {
       row.append(button(m.rank === ADMIN ? "Unmake admin" : "Make admin", () => ask({ op: "admin", circle: c.id, id: m.id, on: m.rank !== ADMIN })));
     }
     if (c.rank > m.rank) {
-      row.append(armed("Kick", () => ask({ op: "kick", circle: c.id, id: m.id })));
-      row.append(armed("Ban", () => ask({ op: "ban", circle: c.id, id: m.id })));
+      row.append(armed("Kick", c.id + m.id, () => ask({ op: "kick", circle: c.id, id: m.id })));
+      row.append(armed("Ban", c.id + m.id, () => ask({ op: "ban", circle: c.id, id: m.id })));
     }
     if (m.id !== state.me) {
       row.append(button("Exclude", () => ask({ op: "exclude", id: m.id, on: true })));
     } else if (c.rank === 0) {
       // A plain member leaves by kicking itself; an admin is unmade first, the owner stays.
-      row.append(armed("Leave", () => ask({ op: "kick", circle: c.id, id: m.id })));
+      row.append(armed("Leave", c.id, () => ask({ op: "kick", circle: c.id, id: m.id })));
     }
     members.append(row);
   }
@@ -137,13 +137,17 @@ function button(text, onClick) {
   b.addEventListener("click", onClick);
   return b;
 }
+/** The button clicked once, by its text and what it is about: so it stays so when a peer's news
+ *  has it all drawn again. */
+let sure = null;
 /** A button that acts on its second click: the view's sandbox has no confirm(). */
-function armed(text, onClick) {
-  const b = button(text, () => {
-    if (b.textContent === text) b.textContent = `Sure? ${text}`;
-    else onClick();
+function armed(text, about, onClick) {
+  const isSure = sure === text + about;
+  return button(isSure ? `Sure? ${text}` : text, () => {
+    sure = isSure ? null : text + about;
+    if (isSure) onClick();
+    else draw();
   });
-  return b;
 }
 
 $("create").addEventListener("submit", (e) => {

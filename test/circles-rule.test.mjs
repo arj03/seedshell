@@ -42,8 +42,7 @@ function change(s, by, kind, about, more = {}) {
 }
 function takenOver(s, x) {
   const by = [...s.out].filter(([, last]) => last.some((c) => c.by === x)).map(([y]) => y);
-  return by.filter((y) => ["out", "banned"].includes(s.is(y)))
-    .map((y) => change(s, OWNER, s.is(y) === "banned" ? BAN : KICK, y));
+  return by.map((y) => change(s, OWNER, { banned: BAN, out: KICK }[s.is(y)] ?? UNMAKE, y));
 }
 const unmade = (s, x) => [...takenOver(s, x), change(s, OWNER, UNMAKE, x)];
 function accept(posts, by, about) {
@@ -72,7 +71,7 @@ function history() {
     let more = [];
     if (what < 3) more = accept(posts, by, about);
     else if (what < 5) more = remove(posts, by, about, what === 3 ? KICK : BAN);
-    else if (what === 5) more = s.is(about) === "banned" && by === OWNER ? unban(posts, by, about) : [];
+    else if (what === 5) more = s.is(about) === "banned" && s.rank(by) ? unban(posts, by, about) : [];
     else if (what === 7) more = remove(posts, about, about, KICK);
     else if (by === OWNER && s.rank(about)) more = unmade(s, about);
     else if (by === OWNER && s.is(about) === "in") more = [change(s, by, MAKE, about)];
@@ -96,6 +95,8 @@ test("who is in: a removal moves nobody else, and an attacker nobody at all", ()
         assert.ok([...s.counts].some((c) => c.kind === ACCEPT && c.about === x), `${at}: ${x} asked`);
         const t = read([...posts, ...remove(posts, OWNER, x, KICK)]);
         assert.deepEqual([t.is(x), t.rank(x), how(t, x)], ["out", 0, how(s, x)], `${at}: ${x} kicked`);
+        const admin = read([...posts, change(s, OWNER, MAKE, x)]);
+        assert.deepEqual([admin.is(x), admin.rank(x)], ["in", 1], `${at}: ${x} made an admin`);
       } else {
         const lifted = [...posts, ...(s.is(x) === "banned" ? unban(posts, OWNER, x) : [])];
         assert.ok(["out", "left"].includes(read(lifted).is(x)), `${at}: ${x} has to ask`);
@@ -180,6 +181,30 @@ test("what the owner says at once on two devices, and what a cut leaves of a cha
   say("a", ACCEPT, "c", { knock: "c/1" });
   say("b", BAN, "c");
   assert.equal(read(all).is("c"), "banned");
+});
+
+test("a ban an admin lifted stays lifted, whatever the owner says next", () => {
+  for (const banner of [OWNER, "c"]) {
+    const all = [], say = (...item) => all.push(change(read(all), ...item));
+    for (const x of ["a", "b", "c"]) say(OWNER, ACCEPT, x, { knock: `${x}/0` });
+    for (const x of ["b", "c"]) say(OWNER, MAKE, x);
+    say(banner, BAN, "a");
+    say("b", KICK, "a");
+    assert.equal(read(all).is("a"), "out", "lifted, and not yet let in");
+    const at = all.length, isAfter = (...items) => {
+      all.length = at;
+      for (const item of items) say(...item);
+      return [read(all).is("a"), read(all).rank("a")];
+    };
+    const asks = { knock: "a/1" };
+    assert.deepEqual(isAfter([OWNER, ACCEPT, "a", asks]), ["in", 0], "the owner lets them in");
+    assert.deepEqual(isAfter(["c", ACCEPT, "a", asks], [OWNER, MAKE, "a"]), ["in", 1]);
+    isAfter(["c", ACCEPT, "a", asks]);
+    all.push(...unmade(read(all), "b"));
+    assert.deepEqual([read(all).is("a"), read(all).rank("b")], ["in", 0], "b is no admin");
+    say(OWNER, BAN, "a");
+    assert.equal(read(all).is("a"), "banned", "and can be banned again");
+  }
 });
 
 test("a member who floods a chain costs little to read, and keeps nobody in or out", () => {

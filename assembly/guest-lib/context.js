@@ -18,7 +18,7 @@ let context = { me: HOST.identity, nick: "", rooms: [], linked: [], contacts: []
   lost: 0 };
 /** Joined rooms: room id hex → Set of member keys. */
 let rooms = new Map();
-/** The linked peers `guest.context` has been told of. */
+/** The linked peers `guest.context` is done with. */
 let known = new Set();
 
 /** The `ctx` op: keep the context, tell `guest.context`, and pass the whole context on to
@@ -27,14 +27,12 @@ let known = new Set();
 async function setContext(json) {
   context = fromJson(json);
   rooms = new Map(context.rooms.map((r) => [r.id, new Set(r.members)]));
-  const met = context.linked.filter((p) => !known.has(p));
-  known = new Set(context.linked);
-  try {
-    await guest.context(context, met.map(fromHex));
-  } catch (e) {
-    for (const p of met) known.delete(p);      // told of again with the next context
-    throw e;
-  }
+  const { linked } = context, met = linked.filter((p) => !known.has(p));
+  for (const p of met) silent.delete(p);
+  known = new Set(linked.filter((p) => known.has(p)));
+  await guest.context(context, met.map(fromHex));
+  // Only now: if that failed, or ran out of time, they are told of again with the next context.
+  known = new Set(linked);
   return { type: "context", ...context, caughtUp: true };
 }
 
@@ -86,6 +84,7 @@ const guest = {
 /** The guest's entrypoints (seedkernel §12.3): a peer's frame, and the shell's ops. */
 async function onPeer(peer, frame) {
   if (guest.defer) globalThis.__deferred = true;
+  silent.delete(toHex(peer));
   return answer(await guest.peer(peer, frame));
 }
 

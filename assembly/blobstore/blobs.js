@@ -31,18 +31,16 @@ const Blobs = (() => {
   function open({ send, mayRead = () => true, cacheBytes = 20 * 1024 * 1024, now = () => Date.now() }) {
     const data = (hash) => "x." + toHex(hash);
     const mark = (hash, context) => `xc.${toHex(hash)}.${context.length ? toHex(context) : "_"}`;
-    let cache = null;              // what `cached` read, once asked for
 
-    /** The cache: hash (hex) -> { at, size }. Every caller waits on the same read, so none sees
-     *  it half done. */
-    const cached = () => (cache ??= (async () => {
+    /** The cache: hash (hex) -> { at, size }. */
+    const cached = once(async () => {
       const entries = new Map();
       for (const k of await fs.list("xu.")) {
         const v = await fs.get(k);
         if (v?.length === 8) entries.set(k.slice(3), { at: readU32(v, 0), size: readU32(v, 4) });
       }
       return entries;
-    })());
+    });
     async function uncache(h) {
       if ((await cached()).delete(h)) await fs.delete("xu." + h);
     }
@@ -133,7 +131,7 @@ const Blobs = (() => {
       return out;
     }
 
-    /** The blobs `hashes` of `context`: those held, and the rest asked of `peers` in turn,
+    /** The blobs `hashes` of `context`: those held, and the rest asked of `peers` (`eachPeer`),
      *  MAX_ASK at a time, and kept, pinned or not. Answers hash (hex) -> bytes, leaving out any
      *  nobody had. */
     async function fetch(peers, context, hashes, { pinned = false } = {}) {
@@ -143,7 +141,7 @@ const Blobs = (() => {
         if (held) out.set(toHex(hash), held);
         if (held && pinned) await pin(context, hash);
       }
-      for (const peer of peers) {
+      await eachPeer(peers, async (peer) => {
         const lacking = (h) => !out.has(toHex(h));
         let missing = hashes.filter(lacking);
         while (missing.length) {
@@ -155,7 +153,7 @@ const Blobs = (() => {
           // A peer that sent none of those has none of them.
           missing = got.size ? missing.filter(lacking) : missing.slice(MAX_ASK);
         }
-      }
+      });
       return out;
     }
 

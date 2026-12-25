@@ -48,13 +48,14 @@ old one and cut what it posted.
 
 **To use a persona on several devices,** do not type the phrase on each. On the new one press
 **Add to a persona I have** and paste the persona id, which **Copy persona id** gives on a
-device that has it. The browser keeps its key and shows a code. Link the two,
+device that has it. The browser is then no longer who it was, for good: it is in none of the
+circles it joined before, and one it owns is left without an owner. It shows a code. Link the two,
 in a room, and type the code under **Your devices** on the other, with a name for it. Both then
 write as you, at the same time if you like, and peers see one person. The names are public.
 
 - **If a device is lost or stolen, or no longer used,** press **Retire** on the one that added
   it, or on any beside or above that one, such as your first. It can post no more, and what it
-  posted stays, as far as this browser has it. For the first device you need the phrase: press
+  posted stays, as far as this browser has it: before you confirm, it says in which apps that is. For the first device you need the phrase: press
   **Retire with the phrase** on it, on any of the others, and type the words. **Use it here** puts
   that browser in its place, which can then retire it.
 - **If a thief had it,** press **What it posted** on it after that, under **Retired devices**. It
@@ -157,8 +158,12 @@ a peer's own request in while one of this node's waits, and the driver locks eac
 syncs that interleave never commit over each other. A peer that does not run the app
 answers its requests with nothing, at once, so an app asks every linked peer without first
 learning which run it. One that never answers is given up on after 4 seconds
-(`REQUEST_MS`, browser/peers.js), less than the 5 a guest's call may take, so it costs the
-app that answer and not the call.
+(`REQUEST_MS`, browser/peers.js), less than the 5 a guest's call may take, and is then not
+asked again until it is heard from, or half a minute has gone (`sendAs`, guest-lib/base.js). So a
+peer that is asleep costs a call one wait and not the call. **Peers are asked side by side,** the
+first alone and then the rest (`eachPeer`), so a room of twenty takes as long as one of three.
+And a call that does run out of time holds up nobody: it never ends what it began, so a queue it
+was in lets go of it (`oneByOne`).
 
 Every frame under an app's protocol is a message (`toJson`) whose key names the part it is
 for, so the parts share the protocol knowing nothing of each other but their names:

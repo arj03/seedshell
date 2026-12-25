@@ -108,6 +108,25 @@ test("nobody is in without asking: a joiner knocks, any member lets it in, and r
   assert.deepEqual((await service(eve, { op: "circles" })), []);
 });
 
+test("a knock whose signature is broken lets nobody in, also where the true one was read", async () => {
+  const broken = await appBundle("circles", { patch: ["const body = concat([k.bytes, ...state.tips(",
+    "k.bytes[200] ^= 1; const body = concat([k.bytes, ...state.tips("] });
+  const [owner, bob, eve] = await Promise.all(["owner", "bob", "eve"].map(circleNode));
+  await mesh(owner, bob, eve);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  await letIn(bob, id, owner);
+  await bob.install(broken);
+  await bob.context();
+  await ui(eve, { op: "knock", code: await codeOf(owner, id) });
+  const asks = async (n) => (await circleOf(n, id)).requests.find((r) => r.key === eve.me);
+  for (const n of [owner, bob]) await until(() => asks(n), 8000, `${n.name} hears eve ask`);
+  await ui(bob, { op: "accept", circle: id, knock: (await asks(bob)).knock });
+  await ui(owner, { op: "refresh" });
+  assert.equal(await inCircle(owner, id, eve), false);
+  await ui(owner, { op: "accept", circle: id, knock: (await asks(owner)).knock });
+  assert.equal(await inCircle(owner, id, eve), true, "and the owner still can let her in");
+});
+
 test("a member that gives only the end of what others wrote keeps nobody out of the circle", async () => {
   const ends = await appBundle("circles", { patch: ["had || Math.max(l.start, tail ? l.end - tail : 0)",
     "had || Math.max(l.start, l.end - 1)"] });

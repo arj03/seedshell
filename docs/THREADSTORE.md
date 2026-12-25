@@ -109,7 +109,9 @@ with `ref`, 8 bytes that mean nothing here, and threadstore asks the application
 - `admit(author, ref, peer, context, top)`: whether to take a new root of the key `ref`, whose log
   has that top in that context;
 - `standing(groups)`: for each `[author, context, refs]`, those of the refs whose trees count
-  there.
+  there;
+- `fetch(authors)`, if it has one: called with everyone an answer is about before any of it is
+  taken, so that their keys can be asked for at once.
 
 `peer` is the one that sent the root, in case the author's keys have to be asked of it.
 
@@ -305,7 +307,7 @@ A context, an author and a thread are bytes, a `ref` is hex, and what is optiona
 
 | Writing | |
 | --- | --- |
-| `publish(context, items, [again])` | adds posts, `{ thread, kind, parent, body }` each, after `again`, posts there are. Answers `{ links, posts: [{ thread, id, bodyHash }] }` |
+| `publish(context, items, [again])` | adds posts, `{ thread, kind, parent, body, [after] }` each, its time past `after`, after `again`, posts there are. Answers `{ links, posts: [{ thread, id, bodyHash }] }` |
 | `create(first, [more])` | starts a thread whose id is its context |
 | `startOver(context, { id, ref }, posts, [sig])` | begins that tree with those posts, `sig` being another key's signature |
 | `draft(context, { id, ref }, posts, [items])` | what that other key signs for it: `{ posts, message }` |

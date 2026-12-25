@@ -249,16 +249,11 @@ export class Peers {
     let said;
     try { said = await this.names(); } catch { return; }
     const { nick, nicks, version } = said ? readNames(said, this.me) : { nick: "", nicks: new Map(), version: 0 };
-    if (version !== this.namesVersion) {
-      this.namesVersion = version;
-      this.changed();
-    }
     const same = nick === this.nick && nicks.size === this.nicks.size
       && [...nicks].every(([key, called]) => this.nicks.get(key) === called);
-    if (same) return;
-    this.nick = nick;
-    this.nicks = nicks;
-    this.onRooms(false);
+    if (same && version === this.namesVersion) return;
+    Object.assign(this, { nick, nicks, namesVersion: version });
+    if (!same) this.onRooms(false);
     this.changed();
   }
 

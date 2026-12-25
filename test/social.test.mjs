@@ -5,15 +5,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { standUp, link, until, appBundle } from "./nodes.mjs";
+import { authorBundle, guestOpFraming } from "seedkernel-wasm/bundle-author";
+import { author, sodium, standUp, link, until, appBundle } from "./nodes.mjs";
 import { toJson, fromJson } from "../browser/bytes.js";
 import { PersonaPhrase as P, act, bootFrom, deviceOf, retire } from "./persona-seed.mjs";
 
 const bundles = {};
 for (const label of ["persona", "circles", "forum"]) bundles[label] = await appBundle(label);
 
-async function person(name, boot = null) {
-  const n = await standUp(name, boot ? { identity: boot.identity } : {});
+async function person(name, boot = null, options = {}) {
+  const n = await standUp(name, { ...options, ...(boot ? { identity: boot.identity } : {}) });
   await n.install(bundles.persona, { note: boot?.note, from: boot?.from });
   for (const label of ["circles", "forum"]) await n.install(bundles[label]);
   return n;
@@ -137,8 +138,32 @@ test("a browser linked before it is made a device has the persona's circles and 
   await until(async () => (await circleOf(phone, id))?.in, 8000, "it is in the circle");
   const { posts } = await forum(phone, { op: "thread", space, thread });
   assert.deepEqual(posts.map((p) => [p.text, p.device]), [["Hello\nAll", "laptop"]]);
+  const { devices } = await act(phone, { op: "status" });
+  const all = ["circles", "forum", "persona"];
+  assert.deepEqual(devices[0].apps.sort(), all, "where the phone has posts of the laptop");
   const kept = await forum(laptop, { op: "copies", space });
   assert.deepEqual([kept.device, kept.holders.map((h) => h.device)], ["laptop", ["phone"]]);
+});
+
+test("a peer that fell asleep costs a call one wait, and every app goes on", async () => {
+  // Two such waits are more than the 5 seconds a call has.
+  const ann = await person("ann", null, { requestMs: 2600 });
+  const [bob, asleep] = [await person("bob"), await standUp("asleep")];
+  await asleep.install(authorBundle(sodium, author, {
+    app: "asleep", version: 1, modules: [], protocols: ["persona", "circles", "forum"],
+    guestRequires: [], guestConfig: {}, guestSource: `${guestOpFraming()}
+function onPeer() { globalThis.__deferred = true; return new Promise(() => {}); }
+function onHost() { return new Uint8Array(0); }`,
+  }).blob);
+  await meet(ann, bob);
+  await link(ann, asleep);
+  const { id } = (await circles(ann, { op: "create", name: "club" })).circles[0];
+  await Promise.all([ann.context(), nick(ann, "ann")]);
+  await circles(ann, { op: "refresh" });
+  await letIn(bob, id, ann);
+  const { thread } = await forum(ann, { op: "start", space: "02" + id, title: "Hello", text: "" });
+  const reads = async () => (await sees(bob, id, thread)) === JSON.stringify([["?", "ann"], ["Hello\n"]]);
+  await until(reads, 8000, "bob reads it");
 });
 
 test("a phone lets someone in as it is retired, unheard by some: in the end all see the same", async () => {

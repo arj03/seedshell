@@ -96,15 +96,15 @@ function changesIn(posts) {
   return changes;
 }
 
-/** `posts` as shown: each with its author's newest edit applied, a deleted one without its
- *  body. */
+/** `posts` as shown: each with its author's newest edit applied, `edited` being its time, a
+ *  deleted one without its body. */
 function shown(posts) {
   const changes = changesIn(posts), out = [];
   for (const p of posts) {
     if (p.kind === EDIT || p.kind === DELETE) continue;
     const c = changes.get(toHex(p.link));
     if (c && c.deleted) out.push({ ...p, body: null, deleted: true });
-    else out.push(c && c.edit ? { ...p, body: c.edit.body, edited: true } : p);
+    else out.push(c && c.edit ? { ...p, body: c.edit.body, edited: c.edit.time } : p);
   }
   return out;
 }

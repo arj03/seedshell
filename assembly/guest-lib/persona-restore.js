@@ -103,8 +103,8 @@ const Restore = (() => {
       return (await from.topAt(h, end.count)) === end.top ? end.count : null;
     }
 
-    let turn = Promise.resolve();               // one at a time, as each may move what another reads
-    const alone = (fn) => (turn = turn.catch(() => {}).then(fn));
+    const alone = oneByOne();                    // as each may move what another reads
+    const siding = oneByOne();                   // and what peers have goes to the side in turn
 
     const posts = (author, context = EMPTY, threads = null) => alone(async () => {
       const all = await store.posts(author, context, threads), counted = new Map();
@@ -149,6 +149,13 @@ const Restore = (() => {
       return changed;
     }
 
+    /** Take what `peer` has of the log `here` to the side, if it is another version than that. */
+    async function compare(peer, here) {
+      await toSide(peer, here);
+      const h = await treeIn(side, here), same = h && h.end <= here.end;
+      if (same && (await store.topAt(here, h.end)) === toHex(h.top)) await side.drop(h);
+    }
+
     /** Take what `peer` has of this author's logs, in any context, with the bodies, and of a
      * retired device's to the side where it is another version than the one here. And page back
      * the logs of retired keys, as only from its start one can tell how far a log counts. */
@@ -157,17 +164,14 @@ const Restore = (() => {
         const k = `${toHex(context)}.${ref}`, asked = me.asked.includes(ref);
         const look = [k, toHex(peer), end, asked].join(".");
         if (thread || !equal(author, me.id) || looked.has(look)) continue;
-        looked.add(look);
         has.set(k, (has.get(k) ?? new Map()).set(toHex(peer), end));
         await store.sync([peer], context, "own");
         const here = await treeIn(store, { context, author, ref });
         if (!here) continue;
         const of = (await store.signedPosts(here)).posts.filter((p) => p.blen);
         await blobs.fetch([peer], context, of.map((p) => p.bodyHash));
-        if (!endsOf(here) || !asked) continue;
-        await toSide(peer, here);
-        const h = await treeIn(side, here), same = h && h.end <= here.end;
-        if (same && (await store.topAt(here, h.end)) === toHex(h.top)) await side.drop(h);
+        if (endsOf(here) && asked) await siding(() => compare(peer, here));
+        looked.add(look);
       }
       for (const h of await store.heads()) {
         if (!endsOf(h)) continue;
@@ -213,10 +217,8 @@ const Restore = (() => {
     }
 
     async function review(peers = [], linked = peers) {
-      const me = await names.mine();
-      for (const peer of me ? (me.held ? linked : peers) : []) {
-        await take(peer, me).catch(() => {});
-      }
+      const me = await names.mine(), from = me?.held ? linked : peers;
+      if (me) await eachPeer(from, (peer) => take(peer, me).catch(() => {}));
       const changed = await alone(() => settle());
       for (const context of changed) await store.sync(peers, context, "all");
       await alone(tell);

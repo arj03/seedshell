@@ -463,9 +463,13 @@ test("a request names who it asks: a thief above cannot add a device again by it
       await publish([{ kind: DEVICE, body: deviceBody(null, "copy", request) }]);
     }
   },
+  async again() {
+    const { id, ref } = await store.names.self();
+    const all = await Promise.all(linked().map((p) => sendJoin(p, [id, ref], true)));
+    return { requests: all.filter((got) => got.length > 1).length };
+  },
   keep: ({ ids }) => keep(idsIn(ids)),`];
-  const early = ["last = Math.max(now(), last + 1, prior ? timeOf(prior.subarray(72)) + 1 : 0);",
-    "last = globalThis.early ? 1 : Math.max(now(), last + 1, prior ? timeOf(prior.subarray(72)) + 1 : 0);"];
+  const early = ["last = Math.max(now(),", "last = globalThis.early ? 1 : Math.max(now(),"];
   const evil = await appBundle("persona", { patches: [patch, early] });
   const laptop = await nodeOf("laptop", await bootFrom(await rootOf(36)), evil);
   const { id } = laptop.boot;
@@ -483,6 +487,10 @@ test("a request names who it asks: a thief above cannot add a device again by it
   await named(watch, laptop, "mallory");
   assert.deepEqual(await refs(), was);
   assert.equal((await status(watch)).devices.length, 3);
+  // Nor does one that was retired ask anew.
+  await act(laptop, { op: "retire", ref: was[0] });
+  await until(async () => (await status(phone)).state === "retired", 8000, "the phone hears");
+  assert.equal((await act(laptop, { op: "again" })).requests, 0);
 });
 
 test("an attacker with the first device: the phrase undoes what it did to the others", async () => {

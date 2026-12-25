@@ -159,7 +159,9 @@ const views = {
     let body = String(text ?? "");
     if (equal(post.id, post.thread)) body = `${String(title ?? titleOf(post)).replace(/\n/g, " ").trim()}\n${body}`;
     const edited = bodyOf(body, picture);
-    await store.publish(ctx, [{ thread: post.thread, kind: EDIT, parent: post.link, body: edited }]);
+    const after = post.edited;       // the newest edit counts, whichever device it is from
+    await store.publish(ctx,
+      [{ thread: post.thread, kind: EDIT, parent: post.link, body: edited, after }]);
     await tell(ctx, post.thread);
     return { space, thread };
   },

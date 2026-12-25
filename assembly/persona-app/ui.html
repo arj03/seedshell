@@ -125,12 +125,15 @@
       <button id="cancel" type="button">Cancel</button>
     </div>
     <p class="muted">The browser restarts as the new persona, after the shell asks you to confirm.
-      The words are kept nowhere: this is the only time they are shown. It is a new persona,
-      so once it is yours, give it a nick and a picture.</p>
+      The words are kept nowhere: this is the only time they are shown. It is a new persona: it
+      is in none of the circles this browser is in now, and has no nick or picture yet.</p>
   </section>
 
   <section id="join-pane" hidden>
     <h2>Add this browser to a persona</h2>
+    <p>Once it is added, this browser is no longer who it was, for good. It is in none of the
+      circles it joined before, <b>a circle it owns is left without an owner</b>, and it can
+      change nothing it posted: all that stays under the name it had.</p>
     <p>Paste the persona's id: on a device that has it, press <b>Copy persona id</b>.</p>
     <input id="join-id" type="text" autocapitalize="off" autocomplete="off" spellcheck="false"
            aria-label="Persona id" placeholder="your persona id" />
@@ -139,7 +142,7 @@
       <button id="cancel-join" type="button">Cancel</button>
     </div>
     <p class="muted">It shows a code then, to type on that device. The phrase is not needed, and is
-      better not typed here. What you posted in this browser before stays under the name it had.</p>
+      better not typed here.</p>
   </section>
 
   <section id="restore-pane" hidden>

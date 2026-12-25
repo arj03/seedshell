@@ -74,7 +74,7 @@ export const APP_OP_BOOT = "boot";
 export const NAMES_SERVICE = "names";
 export const APP_OP_NAMES = "names";
 
-/** The longest nick the context carries, with a device's name; a longer one is cut. */
+/** The most characters of a nick the context carries, with a device's name; a longer one is cut. */
 export const MAX_NICK = 80;
 /** The most nicks the context carries. */
 export const MAX_NICKS = 4096;
@@ -91,7 +91,7 @@ export function readNames(bytes, me) {
     const version = Number.isSafeInteger(said.version) ? said.version : 0;
     for (const [key, value] of Object.entries(said)) {
         if (!/^[0-9a-f]{64}$/.test(key) || typeof value !== "string") continue;
-        const called = value.trim().slice(0, MAX_NICK);
+        const called = [...value.trim()].slice(0, MAX_NICK).join("");
         if (!called) continue;
         if (key === me) nick = called;
         else if (nicks.size < MAX_NICKS) nicks.set(key, called);

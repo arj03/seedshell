@@ -342,6 +342,12 @@ test("what a persona changes on one device reaches who has only the end of what 
   await say(laptop, "my address");
   await until(async () => (await read(phone)).length === 2, 8000, "the phone has both");
   const [start, was] = await read(phone);
+  // The laptop's clock is ahead: what the phone changes after it counts all the same.
+  const ahead = ["now = () => Date.now(), maxAnswer", "now = () => Date.now() + 60000, maxAnswer"];
+  await laptop.install(await appBundle("forum", { patch: ahead }));
+  await inRoom(laptop, phone, bob);
+  await forum(laptop, { op: "edit", space: roomSpace, thread, link: start.link, title: "Trip?", text: "" });
+  await until(async () => (await read(phone))[0].text === "Trip?\n", 8000, "the phone has that");
   await forum(phone, { op: "edit", space: roomSpace, thread, link: start.link, title: "Trip, moved", text: "" });
   await forum(phone, { op: "delete", space: roomSpace, thread, link: was.link });
   for (let i = 0; i < 35; i++) await say(phone, `phone ${i}`);
