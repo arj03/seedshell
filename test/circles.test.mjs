@@ -1,7 +1,7 @@
 // Circles, in real seedkernel hosts: nobody is in a circle without asking. A joiner knocks,
 // any member lets it in, and it learns of the circle by that member's push. Ranks decide
 // removals, as Matrix's power levels do: an admin kicks and bans members, the owner anyone,
-// and a ban is lifted by its author or the owner. Circle trees are served only to members,
+// and a ban is lifted by any admin or the owner. Circle trees are served only to members,
 // and other apps on a node read the circle as plain keys.
 //
 //   node --test test/circles.test.mjs

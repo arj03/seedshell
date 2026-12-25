@@ -19,8 +19,9 @@ text, and an image it shows, are blobs, fetched when they are shown.
   new key a member's persona has signed with since. Its id is the id of its first post.
 - A **post** is never changed. An **edit** is a post linking the one whose text it replaces,
   and a **deletion** one linking the post it takes away. Only a post's own author's edits and
-  deletions count; the newest edit is shown, and a deletion stands over every edit. An edit's time
-  is past that of the one before it, as another device's clock may be ahead.
+  deletions count; the newest edit is shown, by time, then id, and a deletion stands over every
+  edit. An edit's time is past that of the one before it, as another device's clock may be
+  ahead.
 - A post names its **body** by hash and length. The body is a blob of the space, fetched with
   the posts and kept for as long as the post is. An **image** is another blob, which the body
   names, fetched only when it is shown.
@@ -99,22 +100,41 @@ in the space; a reply, edit or deletion, that thread. So a node that lost its po
 after them, not over them. Then it keeps the body for good, publishes, and pushes the thread
 to the members linked.
 
-**Deleting** lets go of the body of the post and of its edits, and the images they show,
-here and on every holder as the deletion arrives, unless a post still shown names the same
-bytes. They go to the blobstore's cache, not away: a deletion may be a thief's, and the
-author's next device can cut it (PERSONA.md, Keeping what a removal drops). The post then
-counts again, and its body is held for good again.
+**Deleting** lets go of the text of the post and of its edits, and the image it shows, here and
+on every holder as the deletion arrives (What is held for good).
 
 ## Images
 
 The view asks for an image when it scrolls into view. The node fetches it from the members
 linked, the post's author first, and blobstore checks it against the hash the signed post
-names. It is kept:
+names. It comes into the blobstore's cache of the 20 MB kept last, which counts as no copy,
+unless it is to be held for good.
 
-- **for good,** when this node keeps the poster's posts (Keeping), and on the node that
-  posted it;
-- **otherwise in the cache** of the 20 MB fetched last, which counts as no copy. When a node
-  stops keeping a member's posts, their images go to the cache.
+## What is held for good
+
+Which texts and images of a space a node holds for good follows from the posts it holds and
+whose posts it keeps, its own always among them (Keeping):
+
+- **the text of every post and edit,** but of a post deleted and its edits;
+- **the image each post of those it keeps shows,** as last edited, but of a post deleted. Where
+  the newest edit's text is not here, it is the image the post had.
+
+The rest goes to the blobstore's cache, unless another post of the space has the same bytes
+held. So an image that an edit takes the place of goes there, and so do a member's images once
+this node stops keeping their posts.
+
+**What a deletion or a cut takes away stays in the cache,** as either may be a thief's
+(PERSONA.md, Keeping what a removal drops). Once the post counts again, its text and image are
+held for good again. A log that counts for nothing is kept for 30 days, as it may count again,
+and what its posts have a node hold is held as long.
+
+It is worked out in a thread as posts come to it or are written there, and in the whole space
+each time that is caught up on, as other posts may count since.
+
+The rule is a file of its own, `assembly/forum-app/rule.js`, which goes by the posts alone: it
+asks nobody and waits for nothing. `test/forum-rule.test.mjs` holds that file against the rule
+above, written out a second time: on every history of a few posts, in every order, and on long
+ones at random. And it checks what the forum then holds, on a real blobstore.
 
 ## Keeping
 

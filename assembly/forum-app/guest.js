@@ -39,9 +39,10 @@
 // base.js and persona-names.js, threadstore's and blobstore's drivers and
 // guest-lib/context.js, whose every entrypoint it defers:
 //
+//   rule.js     what the posts show, and which texts and images are held for good
 //   spaces.js   the rooms and circles, who may read each, and its members
-//   posts.js    what a body holds, the threads the members' lanes make, and deletions
-//   images.js   the images posts show: checked, fetched, and kept for good or cached
+//   posts.js    what a body holds, the threads the lanes make, and holding to the rule
+//   images.js   the images posts show: checked and fetched
 //   sync.js     the stores, which threads are taken, and catching up with members
 //   copies.js   who keeps what
 //   guest.js    this one: the view's calls and a peer's frames
@@ -144,9 +145,7 @@ const views = {
     // A new thread extends this node's history in the space, which is caught up on first, as
     // every sync does whatever threads it names: a node that lost it must not begin again.
     await readFirst(ctx, await linkedKeys(ctx), []);
-    const { posts } = await store.publish(ctx, [{ thread: null, kind: START, body }]);
-    await tell(ctx, posts[0].thread);
-    return { space, thread: toHex(posts[0].thread) };
+    return { space, thread: await write(ctx, { thread: null, kind: START, body }) };
   },
   async reply({ space, thread, parent, text, image, thumb }) {
     const ctx = await spaceArg(space);
@@ -156,8 +155,8 @@ const views = {
     const link = parent ? fromHex(parent) : null;
     if (link && link.length !== 64) throw new Error("forum: a reply answers one post");
     const body = bodyOf(text, picture);
-    await store.publish(ctx, [{ thread: fromHex(thread), kind: REPLY, parent: link ?? new Uint8Array(64), body }]);
-    await tell(ctx, fromHex(thread));
+    const parentLink = link ?? new Uint8Array(64);
+    await write(ctx, { thread: fromHex(thread), kind: REPLY, parent: parentLink, body });
     return { space, thread };
   },
   /** Replace the text of one of this node's posts, and its image: kept unless `image` is
@@ -169,9 +168,8 @@ const views = {
     if (equal(post.id, post.thread)) body = `${String(title ?? titleOf(post)).replace(/\n/g, " ").trim()}\n${body}`;
     const edited = bodyOf(body, picture);
     const after = post.edited;       // the newest edit counts, whichever device it is from
-    await store.publish(ctx,
-      [{ thread: post.thread, kind: EDIT, parent: post.link, body: edited, after }]);
-    await tell(ctx, post.thread);
+    const { thread: of, link: parent } = post;
+    await write(ctx, { thread: of, kind: EDIT, parent, body: edited, after });
     return { space, thread };
   },
   /** The persona profiles of these authors, nick and picture, as the persona service has them. */
@@ -187,13 +185,9 @@ const views = {
     const ctx = await spaceArg(space);
     if (!isId(author)) throw new Error("forum: keep whose tree?");
     const key = `kw.${space}.${author}`;
-    if (on) {
-      await fs.put(key, EMPTY);
-      for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
-    } else {
-      await fs.delete(key);
-      await unpinImages(ctx);
-    }
+    await (on ? fs.put(key, EMPTY) : fs.delete(key));
+    await hold(ctx);
+    if (on) for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
     return await views.copies({ space });
   },
   /** A keeper's call, made by its script and never by the view: keep every circle space from
@@ -210,8 +204,7 @@ const views = {
       const lanes = await store.lanes(ctx);
       const trees = new Set(lanes.map((l) => `${toHex(l.author)}.${l.ref}`)).size;
       const posts = lanes.reduce((n, l) => n + l.end - l.start, 0);
-      const { held } = await keptImages(ctx);
-      const lacking = (await missingBodies(ctx)).length;
+      const { texts, held } = await hold(ctx), lacking = texts.length;
       out.push({ space: sp.context, name: sp.name, trees, posts, lacking, images: held });
     }
     return { spaces: out };
@@ -219,12 +212,19 @@ const views = {
   /** Take away one of this node's posts: its body is let go here and by every holder. */
   async delete({ space, thread, link }) {
     const { ctx, post } = await own(space, thread, link);
-    await store.publish(ctx, [{ thread: post.thread, kind: DELETE, parent: post.link }]);
-    await forget(ctx, post.author, [toHex(post.thread)]);
-    await tell(ctx, post.thread);
+    await write(ctx, { thread: post.thread, kind: DELETE, parent: post.link });
     return { space, thread };
   },
 };
+
+/** Write one post, hold what it has this node keep, and tell the members. Answers its thread,
+ *  in hex. */
+async function write(ctx, item) {
+  const { posts: [{ thread }] } = await store.publish(ctx, [item]);
+  await hold(ctx, [toHex(thread)]);
+  await tell(ctx, thread);
+  return toHex(thread);
+}
 
 /** The space's newest `count` threads held, or a page, as the view lists them, with that
  *  count, which the view asks again from: a thread whose start is not held takes a place but

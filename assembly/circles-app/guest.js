@@ -2,13 +2,13 @@
 //
 // A circle is one threadstore thread, whose id is the circle id: the id of the owner's first
 // post. The circle id is the thread's context too, so each writer's lane is signed for that
-// circle alone; a writer whose persona moved to a new key writes on in a new tree, which takes
-// the old one's place, and the posts of each of its devices' trees count. A post names its body
-// by hash, and the bodies are blobs (blobstore), fetched after each sync, kept for good for the
-// circle and served to its members. Who is in is a function of every post in every writer's
-// lane, by ranks as Matrix has power levels: the owner, the admins it names, and members. So
-// every node syncs "all" of its circles, which reads back a lane held from past its start: that
-// would leave posts out.
+// circle alone. Each device of a writer's persona writes in a tree of its own, and the posts
+// in all of them count, as far as persona says of one that is retired. A post names its body
+// by hash, and the bodies are blobs (blobstore), fetched after each sync, kept for good for
+// the circle and served to its members. Who is in is a function of every post in every
+// writer's lane, by ranks as Matrix has power levels: the owner, the admins it names, and
+// members. So every node syncs "all" of its circles, which reads back a lane held from past
+// its start: that would leave posts out.
 //
 //   join     a joiner signs a knock, good for a week, that proves it holds the circle's code,
 //            and sends it to the members it reaches, who hand it on to members that ask.

@@ -117,6 +117,7 @@ test("a stolen device: one retire settles persona, circles and forum, for newcom
   }
   assert.equal((await circleOf(bob, id)).rank, 0, "bob is no admin");
   await until(() => keeps(bob, start), 8000, "and her post is kept for good again");
+  await until(async () => !(await keeps(bob, "Send money.")), 8000, "and the thief's no more");
   // Cat, new to all, meets the thief before anyone else, and the friend, who is out.
   const cat = await person("cat");
   await meet(cat, ann, mallory);
@@ -218,6 +219,43 @@ test("a post by one not known to be in is read once another peer says so", async
   assert.deepEqual([await has(bob, id, cat), await titles()], [false, []]);
   await meet(bob, ann);
   assert.deepEqual([await has(bob, id, cat), await titles()], [true, ["Hello"]]);
+});
+
+test("a phone retired before all it posted was heard: the texts stay", async () => {
+  const phrase = await P.newPhrase(new Uint8Array(16).fill(44));
+  const boot = await bootFrom(await P.root(phrase, 1000)), bob = await person("bob");
+  const laptop = await person("laptop", boot), phone = await person("phone", deviceOf(boot.id));
+  const parts = [await link(laptop, phone)];
+  for (const n of [laptop, phone]) await n.context();
+  const status = () => act(phone, { op: "status" });
+  await act(laptop, { op: "add", code: (await status()).code, name: "phone" });
+  await until(async () => (await status()).state === "current", 8000, "the phone is added");
+  await link(bob, phone);
+  parts.push(await link(bob, laptop));
+  for (const n of [bob, laptop, phone]) await n.context();
+  const { id } = (await circles(bob, { op: "create", name: "club" })).circles[0];
+  const space = "02" + id;
+  await letIn(laptop, id, bob);
+  await until(async () => (await circleOf(phone, id))?.in, 8000, "the phone is in as well");
+
+  // Only Bob hears what the phone writes. The laptop has nothing of the forum there as it
+  // retires the phone, so that counts for nothing, until the laptop says so again with it.
+  for (const part of parts) await part();
+  for (const n of [laptop, bob, phone]) await n.context();
+  await forum(phone, { op: "start", space, title: "From the phone", text: "" });
+  const threads = async () => {
+    await forum(bob, { op: "catchUp", space });
+    await bob.idle();
+    return (await forum(bob, { op: "open", space })).threads.map((t) => t.title).join();
+  };
+  await until(async () => (await threads()) === "From the phone", 8000, "bob has it");
+  await retire(laptop, "phone");
+  await link(bob, laptop);
+  for (const n of [bob, laptop]) await n.context();
+  await until(async () => (await threads()) === "", 8000, "bob hears that it is retired");
+  await bob.context();
+  assert.equal(await threads(), "");
+  assert.ok(await keeps(bob, "From the phone\n"), "for as long as its log may count again");
 });
 
 test("a phone lets someone in as it is retired, unheard by some: in the end all see the same", async () => {

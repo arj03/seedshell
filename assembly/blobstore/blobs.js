@@ -9,6 +9,7 @@
 //   blobs.get(context, hash)                   the bytes, when held for `context`, or null
 //   blobs.pin(context, hash, pinned)           hold it for good, or let it go to the cache
 //   blobs.pinned(context, hash)                whether `context` holds it for good
+//   blobs.list(context)                        the hashes, in hex, of all held for `context`
 //   blobs.drop(context, hash)                  `context` holds it no longer
 //   blobs.fetch(peers, context, hashes, { pinned })   those held, and the rest from peers
 //   blobs.ask(peer, context, hashes)           what one peer serves, checked and not kept
@@ -30,7 +31,8 @@ const Blobs = (() => {
 
   function open({ send, mayRead = () => true, cacheBytes = 20 * 1024 * 1024, now = () => Date.now() }) {
     const data = (hash) => "x." + toHex(hash);
-    const mark = (hash, context) => `xc.${toHex(hash)}.${context.length ? toHex(context) : "_"}`;
+    const nameOf = (context) => (context.length ? toHex(context) : "_");
+    const mark = (hash, context) => `xc.${toHex(hash)}.${nameOf(context)}`;
 
     /** The cache: hash (hex) -> { at, size }. */
     const cached = once(async () => {
@@ -92,6 +94,9 @@ const Blobs = (() => {
       return true;
     }
     const pinned = async (context, hash) => (await fs.get(mark(hash, context)))?.[0] === 1;
+
+    const list = async (context) => (await fs.list("xc."))
+      .filter((k) => k.slice(68) === nameOf(context)).map((k) => k.slice(3, 67));
 
     /** `context` holds the blob no longer: it goes once no context does. */
     async function drop(context, hash) {
@@ -157,7 +162,7 @@ const Blobs = (() => {
       return out;
     }
 
-    return { keep, get, pin, pinned, drop, fetch, ask, onFrame };
+    return { keep, get, pin, pinned, list, drop, fetch, ask, onFrame };
   }
 
   return { open };

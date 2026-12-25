@@ -1,8 +1,7 @@
 // Forum's posts: what a body holds, and the threads that every member's lanes in a space make
-// together. A post names its body by hash; the body is a blob of the space (blobstore), held
-// for good while the post is, and fetched with the posts that name it (sync.js).
-
-const REPLY = 0, EDIT = 1, DELETE = 2, START = 5;   // the kinds of post
+// together. A post names its body by hash; the body is a blob of the space (blobstore),
+// fetched with the posts that name it (sync.js), and held for good as the rule says (rule.js,
+// `hold`).
 
 // ---- bodies --------------------------------------------------------------------------------
 
@@ -38,17 +37,6 @@ async function bodiesHeld(ctx, posts) {
   return posts;
 }
 
-/** `posts` by thread (hex). */
-function grouped(posts) {
-  const out = new Map();
-  for (const p of posts) {
-    const k = toHex(p.thread);
-    if (!out.has(k)) out.set(k, []);
-    out.get(k).push(p);
-  }
-  return out;
-}
-
 /** Whether a post is its thread's start. */
 const isStart = (p) => equal(p.id, p.thread);
 
@@ -71,88 +59,62 @@ async function byThread(ctx, threads = null) {
 }
 
 /** A thread's posts from every member's lane, oldest first, as shown (`shown`). */
-const inThread = (posts) => shown(posts.sort((a, b) => a.time - b.time || (toHex(a.id) < toHex(b.id) ? -1 : 1)));
+const inThread = (posts) => shown(posts.sort(byTime));
 const postsOf = async (ctx, thread) =>
   inThread((await byThread(ctx, [toHex(thread)])).get(toHex(thread)) ?? []);
 
-/** What `posts` change, by the link of the post changed, in hex: `{ edit, deleted, edits }`,
- *  the newest edit and all of them. An edit or deletion counts only by the author of the post
- *  it links, and a deletion stands over every edit. */
-function changesIn(posts) {
-  const changes = new Map();            // link hex -> { edit, deleted, edits }
+/** What the rule has this node hold for good for `posts` (rule.js, `toKeep`). The bodies are
+ *  read of those alone whose images count. */
+async function keptFor(ctx, posts) {
+  const kept = new Map();               // author, in hex -> whether their posts are kept here
   for (const p of posts) {
-    if ((p.kind !== EDIT && p.kind !== DELETE) || !equal(p.parent.author, p.author)) continue;
-    const k = toHex(concat([p.parent.author, p.parent.id]));
-    const c = changes.get(k) ?? { edit: null, deleted: false, edits: [] };
-    if (p.kind === DELETE) c.deleted = true;
-    else { c.edits.push(p); if (!c.edit || p.time > c.edit.time) c.edit = p; }
-    changes.set(k, c);
+    const who = toHex(p.author);
+    if (!kept.has(who)) kept.set(who, await keepsWhole(ctx, p.author));
+    if (!kept.get(who)) continue;
+    await bodiesHeld(ctx, [p]);
+    p.image = readBody(p.body).image;
   }
-  return changes;
+  return toKeep(posts, (who) => kept.get(who));
 }
 
-/** `posts` as shown: each with its author's newest edit applied, `edited` being its time, a
- *  deleted one without its body. */
-function shown(posts) {
-  const changes = changesIn(posts), out = [];
-  for (const p of posts) {
-    if (p.kind === EDIT || p.kind === DELETE) continue;
-    const c = changes.get(toHex(p.link));
-    if (c && c.deleted) out.push({ ...p, body: null, deleted: true });
-    else out.push(c && c.edit ? { ...p, body: c.edit.body, edited: c.edit.time } : p);
+/** Hold for good what the posts held in `threads` (hex; null for the whole space) have this
+ *  node keep, of what is here, and let the rest go to the blobstore's cache, where it lasts
+ *  until newer blobs push it out. Answers the `texts` not here, each as a post it is of, the
+ *  hashes of the `images` not here, and how many images are `held`.
+ *
+ *  It is run in a thread where posts came, or this node wrote; and in the whole space as that
+ *  is caught up on, as other posts may count since. One at a time, so that each goes by what
+ *  the one before left. */
+const holding = oneByOne();
+const hold = (ctx, threads = null) => holding(() => holdNow(ctx, threads));
+async function holdNow(ctx, threads) {
+  // Listed before the posts are read, so that a text that comes meanwhile is not let go.
+  const had = threads ? null : await blobs.list(ctx);
+  const posts = await store.posts(null, ctx, threads && threads.map(fromHex));
+  const { texts, images } = await keptFor(ctx, posts);
+  const lacking = { texts: [], images: [] };
+  /** Hold a blob for good: whether it is here. */
+  const holds = async (hash) =>
+    (await blobs.pinned(ctx, hash)) || (await blobs.pin(ctx, hash));
+  for (const p of texts.values()) {
+    if (p.body === null || !(await holds(p.bodyHash))) lacking.texts.push(p);
   }
-  return out;
-}
-
-/** The posts deleted in `posts` and their edits: each post's own author's deletions alone
- *  count, as in `changesIn`. */
-function deletedIn(posts) {
-  const changes = changesIn(posts), out = [];
-  for (const p of posts) {
-    const c = changes.get(toHex(p.link));
-    if (c && c.deleted) out.push(p, ...c.edits);
-  }
-  return out;
-}
-
-/** Let go of what `author`'s deletions in `threads` (hex) take away: the body of each post
- *  deleted and of its edits, and the images they showed, go to the blobstore's cache, as on
- *  every holder, unless a post still shown names the same bytes. There they last until newer
- *  blobs push them out, so a new key of the author's that leaves the deletion out gets them
- *  back (PERSONA.md, Keeping what a removal drops), and a post that counts again is held for
- *  good again. A deletion counts in its own thread, as `shown` has it. Run whenever posts of
- *  an author's arrive, in their threads, and after this node deletes one. */
-async function forget(ctx, author, threads) {
-  const asked = [...threads].map(fromHex);
-  const mine = await bodiesHeld(ctx, await store.posts(author, ctx, asked));
-  const dead = new Set([...grouped(mine).values()].flatMap((posts) => deletedIn(posts))
-    .map((p) => toHex(p.link)));
-  // A post deleted whose body is in the cache already was let go before.
-  const gone = [];
-  for (const p of mine.filter((p) => p.blen && p.body)) {
-    const pinned = await blobs.pinned(ctx, p.bodyHash);
-    if (dead.has(toHex(p.link)) && pinned) gone.push(p);
-    if (!dead.has(toHex(p.link)) && !pinned) await blobs.pin(ctx, p.bodyHash);
-  }
-  if (!gone.length) return;
-  const goneIds = new Set(gone.map((p) => toHex(p.link))), still = new Set();
-  for (const posts of (await byThread(ctx)).values()) {
-    const dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
-    for (const p of posts) {
-      if (goneIds.has(toHex(p.link)) || dead.has(toHex(p.link))) continue;
-      still.add(toHex(p.bodyHash));
-      const ref = p.body && readBody(p.body).image;
-      if (ref) still.add(toHex(ref.hash));
+  for (const hash of images.values()) if (!(await holds(hash))) lacking.images.push(hash);
+  // What a log that may count again has this node keep is held too, and not asked for.
+  const aside = await keptFor(ctx, threads ? [] : await store.aside(ctx));
+  for (const p of aside.texts.values()) await holds(p.bodyHash);
+  for (const hash of aside.images.values()) await holds(hash);
+  const kept = [texts, images, aside.texts, aside.images];
+  const named = posts.flatMap((p) => (p.image ? [p.bodyHash, p.image.hash] : [p.bodyHash]));
+  for (const h of had ?? named.map(toHex)) {
+    if (kept.some((of) => of.has(h)) || !(await blobs.pinned(ctx, fromHex(h)))) continue;
+    if (threads) {                      // another thread, or a log on the side, may name it
+      await holdNow(ctx, null);
+      break;
     }
+    await blobs.pin(ctx, fromHex(h), false);
   }
-  const letGo = async (hash) => {
-    if (!still.has(toHex(hash))) await blobs.pin(ctx, hash, false);
-  };
-  for (const p of gone) {
-    const ref = readBody(p.body).image;
-    if (ref) await letGo(ref.hash);
-    await letGo(p.bodyHash);
-  }
+  return { ...lacking, held: images.size - lacking.images.length };
 }
 
 /** What a post of this node's says, in a few words, for its writer to know it by. */

@@ -47,6 +47,7 @@ blobs.keep(context, hash, bytes, pinned)   // keep it for context, if the bytes 
 blobs.get(context, hash)                   // the bytes, when held for context, or null
 blobs.pin(context, hash, pinned)           // hold it for good, or let it go to the cache
 blobs.pinned(context, hash)                // whether context holds it for good
+blobs.list(context)                        // the hashes, in hex, of all held for context
 blobs.drop(context, hash)                  // context holds it no longer
 blobs.fetch(peers, context, hashes, { pinned }) // those held, and the rest from peers in turn → hash hex → bytes
 blobs.ask(peer, context, hashes)           // what one peer serves, checked and not kept

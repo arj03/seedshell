@@ -225,10 +225,10 @@ attacker's, which never hears that a key was retired.
 ### Keeping what a removal drops
 
 A deletion, a kick or a cut may be a thief's, and can be undone only while some node still has the
-bytes. A log that counts for nothing is kept for 30 days, so **blobs are what is at risk:** forum's
-bodies and images. Forum keeps those of a deleted post in its blobstore cache, the 20 MB of blobs
-kept last, and still serves them (FORUM.md, Writing). If the deletion is undone, the post counts
-again for everyone.
+bytes. A log that counts for nothing is kept for 30 days, and forum holds its texts and images
+as long. **What was deleted or cut is at risk:** forum keeps those texts and images in its
+blobstore cache, the 20 MB of blobs kept last, and still serves them (FORUM.md, What is held for
+good). If that is undone, the posts count again for everyone.
 
 This costs storage, also for what a thief writes, and a real deletion can still be fetched from
 some disks for a while. Nothing a node key signs can shorten that, as a thief could sign it too.
@@ -293,7 +293,7 @@ and node keys and pictures as bytes. No call can change which keys count.
 | `fetch(id?, peer)`, `fetch(ids)` | fetches a persona's keys from a linked peer, or with no id the peer's own; or those of all of `ids` not asked for yet, at once |
 | `profiles(ids)` | the nick and picture of each, fetched from linked peers when not held |
 | `version()` | a number that changes whenever this node learns something of a persona's keys |
-| `mine()`, `logs(app, logs)`, `found(app, logs)` | for `guest-lib/persona-restore.js`, persona's part in each app, which says what each is |
+| `mine()`, `logs(app, logs)`, `found(app, logs)`, `page(app, top, posts, last)` | for `guest-lib/persona-restore.js`, persona's part in each app, which says what each is |
 
 An app checks its own signatures, with its own `identity/verify-hybrid` against the key `keyOf`
 gives, since what it signs is under its own scope. How the view has the shell derive the top key,

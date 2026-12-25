@@ -243,11 +243,13 @@ test("a log taken to look at, which counts, is kept as any other once it does no
   // A thief retires it once more, and names nothing.
   const said = retired.get(2);
   retired.set(2, []);
+  const aside = async () => (await bob.store.aside(CTX)).map(textOf);
+  assert.deepEqual([await shown(bob), await aside()], [[], ["T 1"]], "about to go there");
   await bob.store.review();
-  assert.deepEqual([await shown(bob), onSide(bob)], [[], 1]);
+  assert.deepEqual([await shown(bob), await aside(), onSide(bob)], [[], ["T 1"], 1]);
   retired.set(2, said);
   await bob.store.review();
-  assert.deepEqual([await shown(bob), onSide(bob)], [["T 1"], 0]);
+  assert.deepEqual([await shown(bob), await aside(), onSide(bob)], [["T 1"], [], 0]);
 });
 
 test("what a retired device posted is told a page at a time, and the next time on from there", async () => {

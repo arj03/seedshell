@@ -210,6 +210,56 @@ test("who keeps what: a member keeps another's posts whole, images and all, and 
   assert.equal(await annFs.get(receipt), null);
 });
 
+test("an image is held for good while a post of someone kept shows it", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  await alone(ann);
+  const jpeg = (n) => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...Array(200).fill(n)]);
+  const hashOf = async (image) => hex(await crypto.subtle.digest("SHA-256", image));
+  const holdsImage = async (n, image) => {
+    const { fs } = n.apps.get("forum"), h = await hashOf(image);
+    if (!(await fs.get("x." + h))) return null;
+    return (await fs.get("xu." + h)) ? "cached" : "pinned";
+  };
+  const post = async (n, title, image) => {
+    const start = { op: "start", space: roomSpace, title, text: "", image };
+    return (await forum(n, start)).thread;
+  };
+  /** Ann changes the first post of `thread`. */
+  const change = async (thread, request) => {
+    const { posts: [{ link }] } = await forum(ann, { op: "thread", space: roomSpace, thread });
+    await forum(ann, { ...request, space: roomSpace, thread, link });
+  };
+  const sees = (n, title) => async () => (await titles(n, roomSpace)).includes(title);
+
+  // One that an edit takes the place of is shown no more.
+  const old = jpeg(1), edited = jpeg(2), first = await post(ann, "first", old);
+  assert.equal(await holdsImage(ann, old), "pinned");
+  await change(first, { op: "edit", text: "", image: edited });
+  assert.equal(await holdsImage(ann, old), "cached");
+  assert.equal(await holdsImage(ann, edited), "pinned");
+
+  // Bob has looked at one of Ann's as he says to keep her posts, and nobody is asked for it.
+  const both = jpeg(3), second = await post(ann, "second", both), hash = await hashOf(both);
+  await together([ann, bob, cat]);
+  await until(sees(bob, "second"), 8000, "bob sees it");
+  await forum(bob, { op: "image", space: roomSpace, thread: second, hash });
+  assert.equal(await holdsImage(bob, both), "cached", "looked at, and not kept");
+  const author = (await forum(ann, { op: "copies", space: roomSpace })).me, { workAll } = bob;
+  bob.workAll = () => {};
+  await bob.ui("forum", enc({ op: "keepWhole", space: roomSpace, author, on: true }));
+  assert.equal(await holdsImage(bob, both), "pinned", "at once");
+  bob.workAll = workAll;
+
+  // Cat, whose posts Bob does not keep, shows it too. He lets it go once Ann's is deleted.
+  await post(cat, "third", both);
+  await until(sees(bob, "third"), 8000, "bob sees cat's");
+  assert.equal(await holdsImage(bob, both), "pinned");
+  await change(second, { op: "delete" });
+  const letGo = async () => (await holdsImage(bob, both)) === "cached";
+  await until(letGo, 8000, "bob lets it go");
+  assert.equal(await holdsImage(cat, both), "pinned", "her own");
+});
+
 test("edits and deletions: a post's own author's alone count, and a deleted body is cached", async () => {
   const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
   await together([ann, bob]);
@@ -235,8 +285,8 @@ test("edits and deletions: a post's own author's alone count, and a deleted body
   const pinned = ["pinned", "pinned"], cached = ["cached", "cached"];
   assert.deepEqual([await heldBy(ann), await heldBy(bob)], [pinned, pinned]);
   await forum(bob, { op: "delete", space: roomSpace, thread, link: reply.link });
-  // Let go as the deletion arrives, with nothing read by a view: into the cache, in case Bob's
-  // next key leaves the deletion out.
+  // Let go as the deletion arrives, with nothing read by a view: into the cache, in case the
+  // deletion is cut.
   const goes = async () => (await heldBy(ann)).join() === cached.join();
   await until(goes, 8000, "ann lets both bodies go on the push");
   assert.deepEqual(await heldBy(bob), cached);

@@ -62,34 +62,26 @@ async function keepsWhole(ctx, author) {
 }
 
 /** Sync `threads` of the space from `peers`, with every log, as that says when each post was
- *  signed: of one not held yet the last `tail` items, and of a lane too. Let go of what the
- *  posts that came delete, and answer the threads that changed, in hex. */
+ *  signed: of one not held yet the last `tail` items, and of a lane too. Answers the threads
+ *  that changed, in hex. */
 async function readPosts(ctx, peers, threads, tail) {
   const { changed } = await store.sync(peers, ctx, "logs", { threads, tail });
-  const by = new Map();                 // author hex -> { author, threads: hex }
-  for (const { author, thread } of changed) {
-    const k = toHex(author);
-    if (!by.has(k)) by.set(k, { author, threads: new Set() });
-    by.get(k).threads.add(toHex(thread));
-  }
-  for (const { author, threads } of by.values()) await forget(ctx, author, threads);
-  return new Set(changed.map((c) => toHex(c.thread)));
+  return [...new Set(changed.map((c) => toHex(c.thread)))];
 }
 /** Read `threads` from `peers`, with their texts, before this node writes there. */
 async function readFirst(ctx, peers, threads) {
   const changed = await readPosts(ctx, peers, threads, LOG_TAIL);
-  const missing = changed.size ? await missingBodies(ctx, changed) : [];
+  if (!changed.length) return;
+  const missing = (await hold(ctx, changed)).texts.map((p) => p.bodyHash);
   await blobs.fetch(peers, ctx, missing, { pinned: true });
 }
 
-/** Read lane `l` back by up to `n` posts, from the first of `peers` that has them, and let go of
- *  what they delete: how many came. */
+/** Read lane `l` back by up to `n` posts, from the first of `peers` that has them: how many
+ *  came. */
 async function laneBack(ctx, peers, l, n) {
   for (const p of peers) {
     const got = await store.older(p, l.author, ctx, l.thread, n).catch(() => 0);
-    if (!got) continue;
-    await forget(ctx, l.author, [toHex(l.thread)]);
-    return got;
+    if (got) return got;
   }
   return 0;
 }
@@ -114,25 +106,8 @@ async function readStarts(ctx, peers, threads) {
  *  all, and then the threads' starts. Answers whether anything came. */
 async function takeThreads(ctx, peer, threads) {
   const tail = (await isWhole(ctx)) ? 0 : PAGE;
-  const { size } = await readPosts(ctx, [peer], threads.map(fromHex), tail);
-  return (await readStarts(ctx, [peer], threads)) || size > 0;
-}
-
-/** The bodies missing of the posts held in `threads` (hex; null for every thread), every
- *  member's, as their hashes. Those here are held for good: a body lasts as long as its post
- *  is held here, and is held again where a deletion counts no more. A post deleted, or an edit
- *  of one, is left out. */
-async function missingBodies(ctx, threads = null) {
-  const missing = new Map();
-  for (const posts of (await byThread(ctx, threads)).values()) {
-    const dead = new Set(deletedIn(posts).map((d) => toHex(d.link)));
-    for (const p of posts) {
-      if (dead.has(toHex(p.link))) continue;
-      if (!p.body) missing.set(toHex(p.bodyHash), p.bodyHash);
-      else if (p.blen && !(await blobs.pinned(ctx, p.bodyHash))) await blobs.pin(ctx, p.bodyHash);
-    }
-  }
-  return [...missing.values()];
+  const changed = await readPosts(ctx, [peer], threads.map(fromHex), tail);
+  return (await readStarts(ctx, [peer], threads)) || changed.length > 0;
 }
 
 /** The keys of the space's linked members, whom to read from and tell. */
@@ -200,11 +175,11 @@ async function hasOlder(ctx, all) {
  *  answers that something came. */
 const later = (peer, ctx, name, work) => todo(peer, `${toHex(ctx)} ${name}`,
   async () => ((await work()) ? { type: "changed", space: toHex(ctx) } : null));
-/** The same with `list`, of hex or bytes, `n` at a time. */
+/** The same with `list`, of hex, hashes or posts by their texts, `n` at a time. */
 function fewLater(peer, ctx, name, list, n, work) {
   for (let i = 0; i < list.length; i += n) {
     const few = list.slice(i, i + n), [first] = few;
-    const which = typeof first === "string" ? first : toHex(first);
+    const which = typeof first === "string" ? first : toHex(first.bodyHash ?? first);
     later(peer, ctx, `${name} ${which}`, () => work(few));
   }
 }
@@ -257,24 +232,25 @@ function readThreads(peer, ctx, threads) {
     return (await readTexts(peer, ctx, few)) && came;
   });
 }
-/** Take from `peer` the texts missing in `threads` (hex; null for all), a page at a time, and
- *  the images they show that this node keeps for others, as many as fit in one answer. Answers
- *  whether none is missing, so that there is nothing to wait for. */
+/** Hold what the posts in `threads` (hex; null for all) have this node keep (`hold`), and take
+ *  what is missing of it from `peer`: the texts, a page at a time, and the images, as many as
+ *  fit in one answer. Answers whether no text is, so that there is nothing to wait for. */
 async function readTexts(peer, ctx, threads = null) {
-  const from = (few) => blobs.fetch([peer], ctx, few, { pinned: true });
-  const images = () => later(peer, ctx, "images", async () => {
-    const { lacking } = await keptImages(ctx);
-    fewLater(peer, ctx, "image", lacking, 4, async (few) => { await from(few); });
+  const { texts, images } = await hold(ctx, threads);
+  fewLater(peer, ctx, "text", texts, PAGE, async (few) => {
+    const got = await blobs.fetch([peer], ctx, few.map((p) => p.bodyHash), { pinned: true });
+    // Only its text says which image a post shows.
+    for (const th of got.size ? grouped(few).keys() : []) {
+      later(peer, ctx, `images ${th}`, async () =>
+        readImages(peer, ctx, (await hold(ctx, [th])).images));
+    }
+    return got.size > 0;
   });
-  const missing = await missingBodies(ctx, threads);
-  fewLater(peer, ctx, "text", missing, PAGE, async (few) => {
-    const came = (await from(few)).size > 0;
-    if (came) images();
-    return came;
-  });
-  if (!missing.length) images();
-  return !missing.length;
+  readImages(peer, ctx, images);
+  return !texts.length;
 }
+const readImages = (peer, ctx, images) => fewLater(peer, ctx, "image", images, 4,
+  async (few) => { await blobs.fetch([peer], ctx, few, { pinned: true }); });
 /** A peer says threads of a space have something new, or with none named, that its author has
  *  started over there. A keeper takes no room's. */
 function hasNews(peer, ctx, threads) {
@@ -283,8 +259,8 @@ function hasNews(peer, ctx, threads) {
   later(peer, ctx, `news ${named}`, async () => {
     if ((ctx[0] === ROOM && (await keeping())) || !(await amIn(ctx))) return false;
     if (!threads.length) return readSpace(peer, ctx);
-    const { size } = await readPosts(ctx, [peer], threads, 0);
-    return size > 0 && (await readTexts(peer, ctx, named));
+    const changed = await readPosts(ctx, [peer], threads, 0);
+    return changed.length > 0 && (await readTexts(peer, ctx, named));
   });
 }
 
@@ -293,8 +269,8 @@ function hasNews(peer, ctx, threads) {
 async function getBack(peers = [], all = peers) {
   for (const ctx of await store.review(peers, all)) {
     const { id } = await names.self(), members = await linkedKeys(ctx);
-    const threads = new Set((await store.posts(id, ctx)).map((p) => toHex(p.thread)));
-    await forget(ctx, id, threads);
+    const threads = [...grouped(await store.posts(id, ctx)).keys()];
+    await hold(ctx);
     for (const peer of members) await readTexts(peer, ctx, threads);
     await store.push(members, ctx, []);
   }

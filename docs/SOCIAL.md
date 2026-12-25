@@ -145,7 +145,8 @@ view opens, and knows no more of keys that change.
 in JSON, so persona must be installed beside an app on threadstore. A root names its key by
 `ref`: the start of the id of the post that added the key (PERSONA.md, Posts about keys). Its
 `idOf`, `keys`, `version` and `profiles` are for the apps; threadstore asks `self`, `keyOf`,
-`admit`, and persona-restore.js, which answers its `standing`, `ends`, `mine`, `logs` and `found`.
+`admit`, and persona-restore.js, which answers its `standing`, `ends`, `mine`, `logs`,
+`found` and `page`.
 Every node is one of a persona's devices, or else a persona of its own key (The bundles).
 
 ## The wire
@@ -199,7 +200,7 @@ THREADSTORE.md, and Persona's in PERSONA.md.
 
 | What | Encoding |
 | --- | --- |
-| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `ends`, `mine`, `logs`, `found`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
+| Service calls | JSON, with ids and peer keys in hex, and node keys and pictures as bytes. Persona: `self`, `keyOf`, `admit`, `ends`, `mine`, `logs`, `found`, `page`, `idOf`, `fetch`, `keys`, `version`, `profiles` (persona-app/guest.js); it claims the shell's `names` service too, which the shell asks at `onHost` `names` for the context's nicks. Circles: `circles`, `members`, `isMember`, `version` (circles-app/guest.js). |
 | Persona boot note | `[persona id 32]`, the persona this node is to be a device of; kept by the shell with the seed and handed back at the `boot` op. |
 | Circle posts | In the thread whose id is the circle id, in each writer's lane. List (kind 0, owner only, its parent the one it replaces): `[4][name len u8][name][secret 16]`; the circle's code is its id and that secret. Accept (1): `[knock][change ids]`. Kick (2), ban (3), and the owner's making (4) and unmaking (5) an admin: `[target 32][n u16][change ids][m u16][the target's accept post ids]`. The change ids are what it comes after about the same person. |
 | Knock | `[3][circle 32][joiner id 32][ref 8][expires u32][nonce 16][proof 32]`, then the hybrid signature of the joiner's key that `ref` names over `"circles-knock-v3\0" ‖ those 125 bytes`. Its id is SHA-256 of the 125 bytes; `expires` is Unix seconds, at most seven days ahead; `proof` is `H("circles-code-v1\0" ‖ secret ‖ joiner id)`. |
@@ -233,22 +234,22 @@ pictures.
 
 **Circles** (`circles-app/guest.js`) keeps the circles it is in under `c.<circle>`, its own
 knock while it waits under `j.<circle>`, and knocks peers sent it under `k.<circle>.<knock
-id>`. It computes a circle's members from every post in every writer's lane, by CIRCLES.md's
-rule: first the admins, judging the owner's own kicks and bans alone, then everyone, with
-ranks; then local exclusions (`e.<id>`). Each knock is checked once against the key of its
-joiner's it names, which the names fetch from a linked peer if need be, and the result kept
-until the names move. What it could not go by yet, as a text or a key is not here, it counts, and
-the view says that something is missing: it is asked of each member as that is read from, and
-until then who is in goes by what is here. A circle's context is its id, and its lanes and the bodies they name
-(blobs, kept for good) are served only to a member's current keys. Who is in depends on every
-post, so every node keeps its circles whole (threadstore's "all": every log and lane from its
-start), and fetches the bodies missing after each sync, never while it answers a peer. A circle
-it does not know is taken only if, with the lanes a peer lets it read, the rule puts this node
-in it, which only its own knock can. Before it writes in a circle, a node syncs it with the
-members linked, so that it goes by what its persona's other devices posted. A fresh knock is
-kept by a member of its circle, from its joiner or a member, for the view to show, and handed
-to a member that asks on linking; one expired is dropped. A knock is judged once its circle was read from
-whoever sent it, as they may have said just before that the joiner had left.
+id>`. It computes a circle's members from every post in every writer's lane, by the rule in
+CIRCLES.md (`rule.js`), and leaves out its local exclusions (`e.<id>`). Each knock is checked
+once against the key of its joiner's it names, which the names fetch from a linked peer if need
+be. What it could not go by yet, as a text or a key is not here, it counts, and the view says
+that something is missing: it is asked of each member as that is read from, and until then who
+is in goes by what is here. A circle's context is its id, and its lanes and the bodies they
+name (blobs, kept for good) are served only to a member's current keys. Who is in depends on
+every post, so every node keeps its circles whole (threadstore's "all": every log and lane from
+its start), and fetches the bodies missing after each sync, never while it answers a peer. A
+circle it does not know is taken only if, with the lanes a peer lets it read, the rule puts
+this node in it, which only its own knock can. Before it writes in a circle, a node syncs it
+with the members linked, so that it goes by what its persona's other devices posted. A fresh
+knock is kept by a member of its circle, from its joiner or a member, for the view to show, and
+handed to a member that asks on linking; one expired is dropped. A knock is judged once its
+circle was read from whoever sent it, as they may have said just before that the joiner had
+left.
 
 **Forum** (`forum-app/`, its guest's files listed in `app.json`) takes a space by thread.
 Catching up, it reads the end of every member's log from the members linked (the last 256
@@ -262,18 +263,16 @@ in it. A post pushed to a member online brings its thread, whichever it is, and 
 held stays held. Asked to show all, or on a keeper's circle spaces, the whole space is synced:
 every log and every lane, each from its start. In a circle, only members' lanes are taken
 (`accepts`). A thread is drawn from every member's lane of it, in time order, with what each
-post answers. The bodies and images a deletion takes away go to blobstore's cache as it
-arrives, not when the thread is read, unless a post still shown names the same bytes. A post
-shows an image by reference, its hash and size, so reading a thread brings no image: the view
-asks for one only when it scrolls into view, and the guest fetches it then from the members
-linked, its author first, checks it against the hash the signed post names, and keeps it to
-serve to the space: for good when it keeps the poster's posts (its own, a keeper's circles, a
-member it keeps, `kw.<context>.<author>`), and otherwise in blobstore's cache of the 20 MB
-fetched last, which counts as no copy; a member's images go into that cache once this node
-stops keeping its posts. The post carries a thumbnail of a few KB, so every holder of the post
-shows it before the image comes, or when nobody who has the image is online. A keeper fetches
-every image of the spaces it keeps. The view cuts an image to a JPEG as chat does, and draws a
-thread as a tree of replies.
+post answers. A post shows an image by reference, its hash and size, so reading a thread brings
+no image: the view asks for one only when it scrolls into view, and the guest fetches it then
+from the members linked, its author first, checks it against the hash the signed post names,
+and keeps it to serve to the space. Which texts and images it holds for good follows from the
+posts held and whose it keeps: its own, those of a keeper's circles, and those of a member it
+keeps (`kw.<context>.<author>`). The rule is FORUM.md's, What is held for good (`rule.js`), and
+`hold` (posts.js) holds to it; the rest is in blobstore's cache. The post carries a thumbnail
+of a few KB, so every holder of the post shows it before the image comes, or when nobody who
+has the image is online. A keeper fetches every image of the spaces it keeps. The view cuts an
+image to a JPEG as chat does, and draws a thread as a tree of replies.
 
 **Who keeps what is asked, not tracked.** Forum's `copies` asks each linked member of a space
 which lanes of it they hold (`LIST`), and keeps each answer as a receipt with its time

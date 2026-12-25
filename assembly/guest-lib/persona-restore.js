@@ -28,6 +28,8 @@
 //   store.review(peers, linked)  do all that, with what `peers` have, or while held all those
 //                            `linked`, as one may not have let this node read at first: the
 //                            contexts where another version of a log counts now
+//   store.aside(context)     the posts here of logs that do not count, and may again: those on
+//                            the side, and those about to go there or not yet known to count
 // and the rest is threadstore's, but nothing is written while held.
 
 const Restore = (() => {
@@ -277,7 +279,16 @@ const Restore = (() => {
       }
     }
 
-    return { ...store, posts, review, sync,
+    const aside = (context) => alone(async () => {
+      const out = await side.posts(null, context), of = new Set();
+      for (const h of await store.heads(context)) {
+        if ((await countIn(store, h)) == null) of.add(toHex(h.author) + h.ref);
+      }
+      const here = of.size ? await store.posts(null, context) : [];
+      return [...out, ...here.filter((p) => of.has(toHex(p.author) + p.ref))];
+    });
+
+    return { ...store, posts, aside, review, sync,
       async publish(context, items) {
         await ready();
         await keepBodies(context, items);
