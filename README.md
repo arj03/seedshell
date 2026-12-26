@@ -33,13 +33,12 @@ part of it: it reaches seedkernel only through the published entry points of
 [CLIENT](https://github.com/arj03/seedkernel/blob/main/docs/CLIENT.md) guide).
 
 More in [docs/](docs/): [APPS](docs/APPS.md) (writing an app, and chat's wire),
-[JAM](docs/JAM.md) (jam, and running a radio), [SOCIAL](docs/SOCIAL.md) (using persona,
-circles and forum, running a keeper, and how they are built) and
-[ARCHITECTURE](docs/ARCHITECTURE.md) (trust model, files, and the seedkernel surface).
-Persona, circles and forum have a design each, which says why they have their shape:
-[PERSONA](docs/PERSONA.md), [CIRCLES](docs/CIRCLES.md), [FORUM](docs/FORUM.md), and the two
-stores circles and forum keep their data in, [THREADSTORE](docs/THREADSTORE.md) and
-[BLOBSTORE](docs/BLOBSTORE.md).
+[JAM](docs/JAM.md) (jam, and running a radio), [SOCIAL](docs/SOCIAL.md) (how persona, circles
+and forum fit together, and running a keeper) and [ARCHITECTURE](docs/ARCHITECTURE.md) (trust
+model, files, and the seedkernel surface). Persona, circles and forum have a design each, which
+says why they have their shape: [PERSONA](docs/PERSONA.md), [CIRCLES](docs/CIRCLES.md),
+[FORUM](docs/FORUM.md), and the two stores circles and forum keep their data in,
+[THREADSTORE](docs/THREADSTORE.md) and [BLOBSTORE](docs/BLOBSTORE.md).
 
 ## A name that outlives its key
 
@@ -122,7 +121,7 @@ it in `localStorage`, so it is the same peer after a reload or a restart. What t
 at a time: another tab says it is open elsewhere and offers **Use it here**, which moves it.
 
 **Nicks are an app's.** An installed app that serves `names`, such as
-[Persona](docs/SOCIAL.md#using-them), says what this node and its peers are called. Without
+[Persona](docs/PERSONA.md#the-profile), says what this node and its peers are called. Without
 one, every peer is the start of its key.
 
 **A key from a seed.** An app may ask to restart the browser as the node a seed of its own

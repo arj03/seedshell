@@ -26,8 +26,8 @@ BLOBS  [context length u8][context][n u16] n × [hash 32] → n × [length u32][
 ```
 
 A blob not held for the context, or one the peer may not read, is answered as empty, and so
-is one that would take the answer past 1 MiB: the asker asks again for what is left. A
-malformed request gets nothing.
+is one that would take the answer past 1 MiB: the asker asks again for what is left. So **a
+blob of more than 1 MiB can be kept but never fetched.** A malformed request gets nothing.
 
 ## Storage
 
@@ -43,22 +43,23 @@ In the application's own `fs` scope:
 
 ```js
 const blobs = Blobs.open({ send, mayRead, cacheBytes });
-blobs.keep(context, hash, bytes, pinned)   // keep it for context, if the bytes are its hash's → whether kept
-blobs.get(context, hash)                   // the bytes, when held for context, or null
-blobs.pin(context, hash, pinned)           // hold it for good, or let it go to the cache
-blobs.pinned(context, hash)                // whether context holds it for good
-blobs.list(context)                        // the hashes, in hex, of all held for context
-blobs.drop(context, hash)                  // context holds it no longer
-blobs.fetch(peers, context, hashes, { pinned }) // those held, and the rest from peers → hash hex → bytes
-blobs.ask(peer, context, hashes)           // what one peer serves, checked and not kept
-blobs.onFrame(peer, frame)                 // a peer's request: the reply
+// keep it for context, if the bytes are its hash's → whether kept
+blobs.keep(context, hash, bytes, pinned)
+blobs.get(context, hash)           // the bytes, when held for context, or null
+blobs.pin(context, hash, pinned)   // hold it for good, or let it go to the cache → whether held
+blobs.pinned(context, hash)        // whether context holds it for good
+blobs.list(context)                // the hashes, in hex, of all held for context
+blobs.drop(context, hash)          // context holds it no longer
+// those held, and the rest from peers → hash hex → bytes
+blobs.fetch(peers, context, hashes, { pinned })
+blobs.ask(peer, context, hashes)   // what one peer serves, checked and not kept
+blobs.onFrame(peer, frame)         // a peer's request: the reply
 ```
 
-`fetch` asks all the peers at once for what is missing, 1,024 blobs at a time, so one that is asleep
-holds up no other. It asks the same peer again while it sends some, so a cut answer is carried on
-from the same holder. `ask`
-keeps nothing, so an application can use it to check that a peer still serves what it says it
-holds.
+`fetch` asks all the peers at once for what is missing, 1,024 blobs at a time, so one that is
+asleep holds up no other. It asks the same peer again while it sends some, so a cut answer is
+carried on from the same holder. `ask` keeps nothing, so an application can use it to check that
+a peer still serves what it says it holds.
 
 ## Open questions
 

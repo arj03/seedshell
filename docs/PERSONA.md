@@ -2,11 +2,14 @@
 
 Persona gives a node an id that outlives its keys. One recovery phrase gives the id. A persona
 can be used on several devices at once, each with a key of its own. The phrase adds the first
-device, and that device adds the others. One that is lost or stolen is retired the same way: the
-first device with the phrase, and any other from the first device, without it. A retired key adds
-nothing more, and what it had posted stays, up to where a thief began. The persona bundle keeps
-and serves the posts that say which keys a persona has, and tells other apps which persona a key
-belongs to.
+device, and a device can add others. One that is lost or stolen is retired the same way: the
+first with the phrase, and any other, without it, from a device above it, such as the one that
+added it. A retired key adds nothing more, and what it had posted stays, up to where a thief
+began. The persona bundle keeps and serves the posts that say which keys a persona has, and
+tells other apps which persona a key belongs to.
+
+**What it gives up:** a post you signed is not there for good. The phrase, or a device above
+the one that signed it, can cut it, as that is how a theft is undone.
 
 ## The model
 
@@ -33,19 +36,108 @@ but not each other or the laptop.
 anything it wrote. A new device gets those from the peers and keepers it is linked to. A node
 knows only the newest it has seen: nobody can prove there is nothing newer.
 
-**Every node is a persona.** A node without a phrase is a persona of its own key, which can never
-be replaced, so the app offers to set up a phrase. A phrase set up later starts a new persona.
+**Every node is a persona.** A node without a phrase is a persona of its own key, which can
+never be replaced, so the app offers to set up a phrase. A phrase set up later starts a new
+persona, which is in none of the circles the node was in, so it is best done first.
 
 **A persona holds devices only,** never a persona or a circle. Were Ann a circle of devices
 inside her friends' circle, it would be unclear whether her phone is an admin when she is, or
 whether a ban from her phone stands once she retires the phone. This way the friends' circle
 has one member, Ann, and what any of her devices signs is hers.
 
+## Several devices
+
+**Adding one.** The new device keeps its key and shows a code, the first 16 hex digits of
+`SHA-256("persona-device-v3\0" ‖ persona id ‖ key)`. The user types the code on a device that
+has the persona, which asks the peers linked for their requests and adds the one whose key
+gives that code. The key is then no persona of its own any more, for good: a circle it owned
+has no owner left, and to leave, the device takes a new key. Each device writes its own trees,
+so two that write at once make no fork.
+
+**Retiring one.** Say Ann retires her phone on her laptop. The laptop signs that, with its own key.
+It has a copy of the phone's logs, as any peer in those rooms does, and so can say how far they had
+come. Every node that hears of it refuses anything new the phone signs, whoever delivers it.
+
+- **Everyone counts the same.** A node that has more of a log ignores the rest. One that has less
+  takes the log from any peer, checks that it goes through that point, and then takes no more. One
+  that does not go there is let go again.
+- **What the laptop had not seen does not count.** Say the phone posted while the laptop was away,
+  or in an app the laptop does not have. The Persona app says so before Ann retires it. Once the
+  laptop meets a peer that has that post, the Persona app says so, and Ann can retire the phone
+  again with that too.
+- **Cutting is retiring again at an earlier point.** Ann picks the first post in a room that is not
+  hers, and that and all after it is gone for everyone. The texts and images are no longer fetched,
+  as they are kept apart from the log.
+- **A retire is whole.** It repeats what the one before it said of the logs the laptop does not
+  have, so only the last has to be read.
+
+**A lost phone needs no more than that.** The new one is added as any device is, and writes at
+once. It takes the old one's posts from the peers, as any newcomer does.
+
+**What a stolen device did to the persona** is shown as it is retired, or later, and the user
+can cut that from some act on. A device the thief added is gone then, and one they retired is in
+use again.
+
+## When the first device is lost
+
+No other device is above the first, so this takes the phrase. If Ann still has her phone, she types
+it there, and it retires the laptop as the laptop would the phone. If she has no other device, the
+phrase adds a new one in the laptop's place, which may then retire it. The new one is empty, so it
+first takes the laptop's posts from the peers linked, as any peer does.
+
+- **Until it is retired, the laptop still counts,** and so do the circles it started. A thief can go
+  on as well, and what they do meanwhile is cut with the rest.
+- **Is it all there?** Once Ann has retired it, the Persona app shows what the new device has
+  of each of the laptop's logs, and which of the peers linked have the same or an older copy.
+  Only she knows what she wrote last.
+- **A room found later is counted then.** Ann may meet the only peer that has an old circle months
+  later, and retires the laptop again with that.
+
+**A browser that lost its posts and not its key** also asks if this is the latest. It writes
+nothing until the user answers, as that could contradict what was lost. If some of what came
+back is not theirs, someone else has that key. With the phrase the browser then takes a new one
+in its place, and can retire the old one and cut what it posted.
+
+### Two versions of the posts
+
+If one key wrote in two copies of a browser while they were apart, a log of its has two versions.
+Each peer keeps the one it met first and refuses the other. The user picks one as they retire that
+device, and it becomes everyone's. They are never merged. A thief who shows a newcomer another
+version is dealt with the same way.
+
+**A node keeps a log that counted there for 30 days,** once another version does or none. So a
+thief who has a device, and retires those below it, deletes nothing at once: undo it before that,
+and the old logs count again.
+
+## Which keys count
+
+It is worked out from the id down. The top key is the one whose hash is the id, so it needs
+nobody's word.
+
+1. **A key counts once a key that counts added it.** The phrase is at the top, and a key is one
+   level below the one that added it.
+2. **Only a key on a level above can retire it,** or one added in its place from a level above
+   it, and for good. It can be retired again, and the last retire counts. Of two made at once
+   it is that of the highest key, and of two as high, that of the one added first.
+3. **Of a retired key, only the posts up to its end are believed.** A device it had added before
+   that goes on.
+
+So what counts depends only on which posts a node holds, and not on who sent them or in what
+order. A persona has at most 64 keys, retired ones too, counted from the top down, so a thief's
+cannot crowd out those above.
+
+The rule is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts alone: it
+asks nobody and waits for nothing. How much of a log counts by it is for each app to say, as only
+that has the logs (`countOf` in `assembly/guest-lib/persona-restore.js`).
+`test/persona-keys.test.mjs` holds both against the three rules above, written out a second time,
+on every history of a few steps that a few devices can make. And at random, on the stores the apps
+use: once the stolen device is retired where it was stolen, all is as if there had been no thief.
+
 ## Posts about keys
 
 A post adds a key, retires one, or renames the one that signs it. It is a threadstore post
-(THREADSTORE.md) in the tree of the key that signs it, under the context `persona`, and syncs as
-any other does.
+([THREADSTORE](THREADSTORE.md)) in the tree of the key that signs it, under the context
+`persona`, and syncs as any other does.
 
 ```
 add        kind 1
@@ -72,64 +164,11 @@ body       the name the device that signs it has from then on, UTF-8, at most 32
   nothing after. One that the retire does not name counts for nothing. `first` says which log it is
   only to who has it.
 
-**Which keys count** is worked out from the id down. The top key is the one whose hash is the id,
-so it needs nobody's word.
-
-1. **A key counts once a key that counts added it.** The phrase is at the top, and a key is one
-   level below the one that added it.
-2. **Only a key on a level above can retire it,** or one added in its place, and for good. It can
-   be retired again, and the last retire counts. Of two made at once it is that of the highest key.
-3. **Of a retired key, only the posts up to its end are believed.** A device it had added before
-   that goes on.
-
-So what counts depends only on which posts a node holds, and not on who sent them or in what
-order. A persona has at most 64 keys, retired ones too, counted from the top down, so a thief's
-cannot crowd out those above.
-
-The rule is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts alone: it
-asks nobody and waits for nothing. How much of a log counts by it is for each app to say, as only
-that has the logs (`countOf` in `assembly/guest-lib/persona-restore.js`).
-`test/persona-keys.test.mjs` holds both against the three rules above, written out a second time,
-on every history of a few steps that a few devices can make. And at random, on the stores the apps
-use: once the stolen device is retired where it was stolen, all is as if there had been no thief.
-
-## Several devices
-
-**Adding one.** The new device keeps its key and shows a code, the first 16 digits of the hash of
-the persona's id and that key. The user types the code on a device that has the persona, which
-asks the peers linked for their requests and adds the one whose key gives that code. The key is
-then no persona of its own any more, for good: a circle it owned has no owner left, and to leave,
-the device takes a new key.
-Each device writes its own trees, so two that write at once make no fork.
-
-**Retiring one.** Say Ann retires her phone on her laptop. The laptop signs that, with its own key.
-It has a copy of the phone's logs, as any peer in those rooms does, and so can say how far they had
-come. Every node that hears of it refuses anything new the phone signs, whoever delivers it.
-
-- **Everyone counts the same.** A node that has more of a log ignores the rest. One that has less
-  takes the log from any peer, checks that it goes through that point, and then takes no more. One
-  that does not go there is let go again.
-- **What the laptop had not seen does not count.** Say the phone posted while the laptop was away,
-  or in an app the laptop does not have. The Persona app says so before Ann retires it. Once the
-  laptop meets a peer that has that post, the Persona app says so, and Ann can retire the phone
-  again with that too.
-- **Cutting is retiring again at an earlier point.** Ann picks the first post in a room that is not
-  hers, and that and all after it is gone for everyone. The texts and images are no longer fetched,
-  as they are kept apart from the log.
-- **A retire is whole.** It repeats what the one before it said of the logs the laptop does not
-  have, so only the last has to be read.
-
-**A lost phone needs no more than that.** The new one is added as any device is, and writes at
-once. It takes the old one's posts from the peers, as any newcomer does.
-
-**What a stolen device did to the persona** is shown as it is retired, or later, and the user
-can cut that from some act on. A device the thief added is gone then, and one they retired is in
-use again.
-
 ### Signing with the phrase
 
-The phrase adds the first device, can retire any and add one in its place, and closes the persona.
-It is typed in the Persona view, which derives the top key, signs, and forgets both.
+The phrase adds the first device, can retire any and add one in its place, and closes the
+persona. It is typed in the Persona view, which derives the top key, has the shell sign with
+it, and forgets both.
 
 Each time, the phrase signs a whole new tree with all it has to say. Its ref is a number, one
 higher than the last, and 4 random bytes: `[number u32][random 4]`. **The highest ref counts,**
@@ -142,35 +181,6 @@ node that meets both takes the same one. A device added in the other tree then s
 not the persona's, and the user types the phrase once more. If they did not sign both, someone
 else has the phrase, and the persona should be closed.
 
-## When the first device is lost
-
-No other device is above the first, so this takes the phrase. If Ann still has her phone, she types
-it there, and it retires the laptop as the laptop would the phone. If she has no other device, the
-phrase adds a new one in the laptop's place, which may then retire it. The new one is empty, so it
-first takes the laptop's posts from the peers linked, as any peer does.
-
-- **Until it is retired, the laptop still counts,** and so do the circles it started. A thief can go
-  on as well, and what they do meanwhile is cut with the rest.
-- **Is it all there?** Once Ann has retired it, the Persona app shows what the new device has of each
-  of the laptop's logs, and which of the peers linked have the same or an older copy. She knows what
-  she wrote last; no peer can prove that it holds everything.
-- **A room found later is counted then.** Ann may meet the only peer that has an old circle months
-  later, and retires the laptop again with that.
-
-**A browser that lost its posts and not its key** also asks if this is the latest. It writes nothing
-until the user answers, as that could contradict what was lost.
-
-### Two versions of the posts
-
-If one key wrote in two copies of a browser while they were apart, a log of its has two versions.
-Each peer keeps the one it met first and refuses the other. The user picks one as they retire that
-device, and it becomes everyone's. They are never merged. A thief who shows a newcomer another
-version is dealt with the same way.
-
-**A node keeps a log that counted there for 30 days,** once another version does or none. So a
-thief who has a device, and retires those below it, deletes nothing at once: undo it before that,
-and the old logs count again.
-
 ## Keys from the phrase
 
 A phrase is 12 BIP-39 English words: 128 bits and a 4-bit checksum, so a mistyped word is almost
@@ -182,11 +192,11 @@ top seed   = SHA-256("persona-top-v1\0" ‖ root)
 persona id = SHA-256(top key)          the key's 1,984 bytes: Ed25519 and ML-DSA-65
 ```
 
-The KDF is slow on purpose, because a phrase is easier to guess than a random seed. It is PBKDF2, as
-WebCrypto has that wherever a phrase is typed, and the host's crypto has no Argon2. The top key
-is a blob whose hash is the id (BLOBSTORE.md), so any peer that has the persona can give it. If
-the phrase is lost, the first device can no longer be retired, and the user should start a new
-persona while a device still works.
+The KDF is slow on purpose, because a phrase is easier to guess than a random seed. It is
+PBKDF2, as WebCrypto has that wherever a phrase is typed, and the host's crypto has no Argon2.
+The top key is a blob whose hash is the id ([BLOBSTORE](BLOBSTORE.md)), so any peer that has
+the persona can give it. If the phrase is lost, the first device can no longer be retired, and
+the user should start a new persona while a device still works.
 
 ## From a key to its persona
 
@@ -208,14 +218,15 @@ Two personas are never linked: one person's two phrases are two personas.
 until each node hears that it is retired. It cannot touch a device above it or beside it. Retiring
 it where it was stolen undoes all of it, what it did and what it posted, but for:
 
-- **What it read.** Nothing is encrypted, so it saw everything the device held and everything
-  the persona's circles serve.
+- **What it read:** everything the device held, and everything the persona's circles serve.
+  Encrypting what is on disk would not change that, as the device has to read it.
 - **The impersonation** until then, and what others did in reply.
 - **A removal whose data no node holds any more** (below).
 
 **In a circle,** a cut undoes what the thief did there. An admin they made is none, and whoever
 they let in is out, with all those let in by them, unless another member accepted them too
-(CIRCLES.md). The member list is still worth a look after a theft.
+([CIRCLES](CIRCLES.md#when-a-writers-key-changes)). The member list is still worth a look after
+a theft.
 
 **A thief with the phrase** owns the persona for good. The owner can only close it and start a
 new one.
@@ -227,11 +238,12 @@ attacker's, which never hears that a key was retired.
 
 ### Keeping what a removal drops
 
-A deletion, a kick or a cut may be a thief's, and can be undone only while some node still has the
-bytes. A log that counts for nothing is kept for 30 days, and forum holds its texts and images
-as long. **What was deleted or cut is at risk:** forum keeps those texts and images in its
-blobstore cache, the 20 MB of blobs kept last, and still serves them (FORUM.md, What is held for
-good). If that is undone, the posts count again for everyone.
+A deletion, a kick or a cut may be a thief's, and can be undone only while some node still has
+the bytes. Forum holds the texts and images of a log that stopped counting for as long as the
+log is kept ([above](#two-versions-of-the-posts)). **What was deleted or cut is at risk:**
+forum keeps those texts and images in its blobstore cache, the 20 MB of blobs kept last, and
+still serves them ([FORUM](FORUM.md#what-is-held-for-good)). If that is undone, the posts count
+again for everyone.
 
 This costs storage, also for what a thief writes, and a real deletion can still be fetched from
 some disks for a while. Nothing a node key signs can shorten that, as a thief could sign it too.
@@ -274,7 +286,7 @@ Threadstore's and blobstore's keys are in the bundle's own `fs` scope, and besid
 
 | Key | |
 | --- | --- |
-| `said` | that the user said this node's own posts are their latest, under which key, and the context's `lost` then (APPS.md) |
+| `said` | which persona this node is to be a device of, and that the user said its own posts are their latest, under which key, and the context's `lost` then ([APPS](APPS.md#2-the-guest-the-apps-behaviour)) |
 | `logs.<app>` | how far each log of the persona's devices goes in that app here, as it last said |
 | `side.` | in each app's scope, the versions of logs this node gave up, as threadstore keeps them |
 | `since.<tree>` | in each app's scope, since when it has been there |
@@ -300,7 +312,7 @@ and node keys and pictures as bytes. No call can change which keys count.
 
 An app checks its own signatures, with its own `identity/verify-hybrid` against the key `keyOf`
 gives, since what it signs is under its own scope. How the view has the shell derive the top key,
-sign with it and restart with a new one is in [SOCIAL](SOCIAL.md#the-bundles).
+sign with it and restart with a new one is in [SOCIAL](SOCIAL.md#what-binds-them).
 
 ## Prior work
 
@@ -350,8 +362,7 @@ Each part has been done before:
 What differs is how they fit together:
 
 - **No server and no total order.** did:plc's directory orders the operations, and KERI's
-  witnesses are ones the identifier names. Here, as in Keyhive, any peer serves the keys, and a
-  node knows only the newest it has seen.
+  witnesses are ones the identifier names. Here, as in Keyhive, any peer serves the keys.
 - **Every node undoes a theft.** The user picks where the thief's posts begin, and a node that
   learns of it reads them no more. A recovery cuts the log at one point in did:plc and KERI
   too. In atproto the new host restores what a backup held, and in Keyhive what a revoked key
