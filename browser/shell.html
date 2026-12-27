@@ -7,7 +7,8 @@
 <meta name="theme-color" content="#0e0f12" />
 <title>seedshell</title>
 <!-- script-src includes 'unsafe-inline' on purpose: the app UIs run in a sandboxed
-     blob: iframe, and a blob: document inherits this page's CSP. The UI is arbitrary
+     blob: iframe, which in a browser with no service workers inherits this page's CSP
+     (in others, that of the page view-worker.js serves). The UI is arbitrary
      app content (any author's signed bundle), and its scripts are inline, so
      without 'unsafe-inline' every app UI is dead on arrival. That is safe here
      because the iframe is sandboxed without allow-same-origin: it has an opaque
@@ -17,15 +18,16 @@
      WebAssembly.instantiate (bundle modules, libsodium, QuickJS).
 
      This policy is NOT what holds a view: connect-src has to let this page reach
-     whatever relay the user names, and a view inherits that. Each view is loaded
-     with a policy of its own in front of it (view-guard.js), which both apply
-     beside this one and which lets it reach nothing. Since both apply, what a
+     whatever relay the user names, and a view may inherit that. Each view is loaded
+     with a policy of its own in front of it (view-guard.js), which applies beside
+     any it inherits and which lets it reach nothing. Since both apply, what a
      view's policy gives it back this one has to allow as well: that is why
      font-src and media-src name data: here, which this page loads nothing from.
 
-     frame-src is blob: alone, which is where a view is loaded from. It is also what
-     a view may navigate its own frame to, so it names no server, this page's own
-     included.
+     frame-src is blob:, which is where a view is loaded from, and 'self' for the one
+     page views are opened from. It is also what a view may navigate its own frame
+     to, so once that page is loaded, and before any view is, view-guard.js
+     (viewOpener) adds a policy that leaves blob: alone, and no server.
 
      worker-src allows blob: because that is where an app's MODULES run since guest
      ABI 6: the host's module table stands each one up in its own worker so a call
@@ -42,7 +44,7 @@
   style-src 'self' 'unsafe-inline';
   connect-src 'self' ws: wss:;
   worker-src 'self' blob:;
-  frame-src blob:;
+  frame-src 'self' blob:;
   img-src 'self' data: blob:;
   media-src 'self' data: blob:;
   font-src 'self' data:;
@@ -64,6 +66,14 @@
     <button id="parked-take" class="primary" type="button">Use it here</button>
   </div>
 </div>
+
+<!-- Shown when an app asks to open a link (shell.js `askToOpen`). -->
+<dialog id="link-ask" class="link-ask">
+  <p id="link-ask-who"></p>
+  <code id="link-ask-url"></code>
+  <button id="link-ask-no" type="button" autofocus>Cancel</button>
+  <button id="link-ask-open" class="primary" type="button">Open</button>
+</dialog>
 
 <header class="topbar">
   <div class="brand">

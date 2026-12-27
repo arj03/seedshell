@@ -224,6 +224,7 @@ is nothing beside a view once it is running.
 | `app.onShown(fn)` | `fn()` each time the view is in front again. The shell hides a view and never loads it again. |
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open, which a call started from the shell is with. An app that never says calls every linked peer. |
 | `app.contact(peer)` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to. |
+| `app.open(url)` | Open a website in a new tab. Only from a click, and the user is shown the whole address and asked first. |
 | `app.cast(room, msg)`, `app.tell(room, to, msg)` | With the room pipe: an object to every linked member of a room, or to one. |
 | `app.onFrame(fn)` | With the room pipe: `fn(from, room, msg)` for a peer's message. |
 
@@ -247,6 +248,8 @@ script of its own in front (`browser/view-guard.js`). So a view is written with 
   WASM, and a worker made from a blob.
 - **An inline handler** (`onclick="…"`) and a `javascript:` URL do not run: listen with
   `addEventListener`. A script the view makes itself runs if it carries its code.
+- **A link is opened by the shell,** with `app.open(url)` from a click on it. Do not use an
+  `<a href>` to a website: a click on it may put the browser's error page in the view's place.
 - **There is no WebRTC,** nor in a frame the view makes, and no camera or microphone, which is
   why a call is the shell's.
 - **An `<audio>` given a `blob:` URL stalls** in Chromium without an error, so a view that
@@ -254,9 +257,10 @@ script of its own in front (`browser/view-guard.js`). So a view is written with 
 - **It reads and writes nothing on disk,** but may hand the user a file it has put together, as
   a link to a blob of its own, which is how jam saves a track.
 
-One thing is left that no policy stops: a `<link rel="preconnect">` or `dns-prefetch` opens a
-connection to, or looks up, a name of the view's choosing. So a view can tell a server it names
-a little at a time, and hears nothing back.
+In Chrome and Edge, from version 152, a view opens no connection either. Other browsers have no
+way to ask for that (a Connection Allowlist), and there one thing is left: a `<link rel="preconnect">` or `dns-prefetch`, a link
+or a download makes the browser connect to, or look up, a name of the view's choosing. So a
+view can tell a server it names a little at a time, and hears nothing back.
 
 ### The messages underneath
 
@@ -271,6 +275,7 @@ a little at a time, and hears nothing back.
 | shell → view | `{ type: "shown" }` | The view is in front again. |
 | view → shell | `{ type: "conv", room?: hex, to?: hex }` | The conversation now open. |
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact. |
+| view → shell | `{ type: "open", url: string }` | Open an `https:` or `http:` address in a new tab. |
 | view → shell | `{ type: "keys", id, seeds: [Uint8Array 32] }` | Up to 16 seeds. Answered `{ type: "keys", id, keys }`, or with `error`. |
 | view → shell | `{ type: "sign", id, seed: Uint8Array 32, msg: Uint8Array }` | At most 16 KiB to sign. Answered `{ type: "sign", id, sig }`, or with `error`. |
 | view → shell | `{ type: "boot", seed: Uint8Array 32 \| null, note: Uint8Array, keep?: boolean }` | A note of at most 16 KiB, and not empty with a seed. One the shell does not do is answered `{ type: "boot-refused", why }`. |

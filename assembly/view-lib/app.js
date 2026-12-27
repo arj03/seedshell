@@ -18,6 +18,8 @@
 //   app.conv({ room } | { to })    which conversation is open (ids in hex), or none; calls
 //                                  started from the shell's call bar go there
 //   app.contact(peer)              ask the shell to make a known peer a contact
+//   app.open(url)                  ask the shell to open a website in a new tab. Only from a
+//                                  click, and the user is shown the address and asked first
 //   app.nameOf(key)                a peer's (or this node's) nick, or the start of its key
 //   app.keysOf(seeds)              the public node keys 32-byte master seeds give, each
 //                                  [ed pk 32][ml pk 1952]: a promise, from the shell's crypto
@@ -110,6 +112,7 @@ const app = (() => {
     onShown: (fn) => { heard.shown = fn; },
     conv: (open = {}) => post({ type: "conv", room: open.room, to: open.to }),
     contact: (peer) => post({ type: "contact", peer }),
+    open: (url) => post({ type: "open", url: String(url) }),
     nameOf: (key) => (key === ctx?.me ? ctx.nick : ctx?.nicks[key]) || key.slice(0, 8),
     keysOf: async (seeds) =>
       (await askShell({ type: "keys", seeds: seeds.map(bytesOf) })).keys.map(bytesOf),

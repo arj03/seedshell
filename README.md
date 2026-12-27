@@ -213,5 +213,7 @@ that keeps data, and chat the reference for an app with a guest of its own. [APP
   App tab's **Diagnostics** for an offer: it failed verification, or it is not an app this
   shell runs (another contract version, or it reaches a host service no app is granted).
 - **`this node already holds its 8 app slots`.** Remove an app to install another.
+- **`The shell could not start`.** It names `view-worker.js` when that file, which stands
+  beside `shell.html`, was not served or was blocked.
 - **A button in a view does nothing, or a font or image is missing.** Views run with no
   network and no inline handlers; see [The view](docs/APPS.md#3-the-view-uihtml).

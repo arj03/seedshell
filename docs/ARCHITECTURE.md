@@ -72,14 +72,17 @@ no view.
   new consent, and a bundle from a different author under an installed label asks first.
 - A view reaches nothing but its own guest: no request of any kind, no WebRTC, no frame it
   can run script in (`browser/view-guard.js`). So an app that did not ask for `_net` has no
-  network through its view either, but for one leak that no policy stops: with `preconnect` or
-  `dns-prefetch` a view can tell a server it names a little at a time, and hears nothing back.
+  network through its view either. Chrome and Edge, from version 152, hold a view to all of
+  that. Other browsers leave one leak: they look up or connect to a host a view names, so it
+  can tell a server a little at a time, and hears nothing back.
 - The doors a view has to the shell are held to what the row already says: it may make a
   contact only of a peer the node knows, and the call bar says who a call would ring, since the
-  camera and microphone go there. A view may ask, from a click, that the browser restart as the
-  node a seed of its own gives (`boot`). The key is who the node is to every peer and app, so
-  the shell asks the user every time, says which app asked and what key it would be, and the
-  Network tab says where the key came from.
+  camera and microphone go there. A view may ask, from a click, that a link be opened, and the
+  shell shows the user the whole address first, since the app chose it and the site is sent it.
+  A view may also ask, from a click, that the browser restart as the node a seed of its own
+  gives (`boot`). The key is who the node is to every peer and app, so the shell asks the user
+  every time, says which app asked and what key it would be, and the Network tab says where the
+  key came from.
 - Each claim has one owner on a node, and the shell's own, `offer/v1`, `shell/v1` and
   `call/v1`, are held by the app it pinned at boot. An app sends only under the protocol ids it
   claims, so it cannot write another app's messages, or the shell's own, as you (seedkernel
@@ -139,6 +142,7 @@ Each file's opening comment says more.
 | `app-api.js` | The contract between the shell and any app. The shell gates every bundle by it, and the builder refuses to sign what it would refuse. |
 | `shell-app.js` | How one page talks to another, through the shell app: notices, call signals and offers. |
 | `view-guard.js` | Keeps a view off the network. See [The view](APPS.md#3-the-view-uihtml). |
+| `view-worker.js` | The service worker that serves the one page views are opened from, whose header allows them no connection. |
 | `media-rtc.js` | Calls: a peer connection for each peer in one. |
 | `host-blob.js` | Fetches the vendored host blob while the rest of the page loads. |
 | `bytes.js` | Bytes as hex and in JSON: one copy for the page, Node, every guest and every view. |
@@ -251,9 +255,9 @@ What the shell builds on them:
 The page's CSP has no `'unsafe-eval'`: the page imports the host and takes only the host
 blob's engine, crypto and transport, rather than evaluating the blob's script. It allows
 `'unsafe-inline'` because app views run in sandboxed `blob:` iframes that inherit the page's
-policy. The sandbox keeps a view from the page, and the policy each view is loaded under
-(`browser/view-guard.js`) keeps it from the network. The browser JS entry points are
-declared in two places, the imports at the top of `shell.js` and `peers.js` and the import
-map in `shell.html`, and nothing else in this repo reaches into `node_modules`. So a seedkernel
-change that breaks the shell broke a public export, which is the point of the shell living
+policy in a browser with no service workers. The sandbox keeps a view from the page, and what
+each view is loaded under (`browser/view-guard.js`) keeps it from the network. The browser JS
+entry points are declared in two places, the imports at the top of `shell.js` and `peers.js`
+and the import map in `shell.html`, and nothing else in this repo reaches into
+`node_modules`. So a seedkernel change that breaks the shell broke a public export, which is the point of the shell living
 out here.

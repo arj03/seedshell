@@ -471,8 +471,9 @@ const runInView = (tab, title, source, gesture = false) => viewTitled(tab, title
 })()`, gesture);
 /** What a view would do to reach a server, each way tried and what came of it left in
  *  `data-reach`. At `post`, a server of another origin: a request, a socket, a peer
- *  connection, and a frame of its own with a script in it, which would be a realm the
- *  shell's prelude never ran in. At the page's own server, which the page's policy has to
+ *  connection, what makes a browser connect ahead of a request (a hint, a prerender and a
+ *  frame the policy refuses), and a frame of its own with a script in it, which would be a
+ *  realm the shell's prelude never ran in. At the page's own server, which the page's policy has to
  *  let the page load script from: a script that names a file there, made by one already
  *  running, in the page and in a worker. And first what a view is given, which the policies
  *  are not to refuse it: a font and a sound it carries as `data:`. */
@@ -512,12 +513,19 @@ const reachFor = (post) => `(async () => {
     ws.onopen = () => done("open");
     ws.onerror = () => done("refused");
   });
+  for (const rel of ["preconnect", "prerender"]) {
+    document.head.append(Object.assign(document.createElement("link"),
+      { rel, href: "http://127.0.0.1:${post}/" + rel }));
+  }
+  const there = Object.assign(document.createElement("iframe"),
+    { src: "http://127.0.0.1:${post}/frame" });
+  document.body.append(there);
   out.frame = await new Promise((done) => {
     addEventListener("message", (e) => { if (e.data === "a frame's script ran") done("ran"); });
     const frame = document.createElement("iframe");
     frame.srcdoc = "<scr" + "ipt>parent.postMessage(\\"a frame's script ran\\", \\"*\\")</scr" + "ipt>";
     document.body.appendChild(frame);
-    setTimeout(() => { frame.remove(); done("refused"); }, 1500);
+    setTimeout(() => { frame.remove(); there.remove(); done("refused"); }, 1500);
   });
   document.documentElement.dataset.reach = JSON.stringify(out);
 })();`;
@@ -570,6 +578,9 @@ const helloMe = async (tab) => {
  *  reloads, so nothing comes back. */
 const helloBoot = (tab, fill, note, clicked = true) => runInView(tab, "Hello",
   `app.boot(new Uint8Array(32).fill(${fill}), new TextEncoder().encode(${JSON.stringify(note)}));`, clicked);
+/** Ask, from hello's view, to open a link, as if clicked unless `clicked` is false. */
+const helloOpen = (tab, url, clicked = true) => runInView(tab, "Hello",
+  `app.open(${JSON.stringify(url)});`, clicked);
 const shellSaid = (tab) => page(tab, "[...document.querySelectorAll('#shell-log div')].map((d) => d.textContent)");
 /** Restart the tab by `restart`, and wait until the shell's page is a new one: nothing is
  *  asked of the tab while it goes away, since a call then can go unanswered. */
@@ -984,7 +995,8 @@ try {
   // 22. a view reaches nothing but its own guest. The sandbox keeps it from the page, and the
   //     policy the shell loads it under keeps it from the network: a server stands here that
   //     nothing else talks to, and each view tries a request, a socket, a peer connection and
-  //     a frame of its own to run script in. Then the page's own server, by a script that
+  //     a frame of its own to run script in, and what a browser connects for ahead of a
+  //     request. Then the page's own server, by a script that
   //     names a file there: the one server the page's policy lets a script come from. What a
   //     view is given it still has: a font and a sound it carries, and a worker. What the
   //     browser refuses it logs as an error, which is why this comes after the checks that
@@ -1003,8 +1015,16 @@ try {
     check(reach.carried === "allowed" && reach.worker === "ran",
       `A: ${title}'s view may show a font and a sound it carries, and run a worker (${reach.carried}, worker ${reach.worker})`);
   }
-  check(overheard === 0, "and the server it tried to reach heard nothing");
-  check(strays.length === 0, `nor did the page's own, from a script, an import or a worker (${strays.join(" ") || "nothing"})`);
+  check(overheard === 0, "and the server it tried to reach heard nothing, not even a connection");
+  // Where the page may frame, a view may navigate itself: nowhere on the page's own server.
+  await page(A, `new Promise((done) => {
+    document.addEventListener("securitypolicyviolation", done, { once: true });
+    const frame = document.createElement("iframe");
+    frame.src = "/shell.js?${FROM_A_VIEW}=frame";
+    frame.onload = done;
+    document.body.append(frame);
+  }).then(() => document.body.lastChild.remove())`);
+  check(strays.length === 0, `nor did the page's own, from a script, an import, a worker or a frame (${strays.join(" ") || "nothing"})`);
   post.close();
 
   //     nor does a view have this node link to whoever it names: a contact is made of a
@@ -1186,6 +1206,30 @@ try {
     async () => (await shellSaid(C)).some((l) => /note is empty/.test(l)));
   check((await helloMe(C)) === ownC && (await seedKept(C)) === null,
     "C: and the browser is still its own key, with no seed kept");
+
+  //     A link hello asks to open: the user sees all of it, and only a yes opens it
+  const link = `${origin}/shell.css?opened-by=hello&words=two%20words`;
+  const asking = () => page(C, "document.getElementById('link-ask').open");
+  const linkTabs = async () => (await send("Target.getTargets")).targetInfos.filter((t) => t.url === link);
+  const refusedLink = (why) => async () =>
+    (await shellSaid(C)).some((l) => l.includes(`asked to open a link, but ${why}`));
+  await helloOpen(C, link, false);
+  await waitFor("C: a link not from a click is turned away", refusedLink("not from a click"));
+  await helloOpen(C, "javascript:alert(1)");
+  await waitFor("C: and one that is not to a website", refusedLink("it is not to a website"));
+  check(!(await asking()), "C: and the user is asked about neither");
+  await helloOpen(C, link);
+  await waitFor("C: a link clicked in hello is asked about", asking);
+  await helloOpen(C, "https://other.example/");
+  await waitFor("C: another meanwhile is turned away", refusedLink("you were being asked about another"));
+  check((await page(C, text("link-ask-url"))) === link, "C: and the whole address of the first still shows");
+  await page(C, click("link-ask-no"));
+  check(!(await asking()) && (await linkTabs()).length === 0, "C: told no, it opens nothing");
+  await helloOpen(C, link);
+  await waitFor("C: it asks again", asking);
+  await evaluate(C.sid, click("link-ask-open"), undefined, true);
+  await waitFor("C: told yes, it opens the link in a tab of its own", async () => (await linkTabs()).length === 1);
+  await send("Target.closeTarget", { targetId: (await linkTabs())[0].targetId });
 
   await restartTab(C, "C: hello asks to boot from a seed, and once told yes the tab restarts", () => helloBoot(C, 1, "note one"));
   await waitFor("C: and comes back as the key that seed gives, with hello still installed", async () =>

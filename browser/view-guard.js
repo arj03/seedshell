@@ -1,10 +1,9 @@
 // Keeps an app's view off the network.
 //
 // The iframe sandbox (shell.js `mountView`) gives a view an opaque origin, which keeps it
-// away from the shell's DOM, keys and storage, but not from the network: a blob: document
-// inherits the shell page's CSP, which must allow WebSockets to any relay. A view is granted
-// nothing of its own (the app's reach is its guest's, per its manifest), so `guardView`
-// adds two things to the view's page before it loads:
+// away from the shell's DOM, keys and storage, but not from the network. A view is granted
+// nothing of its own (the app's reach is its guest's, per its manifest), so three things
+// hold it. `guardView` adds the first two to its page, and `viewOpener` gives the third:
 //
 //   a policy   prepended to the head (`VIEW_POLICY`, `VIEW_SCRIPT_POLICY`). Policies stack,
 //              so this only restricts further: no requests, no frames, no form submission,
@@ -13,6 +12,10 @@
 //              RTCPeerConnection, since CSP can't stop WebRTC from contacting the STUN/TURN
 //              servers a script names (Chromium doesn't support the `webrtc` directive). It
 //              then runs the view's scripts in order.
+//   a list     a Connection Allowlist that allows none. CSP refuses requests, but not the
+//              connections a browser makes ahead of one: a preconnect or DNS hint, or the
+//              start of a navigation it then refuses, each to a host the view names. Nor
+//              does it refuse `<link rel="prerender">`, which in Chromium is a request.
 //
 // The view's scripts are "held" (given a non-executable type) so only the prelude can run
 // them. With 'strict-dynamic', a script runs only if it is the hashed prelude or was created
@@ -20,7 +23,7 @@
 // view, a srcdoc frame it creates, or a blob it navigates to. Inline handlers (`onclick=`)
 // and `javascript:` URLs don't run; views use `addEventListener`.
 //
-// Known gap: `<link rel="preconnect">` and `dns-prefetch` aren't covered by CSP, so a view
+// Known gap: only Chromium has Connection Allowlists (since 152). In another browser a view
 // can leak a little at a time through hostnames it chooses. It receives nothing back.
 //
 // Browser only (DOMParser, WebCrypto).
@@ -71,8 +74,8 @@ const preludeHash = btoa(String.fromCharCode(
 /** The view's main policy. `default-src 'none'` blocks every request (fetch, XHR, WebSocket,
  *  WebTransport, beacons, images, styles, fonts, prefetch). It allows back only what needs no
  *  network: inline styles, `data:`/`blob:` images and media, `data:` fonts and blob workers
- *  (which inherit this policy and have no WebRTC). shell.html's policy also applies, so it
- *  must allow these too. */
+ *  (which inherit this policy and have no WebRTC). In a browser with no service workers
+ *  shell.html's policy also applies, so it must allow these too. */
 export const VIEW_POLICY = [
   "default-src 'none'",
   `script-src 'sha256-${preludeHash}' 'strict-dynamic' 'wasm-unsafe-eval'`,
@@ -88,11 +91,10 @@ export const VIEW_POLICY = [
 ].join("; ");
 
 /** A second policy. Under 'strict-dynamic', a running script may load a script from any
- *  URL (also `import()` and `importScripts`), and shell.html's policy allows the page's own
- *  server, so a view could leak data in a request URL there. This policy allows inline
- *  script only; since a script must pass both policies, scripts a view creates can run but
- *  can't load anything. `worker-src` is repeated because it would otherwise fall back to
- *  this `script-src`, which has no `blob:`. */
+ *  URL (also `import()` and `importScripts`), so a view could leak data in a request URL
+ *  there. This policy allows inline script only; since a script must pass both policies,
+ *  scripts a view creates can run but can't load anything. `worker-src` is repeated because
+ *  it would otherwise fall back to this `script-src`, which has no `blob:`. */
 export const VIEW_SCRIPT_POLICY = "script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:";
 
 /** Return the view's HTML with the policies and prelude prepended to its head, and every
@@ -123,4 +125,38 @@ export function guardView(html) {
   prelude.text = PRELUDE;
   doc.head.prepend(charset, ...policies, prelude);
   return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+}
+
+/** Resolves to `openView(frame, html)`, which opens a view in its frame, already in the
+ *  page, and returns its blob: URL. The page view-worker.js serves does it, so that the
+ *  view, and whatever it opens, has that page's Connection Allowlist. A browser with no
+ *  service workers has no allowlists either, and this page does it.
+ *
+ *  Call it before there is any view: shell.html lets this page frame its own server for that
+ *  one page, and here that ends, since where this page may frame, a view may navigate. */
+export async function viewOpener() {
+  let open = (frame, html) =>
+    (frame.src = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" })));
+  if (navigator.serviceWorker) {
+    const scope = "./view-opener";
+    const reg = await navigator.serviceWorker.register("./view-worker.js", { scope });
+    const worker = reg.active ?? reg.waiting ?? reg.installing;
+    while (worker.state !== "activated") {
+      await new Promise((r) => worker.addEventListener("statechange", r, { once: true }));
+    }
+    const opener = document.createElement("iframe");
+    opener.hidden = true;
+    opener.src = scope;
+    await new Promise((r) => {
+      opener.addEventListener("load", r, { once: true });
+      document.body.append(opener);
+    });
+    open = opener.contentWindow.openView;
+    if (!open) throw new Error("view-worker.js did not serve the page that views are opened from");
+  }
+  const policy = document.createElement("meta");
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content = "frame-src blob:";
+  document.head.append(policy);
+  return open;
 }

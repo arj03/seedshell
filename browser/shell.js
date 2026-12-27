@@ -22,7 +22,7 @@ import { Peers, REQUEST_MS, ROOM_NAME_RE, friendlyRoom, worker } from "./peers.j
 import { MediaCalls } from "./media-rtc.js";
 import { APP_GRANTS, APP_OP_BOOT, APP_OP_NAMES, APP_OP_NEXT, APP_OP_UI, MAX_BOOT_NOTE, MAX_KEY_SEEDS, MAX_SIGN_BYTES, MAX_QUEUED_RENDERS, NAMES_SERVICE, admitGate, appFacts, bundleDigest, installRefusal, removalRefusal } from "./app-api.js";
 import { EMPTY, concat, fromHex, fromJson, toHex, toJson } from "./bytes.js";
-import { guardView } from "./view-guard.js";
+import { guardView, viewOpener } from "./view-guard.js";
 import { CALL_PROTO, OFFER_PROTO, SHELL_OP_TELL, SHELL_OP_SIGNAL, SHELL_OP_OFFER } from "./shell-app.js";
 import { shellBundleBytes, SHELL_AUTHOR_HEX, SHELL_APP } from "./shell-bundle.js";
 
@@ -246,6 +246,14 @@ async function holdNode() {
   parked.hidden = true;
 }
 await holdNode();
+
+// What opens each app's view (`mountView`). Waited for here, before the page shows who it is:
+// from there on it runs without a wait until it listens for all a user can do.
+const openView = await viewOpener().catch((err) => {
+  showAppsNotice(`The shell could not start: ${err.message}`);
+  clearTimeout(appsNoticeTimer);   // nothing works until a reload, so it stays
+  throw err;
+});
 
 /** The browser's files: its store in IndexedDB, or memory when it keeps nothing. */
 let files;
@@ -636,15 +644,12 @@ function postContext() {
 
 function mountView(rec) {
   if (!rec.ui) return;
-  // shell.html's `frame-src blob:` is what stops a view navigating itself to a server
-  // (guardView's frame-src only covers frames the view creates). Keep it.
   // In front at once if it replaces the app that was, as after an upgrade or a Clear.
   const frame = el("iframe", { className: "app-frame", title: `${rec.name} UI` });
   frame.classList.toggle("hidden", rec.key !== activeAppKey);
   frame.setAttribute("sandbox", "allow-scripts allow-forms allow-downloads");
-  rec.blobUrl = URL.createObjectURL(new Blob([guardView(rec.ui)], { type: "text/html;charset=utf-8" }));
-  frame.src = rec.blobUrl;
   appPanel.insertBefore(frame, diagnostics);
+  rec.blobUrl = openView(frame, guardView(rec.ui));
   rec.frame = frame;
 }
 
@@ -1306,9 +1311,35 @@ window.addEventListener("message", (ev) => {
     return;
   }
 
+  // Open a link in a new tab (`askToOpen`).
+  if (msg.type === "open") { askToOpen(rec, msg.url); return; }
+
   // Restart the tab as the node a seed gives (`bootFromSeed`).
   if (msg.type === "boot") bootFromSeed(rec, msg);
 });
+
+const linkAsk = document.getElementById("link-ask");
+document.getElementById("link-ask-no").onclick = () => linkAsk.close();
+
+/** An app asks to open a link, which its view cannot. The user decides, seeing the whole
+ *  address: the app chose it, so it may carry anything the app knows to the site. */
+function askToOpen(rec, address) {
+  const refuse = (why) => shellPrint(`${rec.name} asked to open a link, but ${why}.`, "sys");
+  let url;
+  try { url = new URL(address); } catch { return refuse("it is not a whole address"); }
+  if (!["https:", "http:"].includes(url.protocol)) return refuse("it is not to a website");
+  if (!navigator.userActivation.isActive) return refuse("not from a click, so you were not asked");
+  // One at a time, so the address cannot change under the click that opens it.
+  if (linkAsk.open) return refuse("you were being asked about another");
+  document.getElementById("link-ask-who").textContent =
+    `${rec.name} asks to open ${url.host} in a new tab. The site is sent this whole address:`;
+  document.getElementById("link-ask-url").textContent = url.href;
+  document.getElementById("link-ask-open").onclick = () => {
+    linkAsk.close();
+    window.open(url.href, "_blank", "noopener,noreferrer");
+  };
+  linkAsk.showModal();
+}
 
 /** Send `rec`'s guest the `boot` op (app-api.js); its answer goes to the view. */
 async function tellBooted(rec) {

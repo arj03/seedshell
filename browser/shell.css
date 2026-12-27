@@ -683,3 +683,14 @@
   }
   .parked-card h2 { margin: 0 0 0.5rem; font-size: 1.1rem; }
   .parked-card p { color: var(--muted); margin: 0 0 1rem; }
+
+  .link-ask {
+    max-width: 28rem; padding: 1.5rem; border-radius: 8px; color: inherit;
+    background: var(--panel); border: 1px solid var(--line-2);
+  }
+  .link-ask::backdrop { background: rgb(0 0 0 / 0.6); }
+  .link-ask p { margin: 0 0 0.75rem; }
+  .link-ask code {
+    display: block; max-height: 40vh; overflow: auto; overflow-wrap: anywhere;
+    margin-bottom: 1rem;
+  }
