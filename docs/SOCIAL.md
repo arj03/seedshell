@@ -1,9 +1,9 @@
 # Persona, circles and forum: how they fit together
 
 Persona says who wrote something, circles who is in, and forum what they said. Under them,
-threadstore keeps the signed posts, and blobstore the bytes those name. Each has a document of
-its own. This one says what none of them can: what each leaves to the others, and why it is
-split there. After that come [who can read it and who keeps
+threadstore keeps the signed posts, and blobstore the actual content. Each has docs describing
+them in detail. This one says what none of them can: what each leaves to the others, and why it
+is split there. After that come [who can read it and who keeps
 it](#who-can-read-it-and-who-keeps-it), and how to [run a keeper](#keeper-mode).
 
 ## How they fit together
@@ -25,23 +25,23 @@ it](#who-can-read-it-and-who-keeps-it), and how to [run a keeper](#keeper-mode).
 | [Circles](CIRCLES.md) | Which people are in, and what each may change. | Which keys they have, and what they say. |
 | [Forum](FORUM.md) | What a thread shows, and what a node keeps of it. | Who wrote it, and who may read it. |
 | [Threadstore](THREADSTORE.md) | What an author signed, and what is missing of it. | What a post means, which keys count, and who may read. |
-| [Blobstore](BLOBSTORE.md) | Whether bytes are those a hash names. | Which hashes matter, and who may read. |
+| [Blobstore](BLOBSTORE.md) | The bytes a hash names. | Which hashes matter, and who may read. |
 
 **Each asks only those below it.** Circles needs persona, and forum needs both, so they are
 installed in that order. Persona needs neither.
 
-**One reply, through all five.** Ann replies in a circle's thread from her phone:
+An example of **one reply, through all five.** Ann replies in a circle's thread from her phone:
 
 1. **Forum** on her phone tells the members linked that the thread has news. Bob's reads it
    from her.
 2. What comes is Ann's, signed by the phone's key. **Circles** says that Ann is in.
 3. **Persona** gives the key, and says that it is in use. **Threadstore** checks the signature
-   with it, and that the posts go on from those Bob has.
+   with it, and that the posts extend what Bob already has from Ann.
 4. **Blobstore** fetches the reply's text, and checks it against the hash the post names.
 5. **Forum** works out what the thread shows from all the posts Bob has, and draws it with
-   Ann's nick, which is persona's.
+   Ann's nick and profile picture it gets from persona.
 
-**A change is made in one place,** and the others follow without knowing why:
+**Each app has a clear responsibility,** so a change is made in one place and the others follow:
 
 - **Ann's phone is stolen, and she retires it.** Persona says how far its logs count, and the
   other apps are given none of its posts past there. So what the thief wrote is gone from the
@@ -53,21 +53,20 @@ installed in that order. Persona needs neither.
 
 ## The rules
 
-Persona, circles and forum each decide by a rule in a file of its own. A rule is handed the
-posts a node holds, and goes by those: it asks nobody, waits for nothing and looks at no clock.
-The rest of the app reads posts from peers, which decides nothing, and draws what the rule
-says.
+Persona, circles and forum each have their rules for deciding what is allowed defined in one
+place. A rule set is handed the posts a node holds, and goes by those: it asks nobody, waits
+for nothing and looks at no clock. The rest of the app reads posts from peers, which decides
+nothing, and draws what the rule set says.
 
-This is where the design ended, and not where it began. Working out who is in a circle used to
-wait for peers, so one that slept left the old members showing. What the forum holds for good
-was worked out by four functions, at different times. With each decision in one place:
+That gives three things:
 
 - **All who hold the same posts agree,** in whatever order they came, so nothing has to be
   settled between nodes.
-- **A rule can be tried on everything.** It needs no nodes and no network, so a test runs it on
-  every history of a few steps, and on long ones at random, a thief's among them. It compares
-  the file that ships with the words of its document, written out a second time. The first such
-  test of circles found that a kick could bring back someone another member had let in.
+- **A rule set can be tried on everything.** It needs no nodes and no network, so a test runs it
+  on every history of a few steps, and on long ones at random, a thief's among them. It compares
+  the file that ships with the words of its document, written out a second time. This makes
+  the rules easier to reason about, and finds logic bugs, such as a kick that brought back
+  someone another member had let in.
 - **What is left to test together is that they fit:** that one retire settles all three apps,
   or that a peer asleep holds up nobody else (`test/social.test.mjs`).
 
@@ -132,20 +131,22 @@ was in. The Persona app explains each step where you take it.
 
 ## Who can read it, and who keeps it
 
-In a circle its members can read what you write, and in a room anyone who has its name, who can
-post there too. Nobody can on the way: every link between peers is encrypted, and the relay
-only passes it on.
+In a circle only its members can read and write, and in a room anyone who has its name can.
+Nobody can read it on the wire: every link between peers is encrypted, and the relay only
+passes it on.
 
 What is kept on disk is not encrypted, in a browser or at a keeper. That is less of a risk than
 it sounds: whoever gets into a member's device can open the app and read its circles anyway,
 and a keeper is a member too, so the keys would be on the same machine. It is still a risk to
-remove one day, above all at a keeper, which has everyone's posts in one place.
+remove one day, above all for the keeper, which stores a lot of data for peers.
 
 Nothing makes others forget. Someone removed from a circle keeps what they have, and what you
 delete is gone from view for everyone who hears of it, but can stay on some disks for a while.
+That is so that what a thief deletes can be brought back.
 
-Everything is kept in the browser, and by the peers who hold it. Persona and forum each show
-who keeps what is yours, as those peers last said.
+Everything you write is kept in your browser, and other peers hold what they have read of it.
+A member can choose to keep all your posts, and a keeper keeps everyone's in its circles.
+Persona and forum show who keeps what of yours.
 
 ## Keeper mode
 
@@ -160,24 +161,23 @@ npm run keeper -- --relay ws://<relay key>.<secret>@localhost:8080 --room <room>
                   [--key keeper.key] [--nick keeper] [--every 60]
 ```
 
-It runs `bundle/persona.skb`, `circles.skb` and `forum.skb`, so build first. It catches up as
-it starts, before it meets anyone, and then every `--every` seconds, and prints what it holds
-when that changes:
+It uses `bundle/persona.skb`, `circles.skb` and `forum.skb`. It catches up as it starts, before
+it meets anyone, and then every `--every` seconds, and prints what it holds when that changes:
 
 ```
 holds 1 circle(s), 3 member(s), 2 forum tree(s), 14 post(s), 1 image(s)
 ```
 
-**Having it keep a circle.** Copy the circle's code from **Circles** and start the keeper with
+**To keep a circle.** Copy the circle's code from **Circles** and start the keeper with
 `--join <code>`; a later `--join` adds another circle. It asks to join, as anyone does, so
-nobody can put a keeper in a circle it was not started to ask for. Join the keeper's room in
-the shell, so the two link, and **Accept** its request on the circle. The request is kept on
-disk, so a keeper restarted before anyone accepts goes on asking.
+nobody can put a keeper in a circle it was not started to ask for. Join the keeper's room, so
+the two of you link, and **Accept** its request on the circle. The request is kept on disk, so
+a keeper restarted before anyone accepts goes on asking.
 
 **A member's way back.** A member whose browser was cleared, or who restores a persona on a new
-device, gets everything back from the keeper alone, once linked to it. Circles gets the circle
-([CIRCLES](CIRCLES.md#sync)), and forum then the posts, the member's own among them. Any member
-linked could give them the same; the keeper is the one that always is.
+device, gets everything back from a keeper it links to. Circles gets the circle
+([CIRCLES](CIRCLES.md#sync)), and forum then the posts. Any member linked gives what it holds,
+but the keeper holds everything and is always on.
 
 **What it is made of.** It runs the three bundles as they are, in the headless shell
 (`node/shell.mjs`, `hostNode`). Its store is a directory (`--dir`, `keeper-data`), and its key
@@ -185,9 +185,9 @@ a file (`--key`, `keeper.key`), minted on its first start. It is a persona of th
 browser with no phrase is, with the nick `--nick`. So after a restart it is the same peer and
 the same persona, holding the same data. It writes nothing else.
 
-Each app has a `keep` call, which only the keeper's script makes, never a view. It makes the
-three in turn, each round. They answer at once with what is held, and what they ask peers for
-shows in the next round:
+Each app has a `keep` call that only the keeper uses. The keeper makes the three in turn, each
+round. They answer at once with what is held, and what they ask peers for shows in the next
+round:
 
 | App | `keep` |
 | --- | --- |

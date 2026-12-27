@@ -145,11 +145,11 @@ then, on each node:
 Which kicks and bans count follows from the owner's word alone. Who is in is then computed from
 the owner outward until nothing changes.
 
-The rule is a file of its own, `assembly/circles-app/rule.js`, which goes by the posts alone:
-it asks nobody and waits for nothing. `test/circles-rule.test.mjs` holds that file against the
-rule above, written out a second time: on every history of a few steps that a few people can
-make, the owner on two devices, and on long ones at random, with an attacker who signs
-anything.
+The rule set is a file of its own, `assembly/circles-app/rule.js`, which goes by the posts
+alone: it asks nobody and waits for nothing. `test/circles-rule.test.mjs` holds that file
+against the rule above, written out a second time: on every history of a few steps that a few
+people can make, the owner on two devices, and on long ones at random, with an attacker who
+signs anything.
 
 ## Posts
 

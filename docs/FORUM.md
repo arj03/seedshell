@@ -90,7 +90,7 @@ has the same bytes held.
 image are held for good again. A log that counts for nothing is kept for 30 days, as it may
 count again, and what its posts have a node hold is held as long.
 
-The rule is a file of its own, `assembly/forum-app/rule.js`, which goes by the posts alone.
+The rule set is a file of its own, `assembly/forum-app/rule.js`, which goes by the posts alone.
 `test/forum-rule.test.mjs` holds it to the words above, written out a second time: on every
 history of a few posts, in every order, and on long ones at random.
 

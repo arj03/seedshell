@@ -126,9 +126,9 @@ So what counts depends only on which posts a node holds, and not on who sent the
 order. A persona has at most 64 keys, retired ones too, counted from the top down, so a thief's
 cannot crowd out those above.
 
-The rule is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts alone: it
-asks nobody and waits for nothing. How much of a log counts by it is for each app to say, as only
-that has the logs (`countOf` in `assembly/guest-lib/persona-restore.js`).
+The rule set is a file of its own, `assembly/persona-app/keys.js`, which goes by the posts
+alone: it asks nobody and waits for nothing. How much of a log counts by it is for each app to
+say, as only that has the logs (`countOf` in `assembly/guest-lib/persona-restore.js`).
 `test/persona-keys.test.mjs` holds both against the three rules above, written out a second time,
 on every history of a few steps that a few devices can make. And at random, on the stores the apps
 use: once the stolen device is retired where it was stolen, all is as if there had been no thief.
