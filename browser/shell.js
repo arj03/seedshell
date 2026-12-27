@@ -1218,6 +1218,15 @@ dropzone.addEventListener("drop", async (e) => {
   if (!dt || !dt.files || dt.files.length === 0) return;
   for (const f of dt.files) await loadDroppedFile(f);
 });
+// Dropped anywhere else, a link would be opened, and a view chooses the link in what it has
+// the user drag. A text field may take what is dropped on it, as text.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (e) => {
+    if (e.target instanceof HTMLInputElement) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "none";
+  });
+}
 openAppsBtn.addEventListener("click", () => showTab("apps"));
 
 // ─── what a view says to the shell ─────────────────────────────────────

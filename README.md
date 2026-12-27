@@ -93,6 +93,7 @@ an app is installed only once the apps it needs are.
 | `npm run radio -- <dir>` | Starts a [radio](docs/JAM.md#the-radio) on a directory of music. |
 | `npm run keeper -- …` | Starts a [keeper](docs/SOCIAL.md#keeper-mode) for circles. |
 | `npm run smoke`, `npm test`, `npm run e2e` | The tests: two shells and the real apps with no page, the apps' guests and a keeper, and the page in a real Chrome or Edge. |
+| `npm run leaks` | Tries every way we know for an app's view to reach a server, in a real Chrome or Edge. Run it before a release, and with a browser's next version. |
 
 The rest are in `package.json`, and [ARCHITECTURE](docs/ARCHITECTURE.md) says what each is.
 
@@ -202,7 +203,7 @@ that keeps data, and chat the reference for an app with a guest of its own. [APP
   `../seedkernel/WASM`.
 - **`seedkernel-wasm not found`.** The sibling checkouts are missing or misnamed.
 - **`npm run smoke` can't find the boot bundle.** Run `npm run build` first.
-- **`npm run e2e` finds no browser.** Set `E2E_BROWSER` to the path of Chrome, Edge or
+- **`npm run e2e` or `npm run leaks` finds no browser.** Set `E2E_BROWSER` to the path of Chrome, Edge or
   Chromium.
 - **Peers never appear.** Both browsers need the same relay URL and the same room.
 - **The relay reads as unreachable, but it is running.** The URL lacks the relay's secret,

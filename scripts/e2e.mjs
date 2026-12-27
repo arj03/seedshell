@@ -35,42 +35,18 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import net from "node:net";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { dirname, join, extname, isAbsolute } from "node:path";
+import { dirname, join, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
 import { transportBundleBytes } from "seedkernel-wasm/transport-bundle";
+import { findBrowser, openBrowser, serveFile } from "./browser.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // ── what it runs against ──────────────────────────────────────────────────────
 
-/** A Chromium-family browser: the one E2E_BROWSER names, else the first usual place that
- *  holds one. They all take the same flags and speak the same DevTools protocol. */
-function findBrowser() {
-  if (process.env.E2E_BROWSER) return process.env.E2E_BROWSER;
-  const env = process.env;
-  const candidates = process.platform === "win32" ? [
-    join(env["ProgramFiles(x86)"] ?? "", "Microsoft/Edge/Application/msedge.exe"),
-    join(env.ProgramFiles ?? "", "Microsoft/Edge/Application/msedge.exe"),
-    join(env.ProgramFiles ?? "", "Google/Chrome/Application/chrome.exe"),
-    join(env["ProgramFiles(x86)"] ?? "", "Google/Chrome/Application/chrome.exe"),
-    join(env.LOCALAPPDATA ?? "", "Google/Chrome/Application/chrome.exe"),
-  ] : process.platform === "darwin" ? [
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-  ] : ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge"];
-  return candidates.find((p) => existsSync(p)) ?? null;
-}
-
-const browserPath = findBrowser();
-if (!browserPath || !existsSync(browserPath)) {
-  console.error(browserPath
-    ? `e2e: E2E_BROWSER names ${browserPath}, which does not exist`
-    : "e2e: no Chrome, Edge or Chromium found — set E2E_BROWSER to the path of one");
-  process.exit(2);
-}
+const browserPath = findBrowser("e2e");
 const relayPath = join(root, "node_modules", "seedrelay", "server.mjs");
 for (const [path, why] of [
   [join(root, "bundle", "chat.skb"), "run `npm run build` first"],
@@ -90,19 +66,13 @@ const freePort = () => new Promise((resolve) => {
   s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
-// The page, served from browser/ with caching off, as `npm run serve` does.
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
-  ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
 // What a view asked this server for, which is to be nothing (step 22): a view's requests
 // carry this mark.
 const FROM_A_VIEW = "from-a-view";
 const strays = [];
 const server = http.createServer((req, res) => {
   if (req.url.includes(FROM_A_VIEW)) strays.push(req.url);
-  const path = join(root, "browser", decodeURIComponent(new URL(req.url, "http://x").pathname));
-  if (!existsSync(path)) { res.writeHead(404).end(); return; }
-  res.writeHead(200, { "content-type": MIME[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" });
-  res.end(readFileSync(path));
+  serveFile(join(root, "browser"), req, res);
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -139,17 +109,13 @@ const radioSaid = [];
 const keeperHome = mkdtempSync(join(tmpdir(), "seedshell-e2e-keeper-"));
 /** What the keeper said: what it holds, and for a run that fails. */
 const keeperSaid = [];
-const browser = spawn(browserPath, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
-  "--no-first-run", "--disable-gpu", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-  "--autoplay-policy=no-user-gesture-required", "--mute-audio",
-  "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+const { proc: browser, send, listeners } = openBrowser(browserPath, profile, [
+  "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+  "--autoplay-policy=no-user-gesture-required", "--mute-audio"]);
 browser.on("error", (err) => {
   console.error(`e2e: could not start ${browserPath}: ${err.message}`);
   void cleanup().then(() => process.exit(2));
 });
-// A browser that went away is reported above, or by the step waiting on it, not by a
-// write to its closed pipe.
-browser.stdio[3].on("error", () => {});
 procs.push(browser);
 
 async function cleanup() {
@@ -163,32 +129,6 @@ async function cleanup() {
   for (const dir of [profile, saved, music, radioHome, keeperHome]) {
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }); } catch {}
   }
-}
-
-// ── the DevTools protocol, over the browser's pipe ────────────────────────────
-//
-// One JSON message per NUL-terminated chunk, each way. A command names the session (a tab,
-// or a frame in its own process) it is for; an event names the one it came from.
-let nextId = 0;
-const pending = new Map();
-const listeners = [];
-let inbox = Buffer.alloc(0);
-browser.stdio[4].on("data", (chunk) => {
-  inbox = Buffer.concat([inbox, chunk]);
-  for (let end; (end = inbox.indexOf(0)) >= 0; inbox = inbox.subarray(end + 1)) {
-    const m = JSON.parse(inbox.subarray(0, end).toString("utf8"));
-    if (m.id === undefined) { for (const l of listeners) l(m); continue; }
-    const p = pending.get(m.id);
-    pending.delete(m.id);
-    if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result);
-  }
-});
-function send(method, params = {}, sessionId) {
-  const id = ++nextId;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    browser.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + "\0");
-  });
 }
 
 // What the pages logged as an error, the frames that run in a process of their own, and

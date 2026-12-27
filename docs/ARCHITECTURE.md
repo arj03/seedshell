@@ -186,6 +186,7 @@ Each file's opening comment says more.
 | `scripts/smoke.mjs` | Two nodes with no page, on the real transport: chat, jam, hello, the radio and the shell app. Run it after a seedkernel update. |
 | `test/`, `assembly/*/test/` | `npm test`: persona, circles, forum and the keeper in real seedkernel hosts, and their rules and the two stores by themselves. |
 | `scripts/e2e.mjs` | The page and every app's view, in a headless Chrome, Edge or Chromium. |
+| `scripts/leaks.mjs` | Every way we know for a view to reach a server (`leak-ways.mjs`), tried from a view and from a page nothing holds, in the same browsers. |
 | `scripts/bench-threadstore.mjs` | What threadstore costs as it grows. Run by hand. |
 
 What the shell reads of an app (its name, version, description and view) rides in the
