@@ -155,6 +155,9 @@ async function tryWays(browser, side) {
     const name = `${way} at home`;
     pages[name] = page(name, way, `${origin}/asked/${side}/${way}?secret`, "");
   }
+  // A browser parses a script this long in parts, and it is to run whole.
+  const long = "a long script";
+  pages[long] = pageOf(`/*${"x".repeat(4e6)}*/ parent.postMessage("${long}", "*");`);
   const tab = await openTab(browser);
   await goTo(browser, tab, `/page-${side}`);
   const never = await evaluate(browser, tab, opening(pages, side));

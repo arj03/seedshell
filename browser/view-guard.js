@@ -41,8 +41,8 @@ const RUNS = new Set(["", "module", "importmap", "application/ecmascript", "appl
   "text/x-ecmascript", "text/x-javascript"]);
 
 /** The prelude. It removes WebRTC (and bails out, running nothing, if it can't), then
- *  re-creates each held script with its original type so it runs. The MutationObserver
- *  fires at each script boundary during parsing, so scripts still run in document order.
+ *  re-creates each held script with its original type so it runs. It does so in document
+ *  order, once the whole page is parsed: before that, a script may be there without its text.
  *
  *  The policy names this text by hash, and it must not contain `</script`. */
 const PRELUDE = `(() => {
@@ -60,12 +60,9 @@ const PRELUDE = `(() => {
     live.text = held.text;
     held.replaceWith(live);
   };
-  const sweep = () => {
+  document.addEventListener("readystatechange", () => {
     for (const held of document.querySelectorAll(${JSON.stringify(`script[type="${HELD}"]`)})) run(held);
-  };
-  const parsing = new MutationObserver(sweep);
-  parsing.observe(document, { childList: true, subtree: true });
-  document.addEventListener("DOMContentLoaded", () => { sweep(); parsing.disconnect(); }, { once: true });
+  }, { once: true });
 })();`;
 
 const preludeHash = btoa(String.fromCharCode(
