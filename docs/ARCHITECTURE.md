@@ -144,7 +144,7 @@ Each file's opening comment says more.
 | `view-guard.js` | Keeps a view off the network. See [The view](APPS.md#3-the-view-uihtml). |
 | `view-worker.js` | The service worker that serves the one page views are opened from, whose header allows them no connection. |
 | `media-rtc.js` | Calls: a peer connection for each peer in one. |
-| `host-blob.js` | Fetches the vendored host blob while the rest of the page loads. |
+| `host-blob.js` | Fetches and unpacks the vendored host blob while the rest of the page loads. |
 | `bytes.js` | Bytes as hex and in JSON: one copy for the page, Node, every guest and every view. |
 
 **The apps** (`assembly/`)
@@ -226,7 +226,7 @@ shell uses them for:
 | `seedkernel-wasm` | `loadCrypto`, in the bundle builder, the radio and the tests |
 | `seedkernel-wasm/platform-web` | `browserPlatform`, the page's platform over the host blob |
 | `seedkernel-wasm/platform` | `platformHost`, the host the page's node is stood up by |
-| `seedkernel-wasm/host-web.skb` | The host blob without its script, vendored beside the page and read by the smoke test |
+| `seedkernel-wasm/host-web.skb` | The host blob without its script, vendored gzipped beside the page and read by the smoke test |
 | `seedkernel-wasm/shell-core` | `bootShell`, the headless shell's node |
 | `seedkernel-wasm/bundle` | `verifyBundle` on a dropped or offered bundle, `genesisHash` for the digest a consent names, and `isHostService` to tell a host service from another app's service in `requires` |
 | `seedkernel-wasm/bundle-author` | Signing, in the offline builders only |

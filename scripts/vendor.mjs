@@ -5,9 +5,10 @@
 // The whole `build-min` tree is copied, since its modules import siblings by relative path.
 // Falls back to the readable `build/` if the minified one doesn't exist.
 
-import { cpSync, mkdirSync, existsSync, rmSync, readdirSync, statSync, copyFileSync } from "node:fs";
+import { cpSync, mkdirSync, existsSync, rmSync, readdirSync, readFileSync, statSync, copyFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -77,13 +78,17 @@ cpSync(hostSrc, resolve(vendor, "seedkernel"), { recursive: true });
 // The host blob: qjs.wasm, libsodium and ML-DSA-65 (§12.4), the same bytes Node and native
 // nodes run, so the shell admits exactly the bundles they admit. The `-web` build leaves out
 // the host script, since the page runs the host from the modules copied above.
+//
+// Gzipped here and unpacked by the page (host-blob.js), since most servers send a type they do
+// not know uncompressed. Not named .gz, which some send as `Content-Encoding: gzip`: the browser
+// would unpack it first.
 {
   const src = resolve(rawDir, "host-web.skb");
   if (!existsSync(src)) {
     console.error("missing build/host-web.skb, in the seedkernel checkout: cd WASM && npm run build");
     process.exit(2);
   }
-  copyFileSync(src, resolve(vendor, "host-web.skb"));
+  writeFileSync(resolve(vendor, "host-web.skb.gzip"), gzipSync(readFileSync(src), { level: 9 }));
 }
 
 // ── seedrelay's room client (sibling checkout, `file:../seedrelay`) ──────────

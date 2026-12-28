@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const version = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).version;
@@ -39,7 +40,7 @@ run("npm", "run", "build");
 const kernelTag = read(resolve(root, "../seedkernel"), "describe", "--tags", "--abbrev=0");
 const hostWeb = await fetch(`https://github.com/arj03/seedkernel/releases/download/${kernelTag}/host-web.skb`);
 if (!hostWeb.ok) throw new Error(`seedkernel ${kernelTag} has no published host-web.skb (${hostWeb.status})`);
-writeFileSync(resolve(root, "browser/vendor/host-web.skb"), Buffer.from(await hostWeb.arrayBuffer()));
+writeFileSync(resolve(root, "browser/vendor/host-web.skb.gzip"), gzipSync(await hostWeb.arrayBuffer(), { level: 9 }));
 
 run("npm", "run", "smoke");
 run("npm", "test");
