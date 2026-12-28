@@ -91,7 +91,6 @@ an app is installed only once the apps it needs are.
 | --- | --- |
 | `npm run build` | Signs the apps into `bundle/`, and vendors the runtime. Run it after a change to an app, or to seedkernel. |
 | `npm run radio -- <dir>` | Starts a [radio](docs/JAM.md#the-radio) on a directory of music. |
-| `npm run keeper -- …` | Starts a [keeper](docs/SOCIAL.md#keeper-mode) for circles. |
 | `npm run smoke`, `npm test`, `npm run e2e` | The tests: two shells and the real apps with no page, the apps' guests and a keeper, and the page in a real Chrome or Edge. |
 | `npm run leaks` | Tries every way we know for an app's view to reach a server, in a real Chrome or Edge. Run it before a release, and with a browser's next version. |
 

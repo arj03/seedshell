@@ -316,6 +316,7 @@ and node keys and pictures as bytes. No call can change which keys count.
 | `profiles(ids)` | the nick and picture of each, fetched from linked peers when not held |
 | `version()` | a number that changes whenever this node learns something of a persona's keys |
 | `mine()`, `logs(app, logs)`, `found(app, logs)`, `page(app, top, posts, last)` | for persona's part in each app, `guest-lib/persona-restore.js`, which explains them |
+| `linked(peers)`, `next(peer)` | the shell's part, for a [node with none](SOCIAL.md#keeper-mode) |
 
 An app checks its own signatures, with its own `identity/verify-hybrid` against the key `keyOf`
 gives, since what it signs is under its own scope. How the view has the shell derive the top key,

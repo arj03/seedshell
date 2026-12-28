@@ -96,12 +96,10 @@ guest.peer = async (caller, frame) => {
 | `guest.view(msg)` | The app's own view calls. | The answer to that call. |
 | `guest.peer(caller, frame)` | A peer's frame comes under a protocol the app claims. `caller` is the key the transport authenticated. | To a request, the reply, as bytes, for that peer alone. To a one-way frame, a render for the view, or null. |
 | `guest.context(ctx)` | The context changed. | None. |
+| `guest.app(ask, app)` | Another app, whose id is `app`, calls a service this one claims, in JSON. | JSON, back to that app and nowhere else. |
 | `guest.linked(peer)`, `guest.look(peer)` | A peer is linked; no job is left with one. | None: they note what there is to do with it (`todo`, below). |
 | `guest.boot(note)` | Once, before the context, with the note this app kept with the seed the node booted from, or an empty one when this app gave no such seed. | A render. By default `{ type: "boot", note }`, or nothing for an empty one. |
 | `guest.names()` | The shell asks an app serving `names` what peers are called. | `{ [key]: nick, version }` as UTF-8 JSON, `version` being a number it moves when what it knows of keys does, and as it starts. |
-
-An app that serves others also defines `onApp(app id, bytes)`, whose answer goes to the calling
-app's guest and nowhere else.
 
 What the prelude gives (`browser/bytes.js`, and guest-lib's `net.js`, `base.js` and
 `context.js`, which say what each does):

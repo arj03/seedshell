@@ -1,6 +1,6 @@
 // Guest source in front of every app's guest, after net.js and base.js: keeps the node's
 // context, forwards it to the view, and provides the entrypoints, which dispatch to
-// `guest.peer`, `guest.view`, `guest.context`, `guest.boot` and `guest.names`.
+// `guest.peer`, `guest.view`, `guest.app`, `guest.context`, `guest.boot` and `guest.names`.
 
 /** The shell's ops into a guest (browser/app-api.js). */
 const OP_CONTEXT = "ctx";
@@ -84,6 +84,8 @@ function linkedIn(room) {
  *                                for the view (via the page's onInbound, §12.10), or null.
  *    guest.view(msg)             a `call` from the app's view. The answer is the call's
  *                                reply.
+ *    guest.app(ask, app)         another app's call of this one's service, and that app's id. The
+ *                                answer goes back to it. Both are JSON.
  *    guest.linked(peer)          a peer is linked, by its 32-byte key: what there is to do
  *                                with it (`todo`).
  *    guest.look(peer)            no job is left with that peer: whether there is more to do
@@ -97,12 +99,13 @@ function linkedIn(room) {
  *
  *  And `guest.defer`: set, every entrypoint defers (seedkernel §12.2, `__deferred`), so a
  *  guest that waits for a peer's reply holds no queue meanwhile, and the peer's own request
- *  of this node gets in. An app that also serves other apps sets it in its `onApp` too.
+ *  of this node gets in.
  *
  *  Later files in an app's `guest` list can override or wrap these. */
 const guest = {
   peer: () => null,
   view: () => null,
+  app: () => { throw new Error("no such call"); },
   linked: () => {},
   look: () => {},
   context: () => {},
@@ -111,11 +114,34 @@ const guest = {
   defer: false,
 };
 
-/** The guest's entrypoints (seedkernel §12.3): a peer's frame, and the shell's ops. */
+/** Whether `guest.boot` was called. */
+let booted = false;
+async function boot(note) {
+  const got = await guest.boot(note);
+  booted = true;
+  return got;
+}
+
+/** The guest's entrypoints (seedkernel §12.3): a peer's frame, another app's call, and the
+ *  shell's ops. */
 async function onPeer(peer, frame) {
   if (guest.defer) globalThis.__deferred = true;
   asleep.delete(toHex(peer));
   return answer(await guest.peer(peer, frame));
+}
+
+/** On a node with no shell another app has its part (assembly/keeper-app): `linked` says which
+ *  `peers` are, and the version of `names`, and with `meet` to meet them all as if newly
+ *  linked; `next` has one thing done with `peer`, and answers whether there was any. */
+async function onApp(app, body) {
+  if (guest.defer) globalThis.__deferred = true;
+  const ask = fromJson(body);
+  if (ask.op === "next") return toJson((await next(fromHex(ask.peer))).length > 0);
+  if (ask.op !== "linked") return toJson(await guest.app(ask, app));
+  if (!booted) await boot(EMPTY);
+  if (ask.meet) context.linked = [];
+  await setContext(toJson({ ...context, linked: ask.peers, namesVersion: ask.names }));
+  return toJson(true);
 }
 
 async function onHost(body) {
@@ -124,6 +150,6 @@ async function onHost(body) {
   if (op === OP_CONTEXT) return answer(await setContext(args));
   if (op === OP_NEXT) return await next(args);
   if (op === OP_UI) return answer(await guest.view(fromJson(args)));
-  if (op === OP_BOOT) return answer(await guest.boot(args));
+  if (op === OP_BOOT) return answer(await boot(args));
   return op === OP_NAMES ? await guest.names() : EMPTY;
 }

@@ -39,7 +39,7 @@
 // { knocks: [knock id hex] } asks a peer for the knocks it holds for the circles the asker is
 // in, but those named, which it sends as knocks.
 //
-// The service other apps read, at onApp, in JSON with ids and keys in hex:
+// The service other apps read, at `guest.app`, in JSON with ids and keys in hex:
 //   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
 //   { op: "members", circle }          → [{ id, keys: [current peer key], retired: [key] }]
 //   { op: "isMember", circle, peer }   → true | false
@@ -50,7 +50,7 @@
 // it holds that this node may read, in every context (threadstore's `list`), and reading
 // those. Only a member may read a circle's lanes and bodies, and the peer judges that by the
 // key the transport authenticated, so each answers with this node's own circles and nothing
-// else. A keeper (node/keeper.mjs), a member that stores, is a peer that always has the
+// else. A keeper (keeper-app), a member that stores, is a peer that always has the
 // answer.
 
 const CIRCLES = APP.protocols[0];
@@ -612,9 +612,8 @@ async function act(ask) {
     if (ask.on) { excluded.add(k); await fs.put("e." + k, new Uint8Array(0)); }
     else { excluded.delete(k); await fs.delete("e." + k); }
     changed();
-  } else if (ask.op === "refresh" || ask.op === "keep") {
-    // `keep` is a keeper's call, made by its script: the same catch-up, with every linked
-    // peer. A knock is sent again, as one sent before may have been lost.
+  } else if (ask.op === "refresh") {
+    // A knock is sent again, as one sent before may have been lost.
     for (const peer of linked()) guest.linked(peer);
   }
 }
@@ -666,13 +665,11 @@ guest.peer = async (caller, frame) => {
 
 // ---- the service ---------------------------------------------------------------------------
 
-async function onApp(app, body) {
-  globalThis.__deferred = true;
+guest.app = async (ask) => {
   await loadIndex();
-  const ask = fromJson(body);
   if (ask.op === "version") {
     await namesChecked();
-    return toJson(version);
+    return version;
   }
   const me = await myId();
   if (ask.op === "circles") {
@@ -681,15 +678,15 @@ async function onApp(app, body) {
       const st = await circleState(fromHex(h));
       if (st.members.has(me)) out.push({ owner: toHex(st.owner), id: h, name: st.name });
     }
-    return toJson(out);
+    return out;
   }
   const circle = isId(ask.circle) && circles.has(ask.circle) ? fromHex(ask.circle) : null;
   if (ask.op === "isMember") {
-    return toJson(!!circle && (await mayRead(fromHex(ask.peer), circle)));
+    return !!circle && (await mayRead(fromHex(ask.peer), circle));
   }
   if (ask.op === "members") {
     const ms = circle ? await keysOf(circle) : [];
-    return toJson(ms.map(({ id, keys, retired }) => ({ id: toHex(id), keys, retired })));
+    return ms.map(({ id, keys, retired }) => ({ id: toHex(id), keys, retired }));
   }
   throw new Error("circles: no such call");
-}
+};

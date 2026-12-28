@@ -161,7 +161,7 @@ const views = {
     if (on) for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
     return await views.copies({ space });
   },
-  /** A keeper's call, made by its script and never by the view: keep every circle space from
+  /** A keeper's call, made by its operator and never by the view: keep every circle space from
    *  now on, every thread and every image its posts show, and see what the members linked have
    *  that is new. Answers what is held of each now: the members' trees, one per author and
    *  key, the posts in them, how many texts of those are `lacking`, and the images. */

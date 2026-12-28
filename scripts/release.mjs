@@ -45,7 +45,7 @@ run("npm", "run", "smoke");
 run("npm", "test");
 run("npm", "run", "e2e");
 run("npm", "run", "leaks");
-const { APPS } = await import("./package.mjs"); // writes release/
+const { APPS, BUNDLES } = await import("./package.mjs"); // writes release/
 const author = readFileSync(resolve(root, "browser/shell-bundle.js"), "utf8").match(/_AUTHOR_HEX = "([0-9a-f]+)"/)[1];
 const zip = `release/seedshell-${version}.zip`;
 const notes = `Built with seedkernel ${siblings.seedkernel}, running the host it published as ${kernelTag}, and seedrelay ${siblings.seedrelay}. Every bundle is signed by author \`${author}\`.
@@ -53,9 +53,11 @@ const notes = `Built with seedkernel ${siblings.seedkernel}, running the host it
 **The page.** Unzip \`seedshell-${version}.zip\` on any static web server and open \`seedshell/\`. It needs HTTPS beyond \`localhost\`, and a [seedrelay](https://github.com/arj03/seedrelay) its users can reach.
 
 **The apps.** ${APPS.map((a) => `\`${a}.skb\``).join(", ")}: download one and drop it on the shell's **Apps** tab.
+
+**The keeper.** \`keeper.skb\` runs on the [seedkernel](https://github.com/arj03/seedkernel) binary beside \`persona.skb\`, \`circles.skb\` and \`forum.skb\`; see docs/SOCIAL.md.
 `;
 run("git", "tag", "-f", tag);
 run("git", "push", "origin", tag);
 run("gh", "release", "create", tag, "--draft", "--verify-tag", "--title", tag, "--notes", notes, "--generate-notes",
-  zip, ...APPS.map((a) => `release/${a}.skb`));
+  zip, ...BUNDLES.map((a) => `release/${a}.skb`));
 console.log(`\n${tag}: draft release created; review and publish it (gh release view ${tag} --web)`);

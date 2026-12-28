@@ -156,6 +156,7 @@ Each file's opening comment says more.
 | `chat-app/` | The reference for an app with a guest of its own. See [Chat](APPS.md#chat-the-reference-app). |
 | `jam-app/`, `radio-app/` | Jam, and the radio, which runs jam's `room.js` with a library and no view. See [JAM](JAM.md). |
 | `persona-app/`, `circles-app/`, `forum-app/` | See [SOCIAL](SOCIAL.md#how-they-fit-together). |
+| `keeper-app/` | The [keeper](SOCIAL.md#keeper-mode) for a node run by seedkernel's own command line, which has no shell to tell those three who is linked. |
 | `threadstore/`, `blobstore/` | The two stores those three keep their data in, a guest file each. See [THREADSTORE](THREADSTORE.md) and [BLOBSTORE](BLOBSTORE.md). |
 | `shell-app/` | The shell's own app, which the page loads at boot by its pin. |
 | `guest-lib/` | Shared guest source: the prelude the builder puts in front of every app's guest (`net.js`, `base.js`, `context.js`), the room pipe for an app that names no guest, and persona's part in the apps on threadstore. |
@@ -166,7 +167,7 @@ Each file's opening comment says more.
 | File | What it is |
 | --- | --- |
 | `shell.mjs` | The headless shell. `hostApp` hosts one app with a head, `hostNode` several with none. |
-| `radio.mjs`, `keeper.mjs` | Start [a radio](JAM.md#the-radio) and [a keeper](SOCIAL.md#keeper-mode), on the headless shell. |
+| `radio.mjs` | Starts [a radio](JAM.md#the-radio), on the headless shell. |
 
 **Building and releasing** (`scripts/`)
 
@@ -198,13 +199,13 @@ reads none of it. Nothing is read out of a module, so an app needs none.
 
 | Path | What it is |
 | --- | --- |
-| `bundle/` | Signed bundles: `chat.skb`, `circles.skb`, `forum.skb`, `hello.skb`, `jam.skb`, `notes.skb`, `persona.skb`, `radio.skb`, `shell.skb`. |
+| `bundle/` | Signed bundles: `chat.skb`, `circles.skb`, `forum.skb`, `hello.skb`, `jam.skb`, `keeper.skb`, `notes.skb`, `persona.skb`, `radio.skb`, `shell.skb`. |
 | `browser/vendor/` | The vendored runtime the page loads. |
 | `browser/shell-bundle.js` | The boot bundle embedded as a JS module, since the page is served from `browser/` and `bundle/` is not. |
 | `release/` | What `npm run package` writes: the page as a zip, and the apps. |
 | `author.key` | The author signing key, minted on the first build. **Back it up:** the [README](../README.md#quick-start) says why. |
 | `radio.key`, `keeper.key` | A radio's and a keeper's node key, minted the first time one is started, so it is the same peer the next time. |
-| `keeper-data/` | What a keeper keeps, unless `--dir` names another directory. |
+| `keeper-data/` | What a [keeper](SOCIAL.md#keeper-mode) keeps, started here with that `--dir`. |
 
 ## Section references in the source
 
@@ -222,7 +223,7 @@ shell uses them for:
 
 | Import | Used for |
 | --- | --- |
-| `seedkernel-wasm` | `loadCrypto`, in the bundle builder, the radio, the keeper and the tests |
+| `seedkernel-wasm` | `loadCrypto`, in the bundle builder, the radio and the tests |
 | `seedkernel-wasm/platform-web` | `browserPlatform`, the page's platform over the host blob |
 | `seedkernel-wasm/platform` | `platformHost`, the host the page's node is stood up by |
 | `seedkernel-wasm/host-web.skb` | The host blob without its script, vendored beside the page and read by the smoke test |

@@ -3,7 +3,7 @@
 // a key adds another, or retires it. They are threadstore posts, with the persona's nick and
 // picture beside them, and sync as any are. This keeps them, has the rule work out which keys
 // count (keys.js), signs this node's own, and answers other apps which key an id had and which id
-// a peer key belongs to (onApp).
+// a peer key belongs to (`guest.app`).
 //
 // The top key comes from a recovery phrase, or is the node's own where it was booted with none.
 // The phrase never reaches the guest: it drafts what the top key is to sign (`draft`), the view
@@ -11,7 +11,7 @@
 //
 // The shell calls it at onHost: `boot` with the note its view kept with the seed (the id of the
 // persona this node is to be a device of; or none: a persona of the node's own key), `ctx`,
-// `names` (key → nick, for the context) and `ui` (the view's calls, and a keeper's `keep`).
+// `names` (key → nick, for the context) and `ui` (the view's calls).
 
 const PERSONA = APP.protocols[0];
 const KEY = 1984, SIG = 3373;
@@ -667,16 +667,6 @@ async function find({ id }) {
   return { id, known: !!p?.tree, closed: closed(p), devices: devicesJson(p) };
 }
 
-/** Fetch and keep the personas `ids`, in hex, to serve to whoever restores one on a new
- *  device. */
-async function keep(ids) {
-  want(ids);
-  let held = 0, profiles = 0;
-  for (const h of ids) if (personas.get(h)?.tree) held++;
-  for (const { id } of personas.values()) if (await newestProfile(id)) profiles++;
-  return { personas: personas.size, held, asked: ids.length, profiles };
-}
-
 const idsIn = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isId))];
 
 /** The view's calls: `status`, with the last `shows` posts of each log it lists; `confirm`, that
@@ -685,8 +675,7 @@ const idsIn = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isI
  *  device of persona `id`, or with null no more; `add`, which adds the device that shows `code`,
  *  called `name`; `rename`, which calls this one `name`; `retire`, which retires the one `ref`
  *  names, with where some of its logs are cut, `cuts`; `find`, which asks the linked peers for
- *  persona `id`; and `draft` and `say`, for what its phrase signs. And a keeper's
- *  (node/keeper.mjs): `keep`, which asks them for every persona in `ids`. */
+ *  persona `id`; and `draft` and `say`, for what its phrase signs. */
 const calls = {
   status, copies, draft, say, find,
   confirm: confirmLatest,
@@ -696,7 +685,6 @@ const calls = {
   add: ({ code, name }) => addDevice(code, name),
   rename: ({ name }) => publish([{ kind: NAME, body: utf8Encode(nameText(name)) }]),
   retire: ({ ref, cuts }) => retireDevice(ref, cuts),
-  keep: ({ ids }) => keep(idsIn(ids)),
 };
 /** Answers what the call does, or for one that changes something, where this node stands then. */
 async function view(ask) {
@@ -734,43 +722,41 @@ guest.view = async (request) => {
 
 // ---- the service ----------------------------------------------------------------------------
 
-async function onApp(app, body) {
-  globalThis.__deferred = true;
+guest.app = async (ask) => {
   await load();
-  const ask = fromJson(body);
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
-  if (ask.op === "self") return toJson(signer());
-  if (ask.op === "keyOf") return toJson(keyOf(id, ask.ref ?? null));
-  if (ask.op === "admit") return toJson(admit(id, ask.ref));
-  if (ask.op === "ends") return toJson(ask.groups.map(([of, refs]) => endsOf(personas.get(of), refs)));
-  if (ask.op === "mine") return toJson(mine());
+  if (ask.op === "self") return signer();
+  if (ask.op === "keyOf") return keyOf(id, ask.ref ?? null);
+  if (ask.op === "admit") return admit(id, ask.ref);
+  if (ask.op === "ends") return ask.groups.map(([of, refs]) => endsOf(personas.get(of), refs));
+  if (ask.op === "mine") return mine();
   if (ask.op === "logs") {
     await hearLogs(ask.app, ask.logs);
-    return toJson(true);
+    return true;
   }
-  if (ask.op === "found") return toJson(hearFound(ask.app, ask.logs));
-  if (ask.op === "page") return toJson(hearPage(ask.app, ask.top, ask.posts, ask.last));
+  if (ask.op === "found") return hearFound(ask.app, ask.logs);
+  if (ask.op === "page") return hearPage(ask.app, ask.top, ask.posts, ask.last);
   if (ask.op === "idOf") {
     const found = idOf(peer);
-    return toJson(found ? toHex(found) : null);
+    return found ? toHex(found) : null;
   }
-  if (ask.op === "version") return toJson(version);
+  if (ask.op === "version") return version;
   if (ask.op === "fetch") {
     if (ask.ids) {
       const ids = idsIn(ask.ids).filter((h) => !personas.get(h)?.tree);
       for (const h of ids) wanted.add(h);
       if (ids.length) await syncAll([peer]);
-      return toJson(true);
+      return true;
     }
     if (id) wanted.add(toHex(id));
     else await meet(peer);
     await syncAll([peer]);
     const who = id ?? idOf(peer);
-    return toJson(who ? keyOf(who, null) : null);
+    return who ? keyOf(who, null) : null;
   }
   if (ask.op === "keys") {
     const keys = keysOf(personaOf(id));
-    return toJson(keys.map(({ ref, key, live, name }) => ({ ref, key, current: live, name })));
+    return keys.map(({ ref, key, live, name }) => ({ ref, key, current: live, name }));
   }
   if (ask.op === "profiles") {
     const ids = idsIn(ask.ids).slice(0, 1024), out = {};
@@ -779,7 +765,7 @@ async function onApp(app, body) {
       const p = await profileOf(fromHex(h));
       if (p) out[h] = profileJson(p);
     }
-    return toJson(out);
+    return out;
   }
   throw new Error("persona: no such call");
-}
+};

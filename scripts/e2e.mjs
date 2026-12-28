@@ -12,7 +12,7 @@
 // room. Then what the shell holds a view to: each view tries every way out to a server,
 // and asks for a contact the node has never met. Then a third tab booted as the node a
 // view's seed gives, and back to a key of its own. Last, persona, circles and forum, in two
-// more browsers in a room of their own, with a keeper (node/keeper.mjs): a persona made and
+// more browsers in a room of their own, with a keeper (keeper-app): a persona made and
 // booted from its phrase, given a nick, a circle the other tab and the keeper ask to join
 // and are let into, threads in the room and the circle, a post edited and one deleted, who
 // keeps the circle's posts, a reload that keeps everything, a forum cleared that gets its
@@ -53,7 +53,7 @@ for (const [path, why] of [
   [join(root, "bundle", "jam.skb"), "run `npm run build` first"],
   [join(root, "bundle", "hello.skb"), "run `npm run build` first"],
   [join(root, "bundle", "radio.skb"), "run `npm run build` first"],
-  ...["persona", "circles", "forum"].map((app) => [join(root, "bundle", `${app}.skb`), "run `npm run build` first"]),
+  ...["persona", "circles", "forum", "keeper"].map((app) => [join(root, "bundle", `${app}.skb`), "run `npm run build` first"]),
   [join(root, "browser", "vendor", "seedkernel", "host"), "run `npm run build` first"],
   [relayPath, "run `npm install` first"],
 ]) {
@@ -107,7 +107,7 @@ const radioHome = mkdtempSync(join(tmpdir(), "seedshell-e2e-radio-"));
 const radioSaid = [];
 /** The keeper's: where it stores, and keeps its key. */
 const keeperHome = mkdtempSync(join(tmpdir(), "seedshell-e2e-keeper-"));
-/** What the keeper said: what it holds, and for a run that fails. */
+/** What the keeper said, for a run that fails. */
 const keeperSaid = [];
 const { proc: browser, send, listeners } = openBrowser(browserPath, profile, [
   "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
@@ -579,17 +579,41 @@ const everythingKept = (tab) => page(tab, `new Promise((done, fail) => {
 /** What a page or a view of these tabs threw. */
 const threwIn = (...tabs) => thrown.filter((t) => tabs.some((tab) => tab.sid === t.tab));
 
-/** The keeper, in the forum's room, asking to join the circle whose code is `code`. */
-function startKeeper(code) {
-  const started = spawn(process.execPath, [join(root, "node", "keeper.mjs"), "--relay", relayUrl,
-    "--room", "forum", "--join", code, "--dir", join(keeperHome, "data"),
-    "--key", join(keeperHome, "keeper.key"), "--every", "2"], { stdio: ["ignore", "pipe", "pipe"] });
-  procs.push(started);
-  for (const out of [started.stdout, started.stderr]) out.on("data", (said) => keeperSaid.push(String(said)));
+/** seedkernel's command line, with `stdin`: the process, what it says in `said`. */
+function seedkernel(args, stdin = "") {
+  const loader = join(root, "node_modules/seedkernel-wasm/build/host/loader-node.js");
+  const started = spawn(process.execPath, [loader, "--dir", join(keeperHome, "data"), ...args]);
+  started.said = "";
+  for (const out of [started.stdout, started.stderr]) out.on("data", (d) => { started.said += d; });
+  started.stdin.end(stdin);
+  return started;
 }
-/** Whether the keeper said, at its last round, that it holds what `re` matches. */
-const keeperHolds = (re) =>
-  re.test(keeperSaid.join("").split("\n").filter((l) => l.startsWith("holds ")).at(-1) ?? "");
+/** Start the keeper, as docs/SOCIAL.md has it: its key and its contact secret. */
+async function startKeeper() {
+  const { SHELL_AUTHOR_HEX } = await import("../browser/shell-bundle.js");
+  const file = (name, json) => {
+    writeFileSync(join(keeperHome, name), JSON.stringify(json));
+    return join(keeperHome, name);
+  };
+  const skb = (app) => join(root, "bundle", `${app}.skb`);
+  const started = seedkernel(["--relay", relayUrl, "--key", join(keeperHome, "keeper.key"),
+    "--policy", file("policy.json", { authors: [SHELL_AUTHOR_HEX] }),
+    "--transport-config", file("transport.json", { linkIdleTimeoutMs: 0, requestTimeoutMs: 4000 }),
+    "--bundle", ["persona", "circles", "forum", "keeper"].map(skb).join(), "--op", "start"]);
+  procs.push(started);
+  for (const out of [started.stdout, started.stderr]) out.on("data", (d) => keeperSaid.push(String(d)));
+  await waitFor("the keeper stands", async () => /^serving/m.test(started.said), 30000);
+  return { key: /^seedkernel-shell ([0-9a-f]{64})/m.exec(started.said)[1],
+    secret: /contact ([0-9a-f]{64})/.exec(started.said)[1] };
+}
+/** What the keeper's operator does as a user does in the page: a call of `app`'s view. */
+async function keeperCall(app, request) {
+  const sent = seedkernel(["--op", "ui", "--app", app], JSON.stringify(request));
+  await new Promise((done) => sent.on("close", done));
+  const answer = JSON.parse(sent.said);
+  if (!answer.ok) throw new Error(`the keeper's ${app}: ${answer.error}`);
+  return answer;
+}
 
 // A whole run takes a few minutes; a browser that hangs must not hang the caller.
 setTimeout(() => { console.error("\ne2e: gave up after 10 minutes"); void cleanup().then(() => process.exit(1)); }, 600000).unref();
@@ -1300,7 +1324,7 @@ try {
 
   // 34. a circle: D makes one and nobody else is in it. E asks to join with the code D's view
   //     shows, D lets E in, and E is told, reads it, and the forum has it. Then the keeper is
-  //     started asking to join with the same code, and D lets it in too. Forum is told of none
+  //     started, both add it as a peer, it asks to join with the same code, and D lets it in too. Forum is told of none
   //     of it: it reads its spaces again when a person gets back to its overview
   await back(D);
   for (const tab of [D, E]) await openApp(tab, "Circles");
@@ -1315,11 +1339,22 @@ try {
   await waitFor("D: hears E ask to join", async () => circles(D, `!!${accept}`));
   await circles(D, `${accept}.click()`);
   await waitFor("E: is told it is in the circle", async () => /friends.*member/.test(await circles(E, text("circles"))));
-  startKeeper(code);
+  const keeper = await startKeeper();
+  await keeperCall("persona", { op: "profile", nick: "keeper" });
+  await keeperCall("forum", { op: "keep" });
+  for (const tab of [D, E]) {
+    await page(tab, `document.getElementById('add-contact').value = '${keeper.key}';
+      document.getElementById('add-contact-secret').value = '${keeper.secret}';
+      ${click("add-contact-btn")}`);
+  }
+  await keeperCall("circles", { op: "knock", code });
   await waitFor("D: hears the keeper ask to join", async () => circles(D, `!!${accept}`), 30000);
   await circles(D, `${accept}.click()`);
-  await waitFor("the keeper is let in, and keeps the circle, of three members", async () => keeperHolds(/^holds 1 circle\(s\), 3 member\(s\)/), 30000);
-  await waitFor("D: the shell names the keeper by its persona's nick", async () => (await page(D, text("room-list"))).includes("keeper"), 30000);
+  await waitFor("the keeper is let in to the circle, of three members", async () => {
+    const [circle] = (await keeperCall("circles", { op: "state" })).state.circles;
+    return circle?.in && circle.members.length === 3;
+  }, 30000);
+  await waitFor("D: the shell names the keeper by its persona's nick", async () => (await page(D, text("peer-list"))).includes("keeper"), 30000);
   for (const tab of [D, E]) await openApp(tab, "Forum");
   for (const tab of [D, E]) await waitFor(`${tab.name}: the forum, switched to, offers the circle`, async () => (await spaceNames(tab)).includes("◯ friends"));
 
@@ -1329,7 +1364,10 @@ try {
   await waitFor("D: the circle's thread opens", async () => (await postsShown(D)) === "Just us.");
   await pickSpace(E, "◯ friends");
   await waitFor("E: reads the circle's thread", async () => (await threadTitles(E)).includes("Circle only"));
-  await waitFor("the keeper holds D's tree of the circle", async () => keeperHolds(/1 forum tree\(s\), 1 post\(s\), 0 image\(s\)$/));
+  await waitFor("the keeper holds D's tree of the circle", async () => {
+    const { spaces: [held] } = await keeperCall("forum", { op: "keep" });
+    return held.trees === 1 && held.posts === 1 && !held.lacking && held.images === 0;
+  }, 30000);
 
   // 35b. who keeps it: D's forum asks the members linked, and shows D's posts in the circle kept
   //     whole by E, who read them, and by the keeper, each checked on a post: safe
@@ -1347,7 +1385,7 @@ try {
   await waitFor("D: the same persona after a reload", async () =>
     (await isDevice(D)) && (await persona(D, "status.id")) === personaId, 30000);
   await waitFor("D: the persona's nick is kept", async () => (await persona(D, "document.getElementById('nick').value")) === "annie", 30000);
-  await waitFor("D: and the shell names the keeper by its nick again, though nothing changed", async () => (await page(D, text("room-list"))).includes("keeper"), 30000);
+  await waitFor("D: and the shell names the keeper by its nick again, though nothing changed", async () => (await page(D, text("peer-list"))).includes("keeper"), 30000);
   await waitFor("D: the forum is back, offering the room", async () => (await spaceNames(D)).includes("#forum"), 30000);
   await pickSpace(D, "#forum");
   await waitFor("D: with the room's thread, kept", async () => (await threadTitles(D)).includes("Hello forum"), 30000);

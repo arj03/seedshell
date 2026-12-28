@@ -8,7 +8,7 @@
 //             parent is this shell. So a head has `app`, `toHex`, `fromHex` and `concat` just
 //             like a view. The radio is one.
 //   hostNode  several apps and no head: each is told the context as it changes, and whoever
-//             started the node drives their ops by `invoke`. A storage box is one. An app
+//             started the node drives their ops by `invoke`. The tests' members are. An app
 //             goes in only after the apps serving what it requires, as in the page.
 //
 // An app is a signed bundle, admitted because whoever started the node named it. Its guest
@@ -247,7 +247,7 @@ export async function hostApp({ bundle, head, grants = {}, say = console.log, ..
  *  (`relayAt`'s) and joins `rooms`.
  *  `ready(node)` is awaited once the apps are installed and told the first context, before
  *  the node meets anyone, with the node as returned. `say` receives status messages.
- *  Returns `{ key, apps, invoke, close }`, `apps` being the labels installed. */
+ *  Returns `{ key, apps, invoke, addContact, close }`, `apps` being the labels installed. */
 export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = null, ready = null, onRender = () => {}, say = console.log }) {
   const servesNames = (app) => app.facts.speaksShell && app.facts.services.includes(NAMES_SERVICE);
   const node = await standNode({
@@ -319,6 +319,8 @@ export async function hostNode({ sodium, identity, relay, rooms, bundles, fs = n
       try { return await invokeApp(app, op, bytes); }
       finally { workAll(app); }
     },
+    /** Link to the peer `key`, in hex, whatever room it is in, by its contact secret. */
+    addContact: (key, secret) => peers.addContact(key, secret),
     close: () => node.close(),
   };
 

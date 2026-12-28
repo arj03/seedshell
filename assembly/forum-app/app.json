@@ -5,6 +5,7 @@
   "version": "v5",
   "description": "threads in a room or a circle, each member's posts in threadstore lanes of their own, bodies and images in blobstore",
   "protocols": ["forum"],
+  "services": ["forum"],
   "requires": ["_net", "identity", "fs", "persona", "circles"],
   "guest": [
     "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../guest-lib/persona-restore.js",

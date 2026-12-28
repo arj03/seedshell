@@ -150,50 +150,55 @@ Persona and forum show who keeps what of yours.
 
 ## Keeper mode
 
-A keeper (`npm run keeper`, `node/keeper.mjs`) is a storage box for circles: an always-on node
-with no page that joins circles like any member and keeps every member's data whole: their
-persona, and their posts and images in the circle's forum. **It keeps nothing of a room's
-forum:** a room is only where it meets members.
+A keeper is a storage box for circles: an always-on node with no page that joins circles like
+any member and keeps every member's data whole: their persona, and their posts and images in
+the circle's forum. **It keeps nothing of a room's forum,** and is in no room.
+
+It runs on the [seedkernel](https://github.com/arj03/seedkernel) binary, later than 0.5.1, with
+the same three bundles as a page. In a page the shell tells the apps who is linked and has them
+do what there is to do; here a small app beside them does, `keeper.skb`.
 
 ```sh
-npm run keeper -- --relay ws://<relay key>.<secret>@localhost:8080 --room <room> --join <circle code>
-                  [--join <another code>]... [--dir keeper-data]
-                  [--key keeper.key] [--nick keeper] [--every 60]
+seedkernel --relay ws://<relay key>.<secret>@<host>:8080 --key keeper.key --dir keeper-data
+           --policy policy.json --transport-config transport.json
+           --bundle persona.skb,circles.skb,forum.skb,keeper.skb --op start </dev/null
 ```
 
-It uses `bundle/persona.skb`, `circles.skb` and `forum.skb`. It catches up as it starts, before
-it meets anyone, and then every `--every` seconds, and prints what it holds when that changes:
+| File | What is in it |
+| --- | --- |
+| `policy.json` | `{ "authors": ["<author>"] }`, the author who signed the bundles, as a release names it. |
+| `transport.json` | `{ "linkIdleTimeoutMs": 0, "requestTimeoutMs": 4000 }`, so that quiet links stay up. |
 
-```
-holds 1 circle(s), 3 member(s), 2 forum tree(s), 14 post(s), 1 image(s)
+In a checkout, `node node_modules/seedkernel-wasm/build/host/loader-node.js` takes the same
+command line as the binary. Neither dials `wss://`, so the relay has to be reachable at
+`ws://`.
+
+**To keep a circle.** While it runs, do once from another terminal what a user does in the page:
+give it a nick, ask to join with the circle's code, copied from **Circles**, and have the forum
+keep every circle's posts.
+
+```sh
+echo '{"op":"profile","nick":"keeper"}'     | seedkernel --dir keeper-data --op ui --app persona
+echo '{"op":"knock","code":"<circle code>"}' | seedkernel --dir keeper-data --op ui --app circles
+echo '{"op":"keep"}'                         | seedkernel --dir keeper-data --op ui --app forum
 ```
 
-**To keep a circle.** Copy the circle's code from **Circles** and start the keeper with
-`--join <code>`; a later `--join` adds another circle. It asks to join, as anyone does, so
-nobody can put a keeper in a circle it was not started to ask for. Join the keeper's room, so
-the two of you link, and **Accept** its request on the circle. The request is kept on disk, so
-a keeper restarted before anyone accepts goes on asking.
+It asks to join, as anyone does, so nobody can put a keeper in a circle it was not told to ask
+for. All three are kept on disk, so a keeper restarted before anyone accepts goes on asking,
+for a week. The last call also answers what is held of each circle; make it again to see that.
+
+**To link to it.** It prints its key, on the first line, and its contact secret. Each member adds
+it with those on the **Network** tab, under **Add peer**, on the same relay. One of them then
+presses **Accept** on its request.
 
 **A member's way back.** A member whose browser was cleared, or who restores a persona on a new
 device, gets everything back from a keeper it links to. Circles gets the circle
 ([CIRCLES](CIRCLES.md#sync)), and forum then the posts. Any member linked gives what it holds,
 but the keeper holds everything and is always on.
 
-**What it is made of.** It runs the three bundles as they are, in the headless shell
-(`node/shell.mjs`, `hostNode`). Its store is a directory (`--dir`, `keeper-data`), and its key
-a file (`--key`, `keeper.key`), minted on its first start. It is a persona of that key, as a
-browser with no phrase is, with the nick `--nick`. So after a restart it is the same peer and
-the same persona, holding the same data. It writes nothing else.
-
-Each app has a `keep` call that only the keeper uses. The keeper makes the three in turn, each
-round. They answer at once with what is held, and what they ask peers for shows in the next
-round:
-
-| App | `keep` |
-| --- | --- |
-| Circles | Catches up on every circle a linked peer lets it read, as every node does on meeting a peer, and asks for requests to join that it lacks. Answers who is in each. |
-| Persona | Asks every linked peer for the keys and the profile of each of those members, so that it can give them to one who recovers on a new device. |
-| Forum | Takes the whole of every circle's space from then on, and no room's. Answers how much it holds of each, and how many texts it still lacks. |
+**What it is made of.** Its store is a directory (`--dir`), and its key a file (`--key`), minted
+on its first start. It is a persona of that key, as a browser with no phrase is. So after a
+restart it is the same peer and the same persona, holding the same data. It writes nothing else.
 
 ## Troubleshooting
 
@@ -203,10 +208,10 @@ round:
   link to later: join a room with one of them. A member who holds you in already drops it.
 - **A circle member shows `key not known yet`.** A member's persona comes from a linked peer
   that has it; link to the member, or to whoever let them in.
-- **A cleared browser does not get its circle back from the keeper.** Check that both are in
-  the same room on the same relay, that the browser has the same key as before (a persona's, or
-  its own), and that the keeper asked to join the circle (`--join`) and a member accepted it:
-  it prints `holds 1 circle(s)` and up once it is in.
+- **A cleared browser does not get its circle back from the keeper.** Check that both are on
+  the same relay and the browser added the keeper as a peer, that the browser has the same key
+  as before (a persona's, or its own), and that the keeper asked to join the circle and a member
+  accepted it: the forum's `keep` call names the circle once it is in.
 
 ## Open questions
 

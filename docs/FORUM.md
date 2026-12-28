@@ -117,7 +117,7 @@ it speaks only threadstore's requests and blobstore's, with the space as the con
 
 | Key | |
 | --- | --- |
-| `keeper` | present on a keeper, once its script called `keep` |
+| `keeper` | present on a keeper, once its operator called `keep` |
 | `kw.<context>.<author>` | this node keeps that author's posts in the space |
 | `hold.<context>.<peer key>` | `{ at, lanes: [{ author, ref, thread, start, end }], proved }`: what a member last said it holds |
 

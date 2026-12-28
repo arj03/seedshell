@@ -270,6 +270,7 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 | `members(circle)` | each member's id, current peer keys, one for each of its devices, and retired peer keys, after local exclusions |
 | `isMember(circle, peer key)` | whether the persona that has this peer key in use is a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |
+| `linked(peers)`, `next(peer)` | the shell's part, for a [node with none](SOCIAL.md#keeper-mode) |
 
 An app that only takes sets of keys has them from `members`, and takes them again whenever
 `version()` has moved. **Changes are the circles app's own,** from its view or the operator: no

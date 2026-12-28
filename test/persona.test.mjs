@@ -460,7 +460,7 @@ test("a thief shows a newcomer another version of the phone's posts: the retire 
 test("a request names who it asks: a thief above cannot add a device again by its old one", async () => {
   // Added again, the phone or the watch would write under another name, which a cut of the
   // laptop takes with it. The phone's was to the laptop, and counts once, whatever its time.
-  const patch = ["  keep: ({ ids }) => keep(idsIn(ids)),", `  async copy() {
+  const patch = ["  join: ({ id }) => join(id),", `  async copy() {
     globalThis.early = true;
     for (const p of (await about(self)).filter((p) => p.kind === DEVICE && isDevice(p.ref))) {
       const request = (await blobs.get(ABOUT, p.bodyHash)).slice(-(REQUEST + SIG));
@@ -472,7 +472,7 @@ test("a request names who it asks: a thief above cannot add a device again by it
     const all = await Promise.all(linked().map((p) => sendJoin(p, [id, ref], true)));
     return { requests: all.filter((got) => got.length > 1).length };
   },
-  keep: ({ ids }) => keep(idsIn(ids)),`];
+  join: ({ id }) => join(id),`];
   const early = ["wrote = Math.max(now(),", "wrote = globalThis.early ? 1 : Math.max(now(),"];
   const evil = await appBundle("persona", { patches: [patch, early] });
   const laptop = await nodeOf("laptop", await bootFrom(await rootOf(36)), evil);

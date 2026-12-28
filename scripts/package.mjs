@@ -4,9 +4,9 @@
 //                             seedshell/: unzip it on any static web server.
 //   chat.skb, jam.skb, hello.skb, notes.skb, persona.skb, circles.skb, forum.skb
 //                             the apps, each a signed bundle to drop on the Apps tab.
+//   keeper.skb                the keeper, for the seedkernel binary, beside the last three.
 //
-// The radio and the keeper are left out: they run from a checkout (npm run radio, npm run
-// keeper), not from a page.
+// The radio is left out: it runs from a checkout (npm run radio), not from a page.
 // Run `npm run build` first; scripts/release.mjs does both.
 import { crc32, deflateRawSync } from "node:zlib";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -18,8 +18,10 @@ const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).ver
 const browser = join(root, "browser");
 const out = join(root, "release");
 export const APPS = ["chat", "jam", "hello", "notes", "persona", "circles", "forum"];
+/** Every bundle a release carries: the apps, and the keeper, which is for no page. */
+export const BUNDLES = [...APPS, "keeper"];
 
-for (const need of ["browser/vendor", "browser/shell-bundle.js", ...APPS.map((a) => `bundle/${a}.skb`)]) {
+for (const need of ["browser/vendor", "browser/shell-bundle.js", ...BUNDLES.map((a) => `bundle/${a}.skb`)]) {
   if (!existsSync(join(root, need))) throw new Error(`${need} is missing; run npm run build first`);
 }
 
@@ -77,5 +79,5 @@ mkdirSync(out);
 const name = `seedshell-${version}.zip`;
 const files = walk(browser).map((p) => ({ name: `seedshell/${p}`, data: readFileSync(join(browser, p)) }));
 writeFileSync(join(out, name), zip(files));
-for (const app of APPS) copyFileSync(join(root, "bundle", `${app}.skb`), join(out, `${app}.skb`));
-console.log(`${relative(root, out)}/: ${name} (${files.length} files), ${APPS.map((a) => `${a}.skb`).join(", ")}`);
+for (const app of BUNDLES) copyFileSync(join(root, "bundle", `${app}.skb`), join(out, `${app}.skb`));
+console.log(`${relative(root, out)}/: ${name} (${files.length} files), ${BUNDLES.map((a) => `${a}.skb`).join(", ")}`);

@@ -9,7 +9,6 @@
     "build": "npm run build:apps && npm run vendor",
     "relay": "seedrelay",
     "radio": "node node/radio.mjs",
-    "keeper": "node node/keeper.mjs",
     "smoke": "node scripts/smoke.mjs",
     "test": "node --test --test-concurrency=1 \"assembly/*/test/*.test.mjs\" \"test/*.test.mjs\"",
     "e2e": "node scripts/e2e.mjs",

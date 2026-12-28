@@ -1,0 +1,10 @@
+{
+  "app": "keeper",
+  "api": 3,
+  "name": "Keeper",
+  "version": "v1",
+  "description": "for a node with no page: tells persona, circles and forum who is linked and has them do what there is to do, as the shell does in a page",
+  "protocols": [],
+  "requires": ["_net", "timer", "persona", "circles", "forum"],
+  "guest": ["guest.js"]
+}
