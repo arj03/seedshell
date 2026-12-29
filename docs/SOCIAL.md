@@ -154,7 +154,7 @@ A keeper is a storage box for circles: an always-on node with no page that joins
 any member and keeps every member's data whole: their persona, and their posts and images in
 the circle's forum. **It keeps nothing of a room's forum,** and is in no room.
 
-It runs on the [seedkernel](https://github.com/arj03/seedkernel) binary, later than 0.5.1, with
+It runs on the [seedkernel](https://github.com/arj03/seedkernel) binary, 0.5.2 or later, with
 the same three bundles as a page. In a page the shell tells the apps who is linked and has them
 do what there is to do; here a small app beside them does, `keeper.skb`.
 
