@@ -86,27 +86,17 @@ async function readFirst(ctx, peers, threads) {
   await blobs.fetch(peers, ctx, missing, { pinned: true });
 }
 
-/** Read lane `l` back by up to `n` posts, from the first of `peers` that has them: how many
- *  came. */
-async function laneBack(ctx, peers, l, n) {
-  for (const p of peers) {
-    const got = await store.older(p, l.author, ctx, l.thread, n).catch(() => 0);
-    if (got) return got;
-  }
-  return 0;
-}
-
 /** Read back lanes of `threads` (hex) held from past their start: until a thread's start is held,
  *  as its title is in it, and then its author's, which may have changed it. Answers whether
  *  anything came. */
-async function readStarts(ctx, peers, threads) {
+async function readStarts(ctx, peer, threads) {
   let came = false;
   for (const l of await store.lanes(ctx)) {
     const th = toHex(l.thread);
     if (!l.start || !threads.includes(th)) continue;
     const start = (await store.posts(null, ctx, [l.thread])).find(isStart);
     if (start && !equal(start.author, l.author)) continue;
-    while (await laneBack(ctx, peers, l, ALL)) came = true;
+    while (await store.older(peer, ctx, [l], ALL).catch(() => 0)) came = true;
   }
   return came;
 }
@@ -117,7 +107,7 @@ async function readStarts(ctx, peers, threads) {
 async function takeThreads(ctx, peer, threads) {
   const tail = (await takesSpace(ctx)) ? 0 : PAGE;
   const changed = await readPosts(ctx, [peer], threads.map(fromHex), tail);
-  return (await readStarts(ctx, [peer], threads)) || changed.length > 0;
+  return (await readStarts(ctx, peer, threads)) || changed.length > 0;
 }
 
 /** The keys of the space's linked members, whom to read from and tell. */
@@ -154,12 +144,8 @@ async function olderThreads(ctx, peer) {
       if (!fresh.has(who)) fresh.set(who, new Set());
       if (!held.has(th)) fresh.get(who).add(th);
     }
-    let back = false;
-    for (const l of await store.logs(ctx)) {
-      if (!l.start || (fresh.get(toHex(l.author))?.size ?? 0) >= NEWEST) continue;
-      back = (await store.older(peer, l.author, ctx, null, LOG_TAIL).catch(() => 0)) > 0 || back;
-    }
-    if (back) continue;
+    const few = (await store.logs(ctx)).filter((l) => (fresh.get(toHex(l.author))?.size ?? 0) < NEWEST);
+    if (await store.older(peer, ctx, few, LOG_TAIL).catch(() => 0)) continue;
     const take = new Set([...fresh.values()].flatMap((ths) => [...ths].slice(0, NEWEST)));
     return take.size > 0 && (await takeThreads(ctx, peer, [...take]));
   }
@@ -195,9 +181,7 @@ function fewLater(peer, ctx, name, list, n, work) {
 function readSpace(peer, ctx) {
   later(peer, ctx, "logs", async () => {
     await readPosts(ctx, [peer], [], (await takesSpace(ctx)) ? 0 : LOG_TAIL);
-    for (const l of await store.logs(ctx)) {
-      if (l.start && (await takesAuthor(ctx, l.author))) logToStart(peer, ctx, l.author);
-    }
+    backToStart(peer, ctx, await partly(ctx, await store.logs(ctx)));
     readShown(peer, ctx);
   });
 }
@@ -205,28 +189,27 @@ function readSpace(peer, ctx) {
 function readShown(peer, ctx) {
   later(peer, ctx, "shown", async () => {
     readThreads(peer, ctx, await threadsToTake(ctx));
-    const came = await readStarts(ctx, [peer], [...(await heldThreads(ctx))]);
-    for (const l of await store.lanes(ctx)) {
-      if (l.start && (await takesAuthor(ctx, l.author))) laneToStart(peer, ctx, l);
-    }
+    const came = await readStarts(ctx, peer, [...(await heldThreads(ctx))]);
+    backToStart(peer, ctx, await partly(ctx, await store.lanes(ctx)));
     return (await readTexts(peer, ctx)) && came;
   });
 }
-/** Read the log of `author` back to its start, an answer at a time, and take what each
- *  shows. */
-function logToStart(peer, ctx, author) {
-  later(peer, ctx, `log ${toHex(author)}`, async () => {
-    if (!(await store.older(peer, author, ctx, null, ALL))) return;
-    logToStart(peer, ctx, author);
-    readShown(peer, ctx);
-  });
+/** Of `of`, lanes or logs, those held in part whose authors this node takes all of. */
+async function partly(ctx, of) {
+  const out = [];
+  for (const l of of) if (l.start && (await takesAuthor(ctx, l.author))) out.push(l);
+  return out;
 }
-/** The same of the lane `l`, and the texts. */
-function laneToStart(peer, ctx, l) {
-  later(peer, ctx, `lane ${toHex(l.author)}.${l.ref}.${toHex(l.thread)}`, async () => {
-    if (!(await laneBack(ctx, [peer], l, ALL))) return false;
-    laneToStart(peer, ctx, l);
-    return await readTexts(peer, ctx, [toHex(l.thread)]);
+/** Read `of`, lanes or logs, back to their starts, an answer at a time, and then the texts of the
+ *  lanes, or what the logs show. */
+function backToStart(peer, ctx, of) {
+  if (!of.length) return;
+  const nameOf = (l) => `${toHex(l.author)}.${l.ref}.${l.thread ? toHex(l.thread) : "log"}`;
+  later(peer, ctx, `back ${of.map(nameOf)}`, async () => {
+    if (!(await store.older(peer, ctx, of, ALL).catch(() => 0))) return false;
+    backToStart(peer, ctx, of);
+    if (!of[0].thread) return readShown(peer, ctx);
+    return await readTexts(peer, ctx, of.map((l) => toHex(l.thread)));
   });
 }
 /** Take `threads` (hex) of the space from `peer`, NEWEST of them at a time, and then their

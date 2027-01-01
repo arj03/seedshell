@@ -153,7 +153,7 @@ test("the end of an author's log is its newest threads, and reading back from it
   const newest = [[made[3], 2, 0], ...[29, 28, 27, 26, 25, 24, 23].map((i) => [made[i], 1, 0])];
   assert.deepEqual(await shown(), newest);
   assert.deepEqual(await reader.store.lanes(CTX), [], "no lane came");
-  assert.equal(await reader.store.older(author.key, A, CTX, null, 8), 8);
+  assert.equal(await reader.store.older(author.key, CTX, [{ author: A }], 8), 8);
   assert.deepEqual(await shown(), [...newest, ...[22, 21, 20, 19, 18, 17, 16, 15].map((i) => [made[i], 1, 0])]);
 });
 
@@ -227,7 +227,7 @@ test("a keeper takes what holders of parts have, and they add up", async () => {
   await sync(hasA, author, [threads[0]]);
   await sync(hasB, author, [threads[1]]);
   await sync(tails, author, "all", { tail: 1 });
-  await tails.store.older(author.key, A, CTX, null, 100);              // the whole log
+  await tails.store.older(author.key, CTX, [{ author: A }], 100);              // the whole log
   unlink(net, author);
   const keeper = node(net, { name: "keeper" });
   await sync(keeper, hasA, "all");
@@ -310,4 +310,72 @@ test("a file longer than what counts is not written over where it cannot be read
   await say(n, T, "T 4");
   n.store = n.open();
   assert.deepEqual(await texts(n, A, T), ["T 1", "T 2", "T 3", "T 4"]);
+});
+
+// ---- older items of many at once --------------------------------------------------------------------
+
+/** A hub with the thread T of five writers, 40 posts each, and a reader with the ends of their
+ *  logs and lanes. */
+async function crowd(options = {}) {
+  const net = network(), hub = node(net, { name: "hub", ...options }), writers = [];
+  const reader = node(net, { name: "reader" });
+  const first = node(net, { name: "writer 0" }), T = await thread(first, "T");
+  for (let i = 0; i < 5; i++) {
+    const w = i ? node(net, { name: "writer " + i }) : first;
+    for (let k = 0; k < 40; k++) await say(w, T, `${w.name}: ${k}`);
+    await sync(hub, w, "all");
+    writers.push(await idOf(w));
+  }
+  await sync(reader, hub, "logs", { threads: [T], tail: 10 });
+  return { net, hub, reader, writers, T };
+}
+/** How far back `reader` has each log, and each lane. */
+const starts = async ({ reader }) => [await reader.store.logs(CTX), await reader.store.lanes(CTX)].map((of) => of.map((l) => l.start));
+
+test("older posts of every lane of a thread, and updates of every log, come in one round trip", async () => {
+  const w = await crowd(), { net, hub, reader } = w;
+  const [logs, lanes] = await starts(w), less = (of, n) => of.map((start) => start - n);
+  for (const [what, n] of [["lanes", 20], ["logs", 15]]) {
+    const frames = net.stats.frames;
+    assert.equal(await reader.store.older(hub.key, CTX, await reader.store[what](CTX), n), 5 * n);
+    assert.equal(net.stats.frames - frames, 1, what);
+  }
+  assert.deepEqual(await starts(w), [less(logs, 15), less(lanes, 20)]);
+  // And a node that starts keeping it all has the rest in two: what is new, and what is older.
+  const frames = net.stats.frames;
+  await sync(reader, hub, "all");
+  assert.ok(net.stats.frames - frames <= 3, `${net.stats.frames - frames} round trips`);
+  for (const id of w.writers) assert.deepEqual(await everything(reader, id), await everything(hub, id));
+});
+
+test("one lane whose older posts do not check keeps none of the others from coming", async () => {
+  const w = await crowd(), { net, hub, reader, writers } = w, lanes = await reader.store.lanes(CTX);
+  const was = (await starts(w))[1];
+  net.rewrite = (reply) => reply.map((x, i) => (i === 100 ? x ^ 1 : x));       // in the first's posts
+  assert.equal(await reader.store.older(hub.key, CTX, lanes, 20), 80, "the others came");
+  await assert.rejects(reader.store.older(hub.key, CTX, [lanes[0]], 20), /do not lead to those held/);
+  net.rewrite = null;
+  assert.deepEqual((await starts(w))[1], was.map((start, i) => (i ? start - 20 : start)));
+  // One the peer has not got is left out, and so is one that is all here.
+  assert.equal(await reader.store.older(hub.key, CTX, [{ author: writers[1], thread: sha(enc("no such")) }, lanes[0]], 5), 5);
+});
+
+test("a sync says what came beside older items that do not check", async () => {
+  const w = await crowd(), { net, hub, reader, writers } = w;
+  let replies = 0;                      // the first is what is new, and then the first log's are bad
+  net.rewrite = (reply) => (replies++ ? reply.map((x, i) => (i === 100 ? x ^ 1 : x)) : reply);
+  const { changed, faults } = await reader.store.sync([hub.key], CTX, "all");
+  net.rewrite = null;
+  assert.deepEqual(faults.map((f) => f.why), ["threadstore: older items that do not lead to those held"]);
+  assert.deepEqual(changed.map((c) => hex(c.author)).sort(), writers.map(hex).sort());
+  const [[bad, ...logs], lanes] = await starts(w);
+  assert.ok(bad > 0 && [...logs, ...lanes].every((start) => start === 0));
+});
+
+test("what does not fit an answer comes as it is asked for again", async () => {
+  const w = await crowd({ maxAnswer: 6000 }), { hub, reader } = w;
+  let rounds = 0;
+  while (await reader.store.older(hub.key, CTX, await reader.store.lanes(CTX), 1000)) rounds++;
+  assert.ok(rounds > 1);
+  assert.ok((await starts(w))[1].every((start) => start === 0));
 });

@@ -228,7 +228,8 @@ READ    [context][wants u8][tail u32]                       wants: 1 the logs, 2
             [l u16] l × [thread 32][update's number u32][k u8] k × [hash 32][run of posts]
 LIST    [every u8][context] → [n u32] n × [context][tree][start u32][end u32]
                                   [l u32] l × [thread 32][start u32][end u32]
-OLDER   [context][tree][thread 32, or zero: the log][start u32][n u32] → [run]
+OLDER   [context][k u16] k × [tree][thread 32, or zero: the log][start u32][n u32]
+        → k × ([1][run], or [0] for none)
 PUSH    [context] n × [thread 32]                           one-way: these threads have news
 
 run     the end of a log or lane, or a page before it:
@@ -252,8 +253,10 @@ run     the end of a log or lane, or a page before it:
 - **`sync(…, "all")`** reads the logs, then the lanes they show to be behind, and asks again
   while any is behind and something comes: two round trips where all is held but the news. With
   no `tail` it also reads back what is held from past its start.
-- **OLDER** reads up to n items before `start` of a lane or log. They must lead to the peaks or
-  the link held, so they need no signature.
+- **OLDER** reads up to n items before `start` of each of some lanes and logs: a page back of a
+  thread is one round trip, however many wrote in it. They must lead to the peaks or the link
+  held, so they need no signature, and each run is taken or refused alone. What does not fit in
+  the answer comes as none, and the asker asks again for what it still lacks.
 - **LIST is a hint,** unsigned: what a peer holds that the asker may read, in one context or,
   with `every`, in all. It is how a node that lost everything finds what it may read, and how
   holders are counted. A sync proves whatever it names.
@@ -314,7 +317,7 @@ brackets. `store.names` is the `names` it was opened with.
 | Reading from peers | |
 | --- | --- |
 | `sync(peers, context, what, [{ tail, threads }])` | takes what is new: with `what` a list of threads, everyone's lanes in them; `"logs"`; `"all"`; or `"own"`, all of this author's trees alone; and the lanes in `threads` beside. With `tail`, only the last so many items of a log or lane not held. Answers `{ changed: [{ context, author, ref, thread }], faults }` |
-| `older(peer, author, context, thread, n)` | takes up to n items before those held of a lane, or with `thread` null of the log. Answers how many came |
+| `older(peer, context, of, n)` | takes up to n items before those held of each of `of`, as `lanes` and `logs` give them: `{ author, [ref], [thread] }`, with no thread for a log. Answers how many came, and fails only where one was refused and nothing came of the others |
 | `list(peer, context)` | what a peer says it holds there, or with null everywhere: `[{ context, author, ref, thread, start, end }]`, `thread` null for a log |
 | `push(peers, context, threads)` | tells peers that threads have news |
 | `onFrame(peer, frame)` | a peer's request: the reply. A push: what `onPush` answers. False for neither |

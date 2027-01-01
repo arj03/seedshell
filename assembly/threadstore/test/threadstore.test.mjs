@@ -215,13 +215,13 @@ test("goal posts: a long lane is read from its end, and paged back", async () =>
   goal("its author publishes one more", m, 0, 0, 0, 25);
   m = await measured(net, reader, () => sync(reader, author, [T]));
   goal("then one new post", m, 1, 4500, 1, 40);
-  m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
+  m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 20), 20));
   goal("then 20 older posts", m, 1, 3500, 0, 55);
   assert.deepEqual(await numbered(reader, A, T), run(960, 1001));
-  assert.equal(await reader.store.older(author.key, A, CTX, T, 448), 448);
-  m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, A, CTX, T, 20), 20));
+  assert.equal(await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 448), 448);
+  m = await measured(net, reader, async () => assert.equal(await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 20), 20));
   goal("then 20 more, from 512 back", m, 1, 3500, 0, 75);
-  while (await reader.store.older(author.key, A, CTX, T, 301));
+  while (await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 301));
   assert.deepEqual(await numbered(reader, A, T), run(0, 1001));
   assert.equal((await laneOf(reader, A, T)).start, 0);
 });
@@ -246,6 +246,21 @@ test("goal posts: a holder of 40 authors serves a thread, and reads no tree with
   goal("the hub of 40 takes one new post", m, 2, 4500, 1, 50);
 });
 
+test("goal posts: older posts of a thread of 40 authors come in one round trip", async () => {
+  const net = network(), hub = node(net, { name: "hub" }), reader = node(net, { name: "reader" });
+  let T = null;
+  for (let i = 0; i < 40; i++) {
+    const writer = node(net, { name: "writer " + i });
+    const posts = Array.from({ length: 60 }, (_, k) => ({ thread: T ?? (k ? "previous" : null), body: said(k) }));
+    T = (await publish(writer, posts)).posts[0].thread;
+    await sync(hub, writer, "all");
+  }
+  await newest(reader, hub, T, 20);
+  const lanes = await reader.store.lanes(CTX);
+  const m = await measured(net, reader, async () => assert.equal(await reader.store.older(hub.key, CTX, lanes, 20), 800));
+  goal("20 older posts of each of 40 authors", m, 1, 95000, 0, 1900);
+});
+
 test("a store drops a tree kept in another format, files and all", async () => {
   // Another number, or this one with more in it, as the development builds before this had, or less.
   for (const other of [(b) => { b[0] = 2; return b; }, (b) => Uint8Array.from([...b, ...new Uint8Array(8)]), (b) => b.slice(0, -4)]) {
@@ -266,9 +281,9 @@ test("a holder of a lane's end serves it on, newest and older, with the author o
   unlink(net, author);
   await newest(second, first, T, 5);
   assert.deepEqual(await numbered(second, A, T), run(95, 100));
-  assert.equal(await second.store.older(first.key, A, CTX, T, 10), 10);
-  assert.equal(await second.store.older(first.key, A, CTX, T, 100), 15, "as far as the holder goes");
-  assert.equal(await second.store.older(first.key, A, CTX, T, 100), 0);
+  assert.equal(await second.store.older(first.key, CTX, [{ author: A, thread: T }], 10), 10);
+  assert.equal(await second.store.older(first.key, CTX, [{ author: A, thread: T }], 100), 15, "as far as the holder goes");
+  assert.equal(await second.store.older(first.key, CTX, [{ author: A, thread: T }], 100), 0);
   assert.deepEqual(await numbered(second, A, T), run(70, 100));
   // A third asks for the whole lane: it gets what the holder has, from where that starts.
   const third = node(net, { name: "third" });
@@ -282,7 +297,7 @@ test("a lane of several chunks is read from its end, paged back, and served on",
   await newest(reader, author, T, 20);
   // Pages that end at 2,048 and 1,024, where chunks begin, then inside one, then at 0.
   for (const [n, start] of [[532, 2048], [1024, 1024], [300, 724], [724, 0]]) {
-    assert.equal(await reader.store.older(author.key, A, CTX, T, n), n);
+    assert.equal(await reader.store.older(author.key, CTX, [{ author: A, thread: T }], n), n);
     assert.equal((await laneOf(reader, A, T)).start, start);
   }
   assert.deepEqual(await numbered(reader, A, T), run(0, 2600));
@@ -327,8 +342,8 @@ test("a tree log paged back in chunks still serves lanes proven by its nodes", a
   const early = node(net, { name: "early" });
   clean(await early.store.sync([author.key], CTX, "logs", { tail: 5 }));   // starts past T's update, 7
   await sync(early, author, [T]);
-  assert.equal(await early.store.older(author.key, A, CTX, null, 600), 600);
-  while (await early.store.older(author.key, A, CTX, null, 1000));
+  assert.equal(await early.store.older(author.key, CTX, [{ author: A }], 600), 600);
+  while (await early.store.older(author.key, CTX, [{ author: A }], 1000));
   const [log] = await early.store.logs(CTX);
   assert.deepEqual([log.start, log.end], [0, 1040]);
   unlink(net, author);
@@ -368,15 +383,15 @@ test("older posts made up, changed or misplaced are refused", async () => {
   const { net, author, T, A } = await longLane(40);
   const reader = node(net, { name: "reader" });
   await newest(reader, author, T, 8);
-  // The reply is a run: from u32, the link before 32, count u32, then the posts. Change one byte
+  // The reply is a one and a run: from u32, the link before 32, count u32, then the posts. Change one byte
   // of where they start, the link, and a post.
-  for (const [what, at] of [["where they start", 3], ["the link", 10], ["a post", 4 + 32 + 4 + 50]]) {
+  for (const [what, at] of [["where they start", 4], ["the link", 11], ["a post", 1 + 4 + 32 + 4 + 50]]) {
     net.rewrite = (reply) => { const out = Uint8Array.from(reply); out[at] ^= 1; return out; };
-    await assert.rejects(reader.store.older(author.key, A, CTX, T, 5), undefined, what);
+    await assert.rejects(reader.store.older(author.key, CTX, [{ author: A, thread: T }], 5), undefined, what);
     assert.equal((await laneOf(reader, A, T)).start, 32, what);
     net.rewrite = null;
   }
-  assert.equal(await reader.store.older(author.key, A, CTX, T, 5), 5);
+  assert.equal(await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 5), 5);
 });
 
 test("taking older posts survives a crash between any two writes", async () => {
@@ -388,7 +403,7 @@ test("taking older posts survives a crash between any two writes", async () => {
       const reader = node(net, { name: "reader" }), what = `${length}, crash at write ${dies}`;
       await newest(reader, author, T, tail);
       const restart = crashAt(reader, dies);
-      await reader.store.older(author.key, A, CTX, T, back).catch(() => {});
+      await reader.store.older(author.key, CTX, [{ author: A, thread: T }], back).catch(() => {});
       restart();
       // Whatever is held then proves itself to another node.
       const checker = node(net, { name: "checker " + dies });
@@ -399,7 +414,7 @@ test("taking older posts survives a crash between any two writes", async () => {
       const lane = await laneOf(reader, A, T);
       assert.deepEqual(await numbered(reader, A, T), run(lane.start, length), what);
       // What a crash left past what counts is never read.
-      while ((await reader.store.older(author.key, A, CTX, T, 1000)) > 0);
+      while ((await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 1000)) > 0);
       assert.deepEqual(await numbered(reader, A, T), run(0, length), what);
       if (!reader.died) {
         assert.ok(dies > 1, "the crash was never reached");
@@ -466,13 +481,13 @@ test("readers of random ends of lanes, serving each other, hold only the author'
       const to = readers[pick(3)], from = [author, ...readers][pick(4)];
       if (from === to) continue;
       if (pick(3)) clean(await to.store.sync([from.key], CTX, [T], { tail: pick(6) }));
-      else await to.store.older(from.key, A, CTX, T, 1 + pick(8));
+      else await to.store.older(from.key, CTX, [{ author: A, thread: T }], 1 + pick(8));
       const lane = await laneOf(to, A, T);
       if (lane) assert.deepEqual(await numbered(to, A, T), run(lane.start, lane.end), `world ${world} step ${step}`);
     }
     for (const reader of readers) {
       await sync(reader, author, [T]);
-      while (await reader.store.older(author.key, A, CTX, T, 7));
+      while (await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 7));
       assert.deepEqual(await numbered(reader, A, T), run(0, count), `world ${world}, at the end`);
     }
   }
@@ -582,7 +597,7 @@ test("a device holding its log from past a thread's last update may not write in
   await sync(again, holder, [U]);
   await assert.rejects(publish(again, [{ thread: T, body: enc("from nothing") }]), /page back first/);
   link(net, ann);
-  assert.equal(await again.store.older(ann.key, await idOf(ann), CTX, null, 10), 3);
+  assert.equal(await again.store.older(ann.key, CTX, [{ author: await idOf(ann) }], 10), 3);
   await assert.rejects(publish(again, [{ thread: T, body: enc("from nothing") }]), /sync the thread first/);
   await sync(again, ann, [T]);
   await publish(again, [{ thread: T, body: enc("two") }]);
@@ -690,7 +705,7 @@ test("a history rewritten before the posts a reader holds is refused, and its ol
   const r = await w.reader.store.sync([w.b.key], CTX, [T]);
   assert.match(r.faults[0]?.why ?? "", /rewrite/);
   assert.deepEqual(await numbered(w.reader, M, T), run(2, 4));
-  await assert.rejects(w.reader.store.older(w.b.key, M, CTX, T, 10), /do not lead/, "nor are its older posts taken");
+  await assert.rejects(w.reader.store.older(w.b.key, CTX, [{ author: M, thread: T }], 10), /do not lead/, "nor are its older posts taken");
 });
 
 /** Run `read` with every READ saying the asker holds one update less of each tree than it
@@ -770,7 +785,7 @@ test("\"all\" brings the lanes of a log read on its own, and of the older update
   const tail = async () => clean(await reader.store.sync([author.key], CTX, "all", { tail: 3 }));
   await tail();
   assert.equal(await held(), 3);
-  assert.equal(await reader.store.older(author.key, A, CTX, null, 4), 4);
+  assert.equal(await reader.store.older(author.key, CTX, [{ author: A }], 4), 4);
   await tail();
   assert.equal(await held(), 7);
   await sync(reader, author, "all");
@@ -932,7 +947,7 @@ test("a context is served only to those the app lets read it", async () => {
   await sync(outsider, owner, "all", ctx);
   assert.deepEqual(await outsider.store.list(owner.key, null), []);
   assert.deepEqual(await outsider.store.authors(ctx), []);
-  await assert.rejects(outsider.store.older(owner.key, await idOf(owner), ctx, T, 10).then((n) => { if (!n) throw new Error("nothing"); }), /nothing/);
+  await assert.rejects(outsider.store.older(owner.key, ctx, [{ author: await idOf(owner), thread: T }], 10).then((n) => { if (!n) throw new Error("nothing"); }), /nothing/);
   await sync(member, owner, [T], ctx);
   assert.equal((await member.store.posts(await idOf(owner), ctx)).length, 1);
   assert.equal((await member.store.list(owner.key, null)).length, 2, "the tree's log and its lane");

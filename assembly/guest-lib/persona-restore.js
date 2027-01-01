@@ -177,7 +177,7 @@ const Restore = (() => {
       let came = 0;
       for (const h of await store.heads(context)) {
         while (endsOf(h) && h.start) {
-          const n = await store.older(peer, h.author, h.context, null, 4096);
+          const n = await store.older(peer, h.context, [h], 4096);
           if (!n) break;
           came += n;
         }

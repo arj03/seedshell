@@ -486,17 +486,27 @@ const Threadstore = (() => {
       return concat([u32(rows.length), ...rows]);
     }
 
+    /** Of each log or lane asked for the items before a number: a one and their run, or a zero where
+     *  there are none here, or no room is left. */
     async function serveOlder(peer, r) {
-      const context = r.bytes(r.u8()), author = r.bytes(32), ref = readRef(r);
-      const thread = r.bytes(32), start = r.u32(), n = r.u32(), isLog = equal(thread, ZERO32);
-      const t = (await trees(context, author)).find((x) => x.ref === ref);
-      if (!t || !(await readable(peer, context))) return EMPTY;
-      await lanesOf(t);
-      const has = isLog ? t : laneOf(t, toHex(thread));
-      if (has.start >= start || has.end < start) return EMPTY;
-      const fits = Math.floor((maxAnswer - HEAD) / (isLog ? UPDATE : FIELDS));
-      const from = Math.max(has.start, start - n, start - fits);
-      return isLog ? await logRun(t, from, start) : postRun(await keptOf(t, has, from, start));
+      const context = r.bytes(r.u8()), may = await readable(peer, context), parts = [];
+      const all = new Map((may ? await trees(context) : []).map((t) => [toHex(treeId(t)), t]));
+      let room = maxAnswer;
+      for (let k = r.u16(); k > 0; k--) {
+        const t = all.get(toHex(r.bytes(40))), thread = r.bytes(32), start = r.u32(), n = r.u32();
+        const isLog = equal(thread, ZERO32), size = isLog ? UPDATE : FIELDS;
+        if (t) await lanesOf(t);
+        const has = t && (isLog ? t : laneOf(t, toHex(thread)));
+        const from = has && Math.max(has.start, start - n, start - Math.floor((room - HEAD) / size));
+        if (!t || from >= start || has.end < start) {
+          parts.push(u8(0));
+          continue;
+        }
+        const run = isLog ? await logRun(t, from, start) : postRun(await keptOf(t, has, from, start));
+        parts.push(u8(1), run);
+        room -= run.length;
+      }
+      return concat(parts);
     }
 
     /** A peer's frame for this store, as the app hands it on: a request, answered with the
@@ -544,15 +554,16 @@ const Threadstore = (() => {
       return true;
     }
 
-    /** Ask `peer` for up to `n` items before number `start` of the lane in `thread` of tree `t`,
-     *  or with null of its log: the run that ends there, or null for none. */
-    async function askOlder(peer, t, thread, start, n) {
-      const reply = await request(peer, OLDER,
-        [named(t.context), treeId(t), thread ?? ZERO32, u32(start), u32(n)]);
-      if (!reply.length) return null;
-      const run = readRun(new Reader(reply), thread ? FIELDS : UPDATE);
-      if (!run.items.length || run.from + run.items.length !== start) fail(ASTRAY);
-      return run;
+    /** Ask `peer` for the items before some number of logs and lanes of `context`, all at once:
+     *  `asks` are [tree, thread or null for its log, number, how many at most]. Answers for each the
+     *  run that ends there, or null for none. */
+    async function askOlder(peer, context, asks) {
+      if (!asks.length) return [];
+      const r = new Reader(await request(peer, OLDER, [named(context), u16(asks.length),
+        ...asks.flatMap(([t, thread, start, n]) =>
+          [treeId(t), thread ?? ZERO32, u32(start), u32(n)])]));
+      return asks.map(([, thread]) =>
+        (r.b.length && r.u8() ? readRun(r, thread ? FIELDS : UPDATE) : null));
     }
 
     /** `run`, of the lane in `thread` of tree `t` or with null of its log, from the `end` held:
@@ -560,8 +571,9 @@ const Threadstore = (() => {
      *  peer has it from later on only. */
     async function reach(peer, t, thread, run, end) {
       while (run.from > end) {
-        const got = await askOlder(peer, t, thread, run.from, run.from - end);
+        const [got] = await askOlder(peer, t.context, [[t, thread, run.from, run.from - end]]);
         if (!got) return null;
+        if (!got.items.length || got.from + got.items.length !== run.from) fail(ASTRAY);
         run = { ...got, opens: Math.min(got.opens, run.opens),
           items: [...got.items, ...run.items] };
       }
@@ -708,13 +720,13 @@ const Threadstore = (() => {
             await names.fetch?.(taken.map((part) => part.author), peer);
             for (const part of taken) await take(part, ctx);
             // Of a log or lane too long for an answer the end came.
-            for (const [t, thread] of ctx.back.splice(0)) await readBack(t, thread, ctx);
+            await readBack(ctx.back.splice(0), ctx);
+            const behind = [];
             for (const t of all && !tail ? await trees(context, author) : []) {
-              await readBack(t, null, ctx);
-              for (const [th, l] of await lanesOf(t)) {
-                if (l.start) await readBack(t, fromHex(th), ctx);
-              }
+              behind.push([t, null]);
+              for (const [th, l] of await lanesOf(t)) if (l.start) behind.push([t, fromHex(th)]);
             }
+            await readBack(behind, ctx);
             if (took === before && !ctx.again) break;
             more ||= ctx.again;
             ctx.again = false;
@@ -724,53 +736,76 @@ const Threadstore = (() => {
       return { changed, faults };
     }
 
-    /** Read the lane in `thread` of tree `t`, or with null its log, back as far as the peer has
-     *  it. */
-    async function readBack(t, thread, { peer, context, changed }) {
-      let came = 0;
-      for (let n; (n = await olderIn(peer, t, thread, 0xffffffff)) !== null;) came += n;
-      if (came && thread) changed.push({ context, author: t.author, ref: t.ref, thread });
-    }
-
-    /** Fetch from `peer` up to `n` items before those held of the lane in `thread` of tree `t`,
-     *  or with null of its log. They need no signature, as they must lead to what is held.
-     *  Answers how many came, 0 where another sync was first, or null where the peer has
-     *  none. */
-    async function olderIn(peer, t, thread, n) {
-      await lanesOf(t);
-      const has = () => (thread ? laneOf(t, toHex(thread)) : t), { start } = has();
-      const run = start && (await askOlder(peer, t, thread, start, n));
-      if (!run) return null;
-      return await locked(t, async () => {
-        const lane = has(), { from, before, items } = run;
-        if (held.get(t.tag) !== t) return null;           // deleted meanwhile
-        if (lane.start !== start) return 0;
-        if (thread) {
-          const { rows, link } = await chain(t.author, thread, lane.index, run);
-          const [first] = await keptOf(t, lane, start, start + 1);
-          if (!equal(link, first.subarray(40, 72))) fail(ASTRAY);
-          await save(t, null, { posts: rows });
-        } else {
-          const nodes = new Map(), top = await topOf(await add(before, from, items, nodes));
-          if (toHex(top) !== (await topAt(t, start))) fail(ASTRAY);
-          await save(t, null, { start: from, from, log: items, nodes });
+    /** Read each of `of`, [tree, thread or null for its log], back as far as the peer has it. */
+    async function readBack(of, { peer, context, changed }) {
+      const got = new Set();
+      for (let more = true; more;) {
+        const came = await olderIn(peer, context, of, 0xffffffff);
+        for (const [i, [t, thread]] of of.entries()) {
+          if (!came[i] || !thread || got.has(i)) continue;
+          got.add(i);
+          changed.push({ context, author: t.author, ref: t.ref, thread });
         }
-        took += items.length;
-        return items.length;
-      });
+        more = came.some((n) => n !== null);
+      }
     }
 
-    /** Fetch from `peer` up to `n` items before those held of `author`'s lane in `thread`, or
-     *  with no thread of its log, in each of its trees. Answers how many came. */
-    async function older(peer, author, context, thread, n) {
-      let got = 0;
-      if (!(await accepts(author, context))) return 0;
-      for (const t of await trees(context, author)) {
-        let came = 0;
-        while (came === 0) came = await olderIn(peer, t, thread, n);
-        got += came ?? 0;
+    /** Fetch from `peer` up to `n` items before those held of each of `of`, [tree, thread or null
+     *  for its log], in one request. They need no signature, as they must lead to what is held.
+     *  Each is taken or refused alone. Answers for each how many came, 0 where another sync was
+     *  first, or null where the peer has none or it was refused; and fails only where one was
+     *  refused and nothing came of the others. */
+    async function olderIn(peer, context, of, n) {
+      for (const [t] of of) await lanesOf(t);
+      const has = ([t, thread]) => (thread ? laneOf(t, toHex(thread)) : t), out = of.map(() => null);
+      const asks = of.map((x, i) => [...x, has(x).start, n, i]).filter(([, , start]) => start);
+      const runs = await askOlder(peer, context, asks);
+      let failed = null;
+      for (const [k, [t, thread, start, , i]] of asks.entries()) {
+        if (!runs[k]) continue;
+        try {
+          out[i] = await locked(t, async () => await takeOlder(t, thread, start, runs[k]));
+        } catch (e) { failed ??= e; }
       }
-      return got;
+      if (failed && out.every((n) => n === null)) throw failed;
+      return out;
+    }
+    /** Add to the lane in `thread` of tree `t`, or with null to its log, held from `start` as it was
+     *  asked for, the run before that. */
+    async function takeOlder(t, thread, start, run) {
+      const lane = thread ? laneOf(t, toHex(thread)) : t, { from, before, items } = run;
+      if (held.get(t.tag) !== t) return null;             // deleted meanwhile
+      if (lane.start !== start) return 0;
+      if (!items.length || from + items.length !== start) fail(ASTRAY);
+      if (thread) {
+        const { rows, link } = await chain(t.author, thread, lane.index, run);
+        const [first] = await keptOf(t, lane, start, start + 1);
+        if (!equal(link, first.subarray(40, 72))) fail(ASTRAY);
+        await save(t, null, { posts: rows });
+      } else {
+        const nodes = new Map(), top = await topOf(await add(before, from, items, nodes));
+        if (toHex(top) !== (await topAt(t, start))) fail(ASTRAY);
+        await save(t, null, { start: from, from, log: items, nodes });
+      }
+      took += items.length;
+      return items.length;
+    }
+
+    /** Fetch from `peer`, in one request, up to `n` items before those held of each of `of`, as
+     *  `lanes` and `logs` answer them: { author, ref, thread }, with no thread for a log, and with
+     *  no ref each of the author's trees. Answers how many came. */
+    async function older(peer, context, of, n) {
+      const all = await trees(context), asks = [];
+      for (const { author, ref, thread = null } of of) {
+        if (!(await accepts(author, context))) continue;
+        for (const t of all) {
+          if (equal(t.author, author) && (!ref || t.ref === ref)) asks.push([t, thread]);
+        }
+      }
+      for (;;) {
+        const came = await olderIn(peer, context, asks, n), sum = came.reduce((a, b) => a + b, 0);
+        if (sum || !came.includes(0)) return sum;
+      }
     }
 
     /** What `peer` says it holds that this node may read, in `context` or with null in any:

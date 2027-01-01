@@ -1,11 +1,11 @@
 // Threadstore's costs, measured: how the work of publishing, serving and taking grows with a
-// lane's length and with the number of authors a holder keeps. Run it by hand before and after
-// a change to assembly/threadstore/threadstore.js, and compare:
+// lane's length and with the number of authors a holder keeps or a thread has. Run it by hand
+// before and after a change to assembly/threadstore/threadstore.js, and compare:
 //
 //   node scripts/bench-threadstore.mjs          lanes of 1,024 to 16,384 posts, 10 to 160 authors
 //   node scripts/bench-threadstore.mjs --long   and a lane of 65,536 posts, 11 MiB stored
 //
-// The first takes about 15 s, the second 30 s.
+// The first takes about 4 s, the second 7 s.
 //
 // The unit is the host call: each hash is one (crypto/sha256), and so is each fs read or
 // write. The counts are the same on every run and every machine; the times are this one's.
@@ -55,7 +55,7 @@ for (const N of long ? [1024, 4096, 16384, 65536] : [1024, 4096, 16384]) {
   const reader = node(net, { name: "reader" }), whole = node(net, { name: "whole" });
   const read = (n, tail = 0) => n.store.sync([author.key], CTX, [T], { tail }).then(clean);
   const back = async () => {
-    const got = await reader.store.older(author.key, A, CTX, T, 20);
+    const got = await reader.store.older(author.key, CTX, [{ author: A, thread: T }], 20);
     if (got !== 20) throw new Error(`older: ${got}, not 20`);
   };
   console.log(`a lane of ${num(N - 2)} posts`);
@@ -91,4 +91,26 @@ for (const M of [10, 40, 160]) {
   const update = () => hub.store.sync([first.key], CTX, "all").then(clean);
   await row("the hub takes one new post", net, first, hub, update);
   await row("reader takes it", net, hub, reader, read);
+}
+
+// ---- a long thread of many authors ------------------------------------------------------------
+
+for (const M of [10, 40, 160]) {
+  const net = network(), hub = node(net, { name: "hub" }), reader = node(net, { name: "reader" });
+  let T = null;
+  for (let i = 0; i < M; i++) {
+    const writer = node(net, { name: "writer " + i });
+    const posts = Array.from({ length: 60 }, (_, k) =>
+      ({ thread: T ?? (k ? "previous" : null), body: said(k) }));
+    T = (await writer.store.publish(CTX, posts)).posts[0].thread;
+    clean(await hub.store.sync([writer.key], CTX, "all"));
+  }
+  console.log(`${M} authors in one thread, each with 60 posts there, at a hub`);
+  await row("reader takes the newest 20 of each", net, hub, reader,
+    () => reader.store.sync([hub.key], CTX, [T], { tail: 20 }).then(clean));
+  const lanes = await reader.store.lanes(CTX);
+  await row("reader pages back 20 of each", net, hub, reader, async () => {
+    const got = await reader.store.older(hub.key, CTX, lanes, 20);
+    if (got !== 20 * M) throw new Error(`older: ${got}, not ${20 * M}`);
+  });
 }

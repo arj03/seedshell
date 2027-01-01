@@ -91,10 +91,8 @@ const views = {
     if (!held.missing || held.posts.length >= count + PAGE) return held;
     for (const peer of await linkedKeys(ctx)) {
       later(peer, ctx, `older ${thread}`, async () => {
-        let came = 0;
-        for (const l of await store.lanes(ctx)) {
-          if (l.start && toHex(l.thread) === thread) came += await laneBack(ctx, [peer], l, PAGE);
-        }
+        const lanes = (await store.lanes(ctx)).filter((l) => toHex(l.thread) === thread);
+        const came = await store.older(peer, ctx, lanes, PAGE).catch(() => 0);
         return came > 0 && (await readTexts(peer, ctx, [thread]));
       });
     }
