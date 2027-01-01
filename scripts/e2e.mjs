@@ -1316,6 +1316,28 @@ try {
   await onPost(E, "Me!", "Delete");
   await waitFor("D: E deletes it, and it shows deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
   check(await forum(D, "document.getElementById('older').hidden"), "D: the room's threads are all read: no Show all");
+
+  // 33b. what comes while E writes is drawn around the form, which stays as it is, also once E was
+  //      elsewhere; and the list says what is new in a thread until E sees it
+  const under = `${postOf("Anyone here?")}?.querySelector(':scope > .card > #reply #reply-text')`;
+  const written = (tab) => forum(tab, `${under}?.value`);
+  const news = (tab) => forum(tab, "document.querySelector('#threads .badge.news')?.textContent ?? ''");
+  await viewTitled(E, "Forum", `${postOf("Anyone here?")}.querySelector(':scope > .card > .actions > button').click();
+    document.getElementById('reply-text').value = 'I was thi'`, true);
+  const focused = () => forum(E, "document.activeElement?.id");
+  check((await focused()) === "reply-text", "E: writes under the post it answers");
+  await reply(D, "Saturday?");
+  await waitFor("E: a post that comes while E writes is shown", async () => (await postsShown(E)).endsWith("| Saturday?"));
+  check((await written(E)) === "I was thi" && (await focused()) === "reply-text", "E: and E writes on where it was");
+  await back(E);
+  await waitFor("E: nothing is new in the thread it saw", async () => (await threadTitles(E)) === "Hello forum" && (await news(E)) === "");
+  await reply(D, "Or Sunday?");
+  await waitFor("E: the list says that a post is new", async () => (await news(E)) === "1 new");
+  await openThread(E, "Hello forum");
+  await waitFor("E: opens it again", async () => (await postsShown(E)).endsWith("| Or Sunday?"));
+  check((await written(E)) === "I was thi", "E: with what it was writing");
+  await forum(E, click("stop-reply"));
+  check((await forum(E, "document.getElementById('reply-text').value")) === "", "E: until it cancels that");
   // D renames its persona while E has the thread open: E's forum names D anew once E is back
   // at the overview, with no post of D's
   await persona(D, `document.getElementById('nick').value = 'annie'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
@@ -1394,7 +1416,8 @@ try {
   await pickSpace(D, "#forum");
   await waitFor("D: the room's thread comes back from E", async () => (await threadTitles(D)).includes("Hello forum"), 30000);
   await openThread(D, "Hello forum");
-  await waitFor("D: with D's post, E's edited answer and the one E deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
+  await waitFor("D: with D's posts, E's edited answer and the one E deleted", async () =>
+    (await postsShown(D)) === "Anyone here? | Me too! | (deleted) | Saturday? | Or Sunday?");
   //     As D's posts were lost here, no app signs until D says what came back is the latest
   const asksOf = async () => persona(D, `${shown("latest")} && ${text("latest-list")}`);
   await waitFor("D: is asked whether that is the latest", async () => /Forum/.test(await asksOf()), 30000);

@@ -276,9 +276,8 @@ const store = Restore.open({
     return `retired ${personaOf(self)?.keys.get(ref)?.name ?? "a device"}`;
   },
   accepts: (author) => wanted.has(toHex(author)) || !!personaOf(author),
-  // A peer may be another persona's since it was linked: whose it is comes first.
-  onPush: (peer, ctx) => { if (equal(ctx, ABOUT)) guest.linked(peer); },
 });
+const sendNews = sendAs(PERSONA, "news");
 
 /** A profile's body read, `{ nick, picture }`, or null for one out of bounds. */
 function readProfile(body) {
@@ -311,7 +310,7 @@ async function publish(items) {
 /** Tell the peers linked, but those in `but`, that there is something new. */
 async function tell(but = []) {
   const peers = linked().filter((p) => !but.some((b) => equal(b, p)));
-  await store.push(peers, ABOUT, []);
+  await Promise.all(peers.map((p) => sendNews(p, {}).catch(() => {})));
 }
 
 /** Sign this node's persona's profile, after taking what the linked peers hold of it. */
@@ -504,14 +503,18 @@ async function answerJoin([id, ref]) {
 // queue while it waits, so the peer's own ask of this node gets in.
 guest.defer = true;
 
-/** A peer's frame: `who`, a `join`, or blobstore's or threadstore's. A request is answered with
- *  its reply, bytes; what a push speaks of is read as a job, which renders `{ type: "changed"
- *  }` for the view. */
+/** A peer's frame: `who`, a `join`, `news`, or blobstore's or threadstore's. A request is
+ *  answered with its reply, bytes; what is new is read as a job, which renders `{ type:
+ *  "changed" }` for the view. */
 guest.peer = async (peer, frame) => {
   await load();
   const m = peerJson(frame);
   if (m?.who) return self ?? EMPTY;
   if (m?.join) return await answerJoin(m.join);
+  if (m?.news) {
+    guest.linked(peer);         // it may be another persona's by now: whose it is comes first
+    return null;
+  }
   if (m?.blobs) return await blobs.onFrame(peer, m.blobs);
   const r = m?.threadstore && (await store.onFrame(peer, m.threadstore));
   return r instanceof Uint8Array ? r : null;

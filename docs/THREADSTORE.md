@@ -230,7 +230,6 @@ LIST    [every u8][context] → [n u32] n × [context][tree][start u32][end u32]
                                   [l u32] l × [thread 32][start u32][end u32]
 OLDER   [context][k u16] k × [tree][thread 32, or zero: the log][start u32][n u32]
         → k × ([1][run], or [0] for none)
-PUSH    [context] n × [thread 32]                           one-way: these threads have news
 
 run     the end of a log or lane, or a page before it:
         [from u32][the peaks of `from` updates, or the link before][n u32] n × item
@@ -260,7 +259,6 @@ run     the end of a log or lane, or a page before it:
 - **LIST is a hint,** unsigned: what a peer holds that the asker may read, in one context or,
   with `every`, in all. It is how a node that lost everything finds what it may read, and how
   holders are counted. A sync proves whatever it names.
-- **PUSH carries no proof.** Whoever gets one syncs those threads from the sender, or not.
 - **Who may read** is the application's: `mayRead(peer, context)`, on the key the transport
   authenticated, and what may not be read is answered as not held. `accepts(author, context)`
   is the reader's side: whose trees it takes.
@@ -308,7 +306,7 @@ left as it is, and what needs it fails until it can.
 ## The driver
 
 ```js
-const store = Threadstore.open({ send, names, mayRead, accepts, onPush, maxAnswer, at });
+const store = Threadstore.open({ send, names, mayRead, accepts, maxAnswer, at });
 ```
 
 A context, an author and a thread are bytes, a `ref` is hex, and what is optional is in
@@ -316,11 +314,10 @@ brackets. `store.names` is the `names` it was opened with.
 
 | Reading from peers | |
 | --- | --- |
-| `sync(peers, context, what, [{ tail, threads }])` | takes what is new: with `what` a list of threads, everyone's lanes in them; `"logs"`; `"all"`; or `"own"`, all of this author's trees alone; and the lanes in `threads` beside. With `tail`, only the last so many items of a log or lane not held. Answers `{ changed: [{ context, author, ref, thread }], faults }` |
+| `sync(peers, context, what, [{ tail, threads }])` | takes what is new: with `what` a list of threads, everyone's lanes in them; `"logs"`; `"all"`; or `"own"`, all of this author's trees alone; and the lanes in `threads` beside. With `tail`, only the last so many items of a log or lane not held. Answers `{ changed: [{ context, author, ref, thread }], faults, answered }`, the last the peers that let it read there |
 | `older(peer, context, of, n)` | takes up to n items before those held of each of `of`, as `lanes` and `logs` give them: `{ author, [ref], [thread] }`, with no thread for a log. Answers how many came, and fails only where one was refused and nothing came of the others |
 | `list(peer, context)` | what a peer says it holds there, or with null everywhere: `[{ context, author, ref, thread, start, end }]`, `thread` null for a log |
-| `push(peers, context, threads)` | tells peers that threads have news |
-| `onFrame(peer, frame)` | a peer's request: the reply. A push: what `onPush` answers. False for neither |
+| `onFrame(peer, frame)` | a peer's request: the reply, or false for none of this store's |
 
 | Writing | |
 | --- | --- |

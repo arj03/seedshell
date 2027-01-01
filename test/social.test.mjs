@@ -199,8 +199,31 @@ function onHost() { return new Uint8Array(0); }`,
   await until(reads, 8000, "bob reads it");
 });
 
+test("what one writes reaches a member linked only to another, who does nothing for it", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => person(n)));
+  await link(ann, bob);
+  await link(bob, cat);
+  for (const n of [ann, bob, cat]) await n.context();
+  const { id } = (await circles(ann, { op: "create", name: "club" })).circles[0], space = "02" + id;
+  await letIn(bob, id, ann);
+  await letIn(cat, id, bob);
+  await until(() => has(ann, id, cat), 8000, "ann hears that bob let cat in");
+  const { thread } = await forum(ann, { op: "start", space, title: "Hello", text: "All" });
+  const texts = async (n) => (await forum(n, { op: "thread", space, thread })).posts.map((p) => p.text).join();
+  await until(async () => (await texts(cat)) === "Hello\nAll", 8000, "cat has the thread, and its text");
+  await forum(cat, { op: "reply", space, thread, text: "Hi" });
+  await until(async () => (await texts(ann)) === "Hello\nAll,Hi", 8000, "ann has cat's answer");
+  const bobId = (await circles(bob, { op: "state" })).me;
+  await circles(ann, { op: "admin", circle: id, id: bobId, on: true });
+  const rank = async () => (await circleOf(cat, id)).members.find((m) => m.id === bobId).rank;
+  await until(async () => (await rank()) === 1, 8000, "cat hears that bob is an admin");
+});
+
 test("a post by one not known to be in is read once another peer says so", async () => {
   const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => person(n)));
+  // Cat's circles passes nothing on, or Bob would hear from her that she is in.
+  await cat.install(await appBundle("circles",
+    { patch: ["members: (circle, also) => membersLinked(circle, also)", "members: async () => []"] }));
   const apart = await link(ann, bob);
   await meet(ann);
   await meet(bob, cat);

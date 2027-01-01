@@ -21,8 +21,8 @@ const store = Restore.open({
   names,
   mayRead,
   accepts: (author, ctx) => accepts(author, ctx),
-  onPush: (peer, ctx, threads) => { hasNews(peer, ctx, threads); },
 });
+const news = News.open({ send: sendAs(FORUM, "news"), members: (ctx) => linkedKeys(ctx) });
 /** A circle's members, by context in hex, as of the circles service's version. */
 const circleMembers = new Map();
 /** Whether this node takes `author`'s posts in the space: in a circle, a member's only. */
@@ -71,16 +71,32 @@ const takesAuthor = async (ctx, author) =>
 
 // ---- reading from peers, at once ---------------------------------------------------------------
 
-/** Sync `threads` of the space from `peers`, with every log, as that says when each post was
- *  signed: of one not held yet the last `tail` items, and of a lane too. Answers the threads
- *  that changed, in hex. */
-async function readPosts(ctx, peers, threads, tail) {
-  const { changed } = await store.sync(peers, ctx, "logs", { threads, tail });
+/** The spaces, in hex, read from each peer since it was linked, by its key in hex. It tells of
+ *  what it has taken since. */
+const readFrom = new Map();
+/** Sync `threads` of the space from `peer`, with every log, as that says when each post was
+ *  signed: of one not held yet the last `tail` items, and of a lane too. It is passed on, as
+ *  the peer has it in the news it `told`, if any. Answers the threads that changed, in hex. */
+async function readPosts(ctx, peer, threads, tail, told) {
+  const { changed, answered } = await store.sync([peer], ctx, "logs", { threads, tail });
+  const hex = toHex(peer);
+  if (answered.length) readFrom.set(hex, (readFrom.get(hex) ?? new Set()).add(toHex(ctx)));
+  if (changed.length) news.took(peer, ctx, told);
   return [...new Set(changed.map((c) => toHex(c.thread)))];
 }
-/** Read `threads` from `peers`, with their texts, before this node writes there. */
-async function readFirst(ctx, peers, threads) {
-  const changed = await readPosts(ctx, peers, threads, LOG_TAIL);
+/** Have all this node wrote, before it writes in `threads`: a post extends its own history, and
+ *  it may have lost some. So it reads from each linked member it has not read from yet, or from
+ *  all where its log shows that it wrote more there than is here. */
+async function readFirst(ctx, threads) {
+  const me = await names.self(), isMine = (t) => equal(t.author, me.id) && t.ref === me.ref;
+  const lacks = (await store.threads(ctx)).some((t) =>
+    isMine(t) && t.held < t.count && threads.some((th) => equal(th, t.thread)));
+  const peers = (await linkedKeys(ctx)).filter((p) =>
+    lacks || !readFrom.get(toHex(p))?.has(toHex(ctx)));
+  const changed = [];
+  await eachPeer(peers, async (peer) => {
+    changed.push(...(await readPosts(ctx, peer, threads, LOG_TAIL)));
+  });
   if (!changed.length) return;
   const missing = (await hold(ctx, changed)).texts.map((p) => p.bodyHash);
   await blobs.fetch(peers, ctx, missing, { pinned: true });
@@ -106,7 +122,7 @@ async function readStarts(ctx, peer, threads) {
  *  all, and then the threads' starts. Answers whether anything came. */
 async function takeThreads(ctx, peer, threads) {
   const tail = (await takesSpace(ctx)) ? 0 : PAGE;
-  const changed = await readPosts(ctx, [peer], threads.map(fromHex), tail);
+  const changed = await readPosts(ctx, peer, threads.map(fromHex), tail);
   return (await readStarts(ctx, peer, threads)) || changed.length > 0;
 }
 
@@ -180,7 +196,7 @@ function fewLater(peer, ctx, name, list, n, work) {
  *  takes all of is read back to its start, to know every thread, and so are their lanes. */
 function readSpace(peer, ctx) {
   later(peer, ctx, "logs", async () => {
-    await readPosts(ctx, [peer], [], (await takesSpace(ctx)) ? 0 : LOG_TAIL);
+    await readPosts(ctx, peer, [], (await takesSpace(ctx)) ? 0 : LOG_TAIL);
     backToStart(peer, ctx, await partly(ctx, await store.logs(ctx)));
     readShown(peer, ctx);
   });
@@ -239,16 +255,17 @@ async function readTexts(peer, ctx, threads = null) {
 }
 const readImages = (peer, ctx, images) => fewLater(peer, ctx, "image", images, 4,
   async (few) => { await blobs.fetch([peer], ctx, few, { pinned: true }); });
-/** A peer says threads of a space have something new, or with none named, that other
- *  posts count there now. A keeper takes no room's. */
-function hasNews(peer, ctx, threads) {
+/** A peer says threads of a space have something new, or with none named, that the space has or
+ *  that other posts count there now. A keeper takes no room's. */
+function hasNews(peer, told) {
+  const { context: ctx, threads } = told;
   if (!spaceOf(ctx)) return;
   const named = threads.map(toHex);
   later(peer, ctx, `news ${named}`, async () => {
     if ((ctx[0] === ROOM && (await keeping())) || !(await amIn(ctx))) return false;
     if (!threads.length) return readSpace(peer, ctx);
-    const changed = await readPosts(ctx, [peer], threads, 0);
-    return changed.length > 0 && (await readTexts(peer, ctx, named));
+    const changed = await readPosts(ctx, peer, threads, 0, told);
+    return (await readTexts(peer, ctx, named)) && changed.length > 0;
   });
 }
 
@@ -259,7 +276,7 @@ async function getBack(peers = [], all = peers) {
     const members = await linkedKeys(ctx);
     await hold(ctx);
     for (const peer of members) readSpace(peer, ctx);
-    await store.push(members, ctx, []);
+    await news.tell(ctx, []);
   }
 }
 
@@ -268,13 +285,16 @@ async function getBack(peers = [], all = peers) {
  *  was looked at. */
 const shared = new Map(), asOf = new Map();
 guest.linked = (peer) => {
+  readFrom.delete(toHex(peer));
   shared.delete(toHex(peer));
   asOf.delete(toHex(peer));
   todo(peer, "get back", () => getBack([peer], linked()));
 };
-/** Catch up on the spaces shared with `peer` that were not before, as Circles may have taken
- *  one, and on circles with others in them than then, whose posts were refused. */
+/** Pass on what came from `peer`. Catch up on the spaces shared with it that were not before, as
+ *  Circles may have taken one, and on circles with others in them than then, whose posts were
+ *  refused. */
 guest.look = async (peer) => {
+  await news.pass(peer);
   const hex = toHex(peer), version = await circles({ op: "version" });
   if (asOf.get(hex) === version) return;
   asOf.set(hex, version);
@@ -295,8 +315,3 @@ guest.context = async () => {
   if (await names.moved()) for (const peer of linked()) guest.linked(peer);
   await getBack();
 };
-
-/** Tell the space's linked members that `thread` has something new. */
-async function tell(ctx, thread) {
-  await store.push(await linkedKeys(ctx), ctx, [thread]);
-}

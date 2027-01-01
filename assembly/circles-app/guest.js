@@ -74,8 +74,9 @@ const store = Restore.open({
   send: sendAs(CIRCLES, "threadstore"),
   names,
   mayRead,
-  onPush: (peer, ctx) => { if (ctx.length === 32) readLater(peer, ctx); },
 });
+const news = News.open({ send: sendAs(CIRCLES, "news"),
+  members: (circle, also) => membersLinked(circle, also) });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
 // Threadstore keeps under t. and d., blobstore under x., xc. and xu.; beside them:
@@ -328,9 +329,11 @@ async function listedBy(peer) {
 }
 
 /** Take from `peer` what is new of `circle`, unless it has no `more`, and the texts and keys
- *  that are missing. Answers whether anything moved. */
-async function read(peer, circle, more = true) {
+ *  that are missing. It is passed on, as the peer has it in the news it `told`, if any.
+ *  Answers whether anything moved. */
+async function read(peer, circle, more = true, told) {
   const came = more && (await store.sync([peer], circle, "all")).changed.length > 0;
+  if (came) news.took(peer, circle, told);
   const bodies = await fetchBodies(circle, peer);
   if (came || bodies) changed();
   const keys = await fetchKeys(circle, peer);
@@ -338,10 +341,10 @@ async function read(peer, circle, more = true) {
 }
 /** The same as a job, after which the view sees how the circles are then. With no `more` it is
  *  another job, so that it never takes the place of one that has. */
-const readLater = (peer, circle, more = true) =>
+const readLater = (peer, circle, more = true, told = undefined) =>
   todo(peer, `${more ? "read" : "fill"} ${toHex(circle)}`, async () => {
     await loadIndex();
-    return (await read(peer, circle, more)) ? await render() : null;
+    return (await read(peer, circle, more, told)) ? await render() : null;
   });
 
 /** Persona's part (guest-lib/persona-restore.js), with `peers` too. A circle where other posts
@@ -485,9 +488,7 @@ async function membersLinked(circle, also = []) {
 }
 
 /** Tell the linked members, and `also`, that `circle` has something new. */
-async function tell(circle, also = []) {
-  await store.push(await membersLinked(circle, also), circle, [circle]);
-}
+const tell = (circle, also = []) => news.tell(circle, [circle], [], also);
 
 // ---- changes, from this app's view -----------------------------------------------------------
 
@@ -638,6 +639,7 @@ guest.linked = (peer) => {
     todo(peer, "ask", () => askKnocks([peer]));
   });
 };
+guest.look = (peer) => news.pass(peer);
 /** Persona may be another now, or start knowing nothing of what this app found, so it is told. */
 guest.context = async () => {
   await loadIndex();
@@ -645,7 +647,7 @@ guest.context = async () => {
   await getBack();
 };
 
-/** A peer's frame: a knock, an ask for knocks, or blobstore's or threadstore's. A
+/** A peer's frame: a knock, an ask for knocks, news, or blobstore's or threadstore's. A
  *  request is answered with its reply; what the others speak of is done as a job. */
 guest.peer = async (caller, frame) => {
   const m = peerJson(frame);
@@ -658,6 +660,7 @@ guest.peer = async (caller, frame) => {
     todo(caller, `knock ${toHex(await sha256([m.knock]))}`, job);
     return null;
   }
+  if (m?.news?.context.length === 32) readLater(caller, m.news.context, true, m.news);
   if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
   const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
   return r instanceof Uint8Array ? r : null;

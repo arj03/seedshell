@@ -17,6 +17,7 @@ ul.threads li.thread:hover .title { color: var(--me); }
 ul.threads .title { font-weight: 600; font-size: 1.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 ul.threads .snippet { color: var(--muted); font-size: 0.88em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 ul.threads .meta { color: var(--muted); font-size: 0.78em; display: flex; align-items: center; }
+ul.threads .badge.news { margin-right: 0.6em; background: #17344a; color: #e6f4ff; }
 ul.threads li.empty { padding: 0.6em 0; }
 #older { margin-top: 0.6em; }
 #older-posts { margin: 0 0 0.6em; }

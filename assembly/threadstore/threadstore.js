@@ -29,7 +29,6 @@
 //     at,                                what its keys in fs begin with (default: nothing)
 //     mayRead(peer, context),            whether `peer` may read there (default: anyone)
 //     accepts(author, context),          whether this node takes that author's trees there
-//     onPush(peer, context, threads),    a peer has something new (default: sync them with it)
 //   });
 //
 // The requests, the root and the files are as docs/THREADSTORE.md has them. A post names its
@@ -43,7 +42,7 @@ const Threadstore = (() => {
   const SIZES = { log: UPDATE, posts: 72 + POST, nodes: 36 };       // of an item of each file
   const ROOT = 76, SIGNED = ROOT + 3373, MAX_ANSWER = 1 << 20, FORMAT = 3;
   const DOMAIN_ROOT = utf8Encode("threadstore-root-v7\0");
-  const READ = 1, LIST = 2, OLDER = 3, PUSH = 4;
+  const READ = 1, LIST = 2, OLDER = 3;
   // What a READ wants beside threads named: the logs, the lanes behind, or only the asker's own.
   const LOGS = 1, LANES = 2, OWN = 4;
   const WANTS = { logs: LOGS, all: LOGS + LANES, own: LOGS + LANES + OWN };
@@ -169,7 +168,6 @@ const Threadstore = (() => {
 
   function open(options) {
     const { at = "", send, names, mayRead = () => true, accepts = () => true,
-      onPush = (peer, context, threads) => sync([peer], context, threads),
       now = () => Date.now(), maxAnswer = MAX_ANSWER } = options;
     const locks = new Map();                        // tag -> its queue
     let wrote = 0;                                  // the time of the last post made here
@@ -510,7 +508,7 @@ const Threadstore = (() => {
     }
 
     /** A peer's frame for this store, as the app hands it on: a request, answered with the
-     *  reply; a push, answered with what onPush answers; false for neither. */
+     *  reply; false for none of this store's. */
     async function onFrame(peer, frame) {
       if (!(frame instanceof Uint8Array)) return EMPTY;
       const r = new Reader(frame.subarray(1));
@@ -518,11 +516,6 @@ const Threadstore = (() => {
         if (frame[0] === READ) return await serveRead(peer, r);
         if (frame[0] === LIST) return await serveList(peer, r);
         if (frame[0] === OLDER) return await serveOlder(peer, r);
-        if (frame[0] === PUSH) {
-          const context = r.bytes(r.u8()).slice(), threads = [];
-          while (r.o < r.b.length) threads.push(r.bytes(32).slice());
-          return await onPush(peer, context, threads);
-        }
       } catch {
         return EMPTY;                  // a malformed frame gets nothing
       }
@@ -686,14 +679,16 @@ const Threadstore = (() => {
      *  beside. A log or lane not held comes whole, or its last `tail` items, and this node's own
      *  logs come whole. "All" with no `tail` also reads back what is held from past its start. A
      *  peer is asked again while its answer says there is more, or a lane is behind, and only
-     *  while something comes, to this sync or another beside it. Answers { changed, faults }. */
+     *  while something comes, to this sync or another beside it. Answers { changed, faults,
+     *  answered }, the last being the peers that let it read there. */
     async function sync(peers, context = EMPTY, what = "all", { tail = 0, threads = [] } = {}) {
-      const changed = [], faults = [], self = await names.self().catch(() => null);
+      const changed = [], faults = [], answered = [], self = await names.self().catch(() => null);
       const flags = WANTS[what] ?? 0, wanted = flags ? threads : what, all = flags & LANES;
       const own = self?.id ?? ZERO32, author = flags & OWN ? own : null;
       await eachPeer(peers, async (peer) => {
         const ctx = { peer, context, tail, changed, faults, back: [], asked: new Map(), again: false };
         try {
+          let heard = false;
           for (let more = true; ;) {
             const before = took, parts = [];
             ctx.asked.clear();
@@ -710,6 +705,7 @@ const Threadstore = (() => {
             const reply = await request(peer, READ, [named(context), u8(flags), u32(tail), own,
               u16(parts.length), ...parts, u16(wanted.length), ...wanted]);
             if (!reply.length) break;
+            heard = true;
             const r = new Reader(reply);
             more = r.u8() === 1;
             const read = Array.from({ length: r.u16() }, () => readPart(r)), taken = [];
@@ -731,9 +727,10 @@ const Threadstore = (() => {
             more ||= ctx.again;
             ctx.again = false;
           }
+          if (heard) answered.push(peer);
         } catch (e) { faults.push({ peer, why: e.message }); }
       });
-      return { changed, faults };
+      return { changed, faults, answered };
     }
 
     /** Read each of `of`, [tree, thread or null for its log], back as far as the peer has it. */
@@ -822,11 +819,6 @@ const Threadstore = (() => {
         }
       }
       return out;
-    }
-
-    async function push(peers, context, threads) {
-      const frame = concat([u8(PUSH), named(context), ...threads]);
-      await Promise.all(peers.map((p) => send(p, frame).catch(() => {})));
     }
 
     // ---- writing ----
@@ -1019,7 +1011,7 @@ const Threadstore = (() => {
       [...new Map((await trees(context)).map((t) => [toHex(t.author), t.author])).values()];
 
     return { onFrame, sync, heads: trees, drop, signedPosts, topAt, startOver, draft, older,
-      list, push, publish, create, posts, lanes, threads, logs, authors, names };
+      list, publish, create, posts, lanes, threads, logs, authors, names };
   }
 
   return { open, newest };

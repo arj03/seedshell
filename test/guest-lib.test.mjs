@@ -21,6 +21,11 @@ const guestWith = (netSend = null) => new Function("HOST", "netSend", "toHex", "
   return { oneByOne, once, sendAs, guest, onPeer, setContext, todo, next };`)(
   { deadlineMs: DEADLINE, identity: "" }, netSend, toHex, fromHex, concat, toJson, fromJson,
   new Uint8Array(0), null);
+/** The part of an app that passes news on, for the node `me` linked to `links`, by number. */
+const newsOf = (me, links, send) =>
+  new Function("HOST", "context", "toHex", "fromHex", "equal", `${source("news.js")}\nreturn News;`)(
+    { identity: toHex(key(me)) }, { linked: links.map((n) => toHex(key(n))) }, toHex, fromHex,
+    (a, b) => toHex(a) === toHex(b)).open({ send, members: async () => links.map(key) });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const never = () => new Promise(() => {});
 const key = (n) => new Uint8Array(32).fill(n);
@@ -47,6 +52,36 @@ test("a queue runs one at a time, and lets go of a call that ran out of time", a
   });
   await assert.rejects(load(), /not yet/);
   assert.deepEqual(await Promise.all([load(), load(), load()]), [2, 2, 2]);
+});
+
+test("news reaches all who are linked by any way, and each is told of it by few", async () => {
+  const mesh = (n) => Array.from({ length: n }, (_, i) => [...Array(n).keys()].filter((j) => j !== i));
+  const line = (n) => mesh(n).map((all, i) => all.filter((j) => Math.abs(i - j) === 1));
+  const ring = (n) => mesh(n).map((all, i) => all.filter((j) => [1, 2, n - 2, n - 1].includes((j - i + n) % n)));
+  /** Who has what node 0 wrote, and how many messages that took. */
+  async function spread(links) {
+    const has = new Set([0]), inbox = [];
+    let sent = 0;
+    const nodes = links.map((to, me) => newsOf(me, to, async (peer, message) => {
+      inbox.push([peer[0], me, message]);
+      sent++;
+    }));
+    await nodes[0].tell(key(9), [key(8)]);
+    while (inbox.length) {
+      const [to, by, message] = inbox.shift();
+      if (has.has(to)) continue;
+      has.add(to);
+      nodes[to].took(key(by), key(9), message);
+      await nodes[to].pass(key(by));
+      await nodes[to].pass(key(by));
+    }
+    return [has.size, sent];
+  }
+  assert.deepEqual(await spread(mesh(32)), [32, 31], "all linked to all: only the writer tells");
+  assert.deepEqual(await spread(line(6)), [6, 5]);
+  const [reached, sent] = await spread(ring(32));
+  assert.equal(reached, 32);
+  assert.ok(sent < 64, `each with four links: ${sent} messages, no more than one a link`);
 });
 
 test("a peer asleep is waited for once, until it is heard from", async () => {

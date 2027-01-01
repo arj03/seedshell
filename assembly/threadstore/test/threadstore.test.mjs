@@ -953,16 +953,6 @@ test("a context is served only to those the app lets read it", async () => {
   assert.equal((await member.store.list(owner.key, null)).length, 2, "the tree's log and its lane");
 });
 
-test("a push says which threads have something new, and the holder syncs them", async () => {
-  const net = network();
-  const alice = node(net, { name: "alice" }), holder = node(net, { name: "holder" });
-  const T = (await publish(alice, [{ thread: null, body: enc("one") }])).posts[0].thread;
-  await sync(holder, alice, [T]);
-  await publish(alice, [{ thread: T, body: enc("two") }]);
-  await alice.store.push([holder.key], CTX, [T]);
-  await wait(async () => (await holder.store.posts(await idOf(alice), CTX)).length === 2, "the push");
-});
-
 test("a thread started as a context's own id, as a circle is", async () => {
   const net = network();
   const ann = node(net, { name: "ann" }), bob = node(net, { name: "bob" });

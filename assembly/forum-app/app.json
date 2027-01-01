@@ -9,7 +9,7 @@
   "requires": ["_net", "identity", "fs", "persona", "circles"],
   "guest": [
     "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../guest-lib/persona-restore.js",
-    "../blobstore/blobs.js",
+    "../blobstore/blobs.js", "../guest-lib/news.js",
     "rule.js", "spaces.js", "posts.js", "images.js", "sync.js", "copies.js", "guest.js"
   ],
   "ui": "ui.html"

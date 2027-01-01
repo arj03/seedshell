@@ -61,10 +61,11 @@ const views = {
     return await listed(space, ctx, count);
   },
   /** A thread's start and its newest posts, `count` of them or a page; and whether there are
-   *  `older`, held or to take, `missing` of them not here. */
-  async thread({ space, thread, count = 0 }) {
+   *  `older`, held or to take, `missing` of them not here. `seen`: its user sees them. */
+  async thread({ space, thread, count = 0, seen = false }) {
     const ctx = fromHex(space), n = Math.max(PAGE, count);
     const held = (await byThread(ctx, [thread])).get(thread) ?? [], missing = missingIn(held);
+    if (seen) await sawThread(ctx, thread, held);
     const all = inThread(held), recent = all.slice(-n);
     const shows = [...all.filter((p) => isStart(p) && !recent.includes(p)), ...recent];
     const devices = new Map();             // author and ref -> what that device is called
@@ -111,16 +112,13 @@ const views = {
     const ctx = await spaceArg(space);
     const picture = await imageArg(ctx, image, thumb);
     const body = bodyOf(`${String(title).replace(/\n/g, " ").trim()}\n${String(text ?? "")}`, picture);
-    // A new thread extends this node's history in the space, which is caught up on first, as
-    // every sync does whatever threads it names: a node that lost it must not begin again.
-    await readFirst(ctx, await linkedKeys(ctx), []);
+    await readFirst(ctx, []);
     return { space, thread: await write(ctx, { thread: null, kind: START, body }) };
   },
   async reply({ space, thread, parent, text, image, thumb }) {
     const ctx = await spaceArg(space);
     const picture = await imageArg(ctx, image, thumb);
-    // A post extends this node's lane of the thread, which is caught up on first.
-    await readFirst(ctx, await linkedKeys(ctx), [fromHex(thread)]);
+    await readFirst(ctx, [fromHex(thread)]);
     const link = parent ? fromHex(parent) : null;
     if (link && link.length !== 64) throw new Error("forum: a reply answers one post");
     const body = bodyOf(text, picture);
@@ -191,7 +189,7 @@ const views = {
 async function write(ctx, item) {
   const { posts: [{ thread }] } = await store.publish(ctx, [item]);
   await hold(ctx, [toHex(thread)]);
-  await tell(ctx, thread);
+  await news.tell(ctx, [thread]);
   return toHex(thread);
 }
 
@@ -209,7 +207,7 @@ async function listed(space, ctx, count) {
 /** One of this node's own posts in a thread of a space it is in, as shown. */
 async function own(space, thread, link) {
   const ctx = await spaceArg(space);
-  await readFirst(ctx, await linkedKeys(ctx), [fromHex(thread)]);
+  await readFirst(ctx, [fromHex(thread)]);
   const me = await names.self();
   const post = (await postsOf(ctx, fromHex(thread))).find((p) => toHex(p.link) === link);
   if (!post || !equal(post.author, me.id)) throw new Error("forum: only your own posts can be changed");
@@ -224,10 +222,11 @@ guest.view = (request) => answerView(request, async (ask) => {
   return await views[ask.op](ask);
 });
 
-/** A peer's frame: blobstore's request or threadstore's. A request is answered with its reply;
- *  what a push speaks of is read as a job, which renders `{ type: "changed", space }`. */
+/** A peer's frame: news, or blobstore's request or threadstore's. A request is answered with its
+ *  reply; what is new is read as a job, which renders `{ type: "changed", space }`. */
 guest.peer = async (caller, frame) => {
   const m = peerJson(frame);
+  if (m?.news) return hasNews(caller, m.news) ?? null;
   if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
   const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
   return r instanceof Uint8Array ? r : null;

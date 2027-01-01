@@ -272,8 +272,8 @@ cannot fill it with personas it made up.
 
 ## Requests
 
-Persona's protocol, `persona`, carries threadstore's and blobstore's frames, and two messages of
-its own. Each is JSON with bytes (`toJson`, browser/bytes.js). Anyone linked may ask. Device
+Persona's protocol, `persona`, carries threadstore's and blobstore's frames, and three messages
+of its own. Each is JSON with bytes (`toJson`, browser/bytes.js). Anyone linked may ask. Device
 names and retired devices are public.
 
 ```
@@ -281,6 +281,7 @@ names and retired devices are public.
                        check
 { join: [id, ref] }  → the peer's request to be a device of persona id, asked of the device ref, or
                        nothing
+{ news: {} }         one-way: there is something new to read
 ```
 
 Two peers that link ask each other who they are, and read what is new under `persona`, from the

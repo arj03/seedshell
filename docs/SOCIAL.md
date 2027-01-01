@@ -104,6 +104,9 @@ never have to deal with it.
 for, `{ threadstore: frame }` or `{ blobs: frame }`, so the parts know nothing of each other
 but their names. Circles adds its own for requests to join.
 
+**An app tells its members of news itself** ([below](#passing-news-on)), as threadstore only
+answers who asks.
+
 **When a peer links, each app catches up by itself.** Persona asks who the peer is, and what is
 new of the personas it holds. Circles asks which circles it may read there. Forum reads the
 spaces the two share, and looks again once circles says that others are in one. So it does not
@@ -122,6 +125,30 @@ key, and a restart as the node a seed gives. Persona is made of those:
 
 The shell learns nicks the same way, from whichever app serves `names`. Persona does, and so
 chat and jam call people by their persona's nick too.
+
+## Passing news on
+
+Ann, Bob and Cat are in one circle, and Ann is linked to Bob alone. **Whoever takes something
+new tells the members linked to them who were not told,** and says who was. So Bob tells Cat, as
+Ann's message names only Bob. Were Ann linked to both, it would name both, and Bob would have
+nobody to tell. Each post makes a tree of its own that way, out of the links there are, and
+nobody keeps one or mends it when a member leaves.
+
+- **It does not matter how something new came,** by such a message or as two peers linked. It is
+  passed on once its texts are here too.
+- **The news itself is not in the message,** and it proves nothing: whoever gets one reads from
+  who sent it. One may always be told twice. They then read nothing new, and pass nothing on, so
+  who was told is only there to save messages.
+- **A link that drops may take a message with it.** The two catch up as they link again.
+
+Circles and forum share `assembly/guest-lib/news.js` for this. Each sends under its own protocol,
+one-way, with the members told by the first 8 bytes of their keys:
+
+```
+{ news: { context, threads: [thread], told: [start of a key] } }
+```
+
+Persona sends `{ news: {} }` to every peer but the one it learned from, as anyone may read it.
 
 ## Starting with them
 

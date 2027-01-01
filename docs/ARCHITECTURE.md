@@ -159,7 +159,7 @@ Each file's opening comment says more.
 | `keeper-app/` | The [keeper](SOCIAL.md#keeper-mode) for a node run by seedkernel's own command line, which has no shell to tell those three who is linked. |
 | `threadstore/`, `blobstore/` | The two stores those three keep their data in, a guest file each. See [THREADSTORE](THREADSTORE.md) and [BLOBSTORE](BLOBSTORE.md). |
 | `shell-app/` | The shell's own app, which the page loads at boot by its pin. |
-| `guest-lib/` | Shared guest source: the prelude the builder puts in front of every app's guest (`net.js`, `base.js`, `context.js`), the room pipe for an app that names no guest, and persona's part in the apps on threadstore. |
+| `guest-lib/` | Shared guest source: the prelude the builder puts in front of every app's guest (`net.js`, `base.js`, `context.js`), the room pipe for an app that names no guest, and persona's part in the apps on threadstore, and how those pass news on. |
 | `view-lib/` | Shared view source: the door to the shell (`app.js`), what the views have in common (`view.js`, `view.css`), and the emoji picker. |
 
 **Nodes with no page** (`node/`)

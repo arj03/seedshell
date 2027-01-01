@@ -69,9 +69,12 @@ Older threads and posts are read when the user asks for them, a page at a time, 
 with **Show all**. What this node's own author wrote is read back to its start, so a node that
 lost its posts gets them back.
 
-**A push brings its thread:** a member that writes tells the members linked, and each reads the
-thread from it. **A node reads before it writes,** its own log and the thread it writes in, so
-one that lost its posts writes after them, not over them.
+**News brings its thread:** a member that writes tells the members linked, each reads the
+thread from it, and tells those linked to it who were not told
+([SOCIAL](SOCIAL.md#passing-news-on)). **A node has its own posts before it writes,** so
+that one that lost some writes after them, not over them. It reads from each member once as they
+link, and hears of what that one takes later. So a post waits only for a member not read from
+yet, or where the node's own log shows more in the thread than it holds.
 
 ## What is held for good
 
@@ -112,13 +115,14 @@ The view shows who keeps whose posts. It asks each member linked which lanes it 
 ## Requests and storage
 
 The bundle needs `_net`, `identity`, `fs`, `persona` and `circles`. Under the `forum` protocol
-it speaks only threadstore's requests and blobstore's, with the space as the context. In its
+it speaks only threadstore's requests, blobstore's and `news`, with the space as the context. In its
 `fs` scope, beside their keys, it has:
 
 | Key | |
 | --- | --- |
 | `keeper` | present on a keeper, once its operator called `keep` |
 | `kw.<context>.<author>` | this node keeps that author's posts in the space |
+| `seen.<context>.<thread>` | `{ "<author>.<ref>": end }`: how far each lane of the thread went as its user last saw it here, for the list to show what is new |
 | `hold.<context>.<peer key>` | `{ at, lanes: [{ author, ref, thread, start, end }], proved }`: what a member last said it holds |
 
 The calls its view makes are in `assembly/forum-app/guest.js`.

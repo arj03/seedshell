@@ -227,7 +227,7 @@ whole, every lane from its start, since who is in depends on every post.
 | Request | Answer | Who may ask |
 | --- | --- | --- |
 | threadstore's `READ`, `LIST` and `OLDER` on a circle's lanes, and blobstore's `BLOBS` for their bodies | as in threadstore and blobstore | members of that circle only, judged on the key the transport authenticated |
-| a push, one-way | the circle's thread has something new | sent to that circle's members, and to whom an accept lets in |
+| news, one-way: `{ news }` | the circle's thread has something new | sent to that circle's members, and to whom an accept lets in, by who wrote it and by who took it ([SOCIAL](SOCIAL.md#passing-news-on)) |
 | a knock, one-way: `{ knock }` | kept for the view by a member of the circle | sent by the joiner, and by a member asked for the knocks it holds |
 | a knock ask, one-way: `{ knocks: [knock id hex] }` | the knocks held for each circle both are in, but those named, as knocks | sent to each peer linked, after catching up with it, naming the knocks held |
 

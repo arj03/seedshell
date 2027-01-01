@@ -493,6 +493,32 @@ test("a node that cleared its forum starts a thread before it reads anything: it
   assert.deepEqual((await titles(ann, roomSpace)).sort(), ["one", "three", "two"]);
 });
 
+test("the list says what is new in a thread: others' posts since its user last saw it here", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  await together([ann, bob, cat]);
+  const say = (n, text) => forum(n, { op: "reply", space: roomSpace, thread, text });
+  const see = (n) => forum(n, { op: "thread", space: roomSpace, thread, seen: true });
+  const news = async (n) => {
+    const { threads: [t] } = await forum(n, { op: "open", space: roomSpace });
+    return [t?.news, t?.opened];
+  };
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Trip", text: "" });
+  await until(async () => String(await news(bob)) === "1,false", 8000, "bob has it, never opened");
+  await forum(bob, { op: "thread", space: roomSpace, thread });
+  assert.deepEqual(await news(bob), [1, false], "what is read and not seen stays new");
+  await see(bob);
+  assert.deepEqual(await news(bob), [0, true]);
+  await say(bob, "mine");
+  await say(ann, "one");
+  await say(cat, "two");
+  await until(async () => String(await news(bob)) === "2,true", 8000, "his own are not new to him");
+  await see(bob);
+  const { posts } = await see(ann), { link } = posts.find((p) => p.text === "one");
+  await forum(ann, { op: "edit", space: roomSpace, thread, link, text: "one, edited" });
+  await until(async () => (await see(cat)).posts.some((p) => p.edited), 8000, "cat has the edit");
+  assert.deepEqual(await news(bob), [0, true], "and an edit is no new post");
+});
+
 test("a thread in a circle is read only by its members", async () => {
   const [owner, member, outsider] = await Promise.all(["owner", "member", "outsider"].map((n) => full(n)));
   await together([owner, member, outsider]);
@@ -512,18 +538,33 @@ test("a thread in a circle is read only by its members", async () => {
   await assert.rejects(forum(outsider, { op: "thread", space, thread }).then((a) => { if (a.posts.length === 0) throw new Error("nothing held"); }), /nothing held/);
 });
 
+/** An app that takes every forum request and answers none. */
+const mutedForum = authorBundle(sodium, author, {
+  app: "forum", version: 1, modules: [], protocols: ["forum"], guestRequires: [], guestConfig: {},
+  guestSource: `${guestOpFraming()}
+function onPeer() { globalThis.__deferred = true; return new Promise(() => {}); }
+function onHost() { return new Uint8Array(0); }`,
+}).blob;
+
+test("a member that falls asleep holds up no post, once it was read from", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await together([ann, bob]);
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "Hi", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).includes("Hi"), 8000, "bob has it");
+  await bob.install(mutedForum);
+  const before = performance.now();
+  for (const text of ["one", "two"]) await forum(ann, { op: "reply", space: roomSpace, thread, text });
+  const ms = performance.now() - before;
+  assert.ok(ms < 1500, `two replies took ${Math.round(ms)} ms, and bob is waited for 4 seconds`);
+});
+
 test("a member whose forum never answers holds up neither reading nor writing", async () => {
   const options = { requestMs: 700 };
   const [ann, bob] = [await full("ann", null, null, options), await full("bob", null, null, options)];
   // Mute runs persona, and an app that takes every forum request and answers none.
   const mute = await standUp("mute");
   await mute.install(bundles.persona);
-  await mute.install(authorBundle(sodium, author, {
-    app: "mute", version: 1, modules: [], protocols: ["forum"], guestRequires: [], guestConfig: {},
-    guestSource: `${guestOpFraming()}
-function onPeer() { globalThis.__deferred = true; return new Promise(() => {}); }
-function onHost() { return new Uint8Array(0); }`,
-  }).blob);
+  await mute.install(mutedForum);
   await alone(ann);
   await forum(ann, { op: "start", space: roomSpace, title: "Held", text: "" });
   await together([ann, mute, bob]);

@@ -120,6 +120,27 @@ async function holdNow(ctx, threads) {
   return { ...lacking, held: images.size - lacking.images.length };
 }
 
+// ---- what the user has seen -------------------------------------------------------------------
+// How far each lane of a thread went as its user last saw it. Not a time, as a post may come long
+// after it was written, and not a count, as older posts may be read later.
+
+const seenKey = (ctx, thread) => `seen.${toHex(ctx)}.${thread}`;
+const laneName = (p) => `${toHex(p.author)}.${p.ref}`;
+/** Keep that the user saw `held`, all that is held of `thread` (hex). */
+async function sawThread(ctx, thread, held) {
+  const ends = {};
+  for (const p of held) ends[laneName(p)] = Math.max(ends[laneName(p)] ?? 0, p.index + 1);
+  await fs.put(seenKey(ctx, thread), toJson(ends));
+}
+/** How many of `posts`, a thread's as shown, are others' and new to the user, and whether they
+ *  ever `opened` it. */
+async function newIn(ctx, thread, posts) {
+  const kept = await fs.get(seenKey(ctx, thread)), ends = kept ? fromJson(kept) : {};
+  const me = (await names.self()).id;
+  const isNew = (p) => !p.deleted && !equal(p.author, me) && p.index >= (ends[laneName(p)] ?? 0);
+  return { news: posts.filter(isNew).length, opened: !!kept };
+}
+
 // ---- the list of threads, and a post in a few words ------------------------------------------
 
 /** What a post of this node's says, in a few words, for its writer to know it by. */
@@ -150,8 +171,8 @@ const PAGE = 30;
 
 /** The space's newest `count` threads held, newest first, from `all`, `store.threads(ctx)`:
  *  each with its start post's title and the start of its text, whether it has an image, its
- *  newest time, how many posts it shows and how many members wrote them. Answers them, and
- *  whether more are held (`more`). A thread whose start is not held is left out, so a page may
+ *  newest time, how many posts it shows, how many members wrote them and what is new (`newIn`).
+ *  Answers them, and whether more are held (`more`). A thread whose start is not held is left out, so a page may
  *  show fewer. Each tree's log names its threads newest first, so the trees' lanes are read in
  *  that order, a share of the page at a time, and merged by the time of their last post until
  *  the page is full: what a page costs does not grow with the space. */
@@ -215,6 +236,7 @@ async function threadsOf(ctx, count, all) {
       image: image ? toHex(image.hash) : null, thumb: image ? image.thumb : EMPTY,
       author: toHex(start.author), time, posts: posts.length + missingIn(held),
       authors: new Set(posts.map((p) => toHex(p.author))).size,
+      ...(await newIn(ctx, k, posts)),
     });
   }
   const threads = out.sort((a, b) => b.time - a.time);

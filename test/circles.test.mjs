@@ -80,9 +80,9 @@ async function addPhone(phone, by) {
   await until(async () => (await stands()) === "current", 8000, "the phone is added");
   return devices.find((d) => d.name === "phone").ref;
 }
-/** Circles with its guest changed so that nobody is told of what it writes. */
+/** Circles with its guest changed so that nobody is told of what it writes or takes. */
 const quiet = () => appBundle("circles",
-  { patch: ["await store.push(await membersLinked(circle, also), circle, [circle]);", ""] });
+  { patch: ["members: (circle, also) => membersLinked(circle, also)", "members: async () => []"] });
 
 test("nobody is in without asking: a joiner knocks, any member lets it in, and reads the circle", async () => {
   const [owner, ann, bob, eve] = await Promise.all(["owner", "ann", "bob", "eve"].map(circleNode));
