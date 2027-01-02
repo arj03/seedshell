@@ -100,12 +100,14 @@ const Restore = (() => {
     const wants = new Set();                     // author and ref of the trees the side takes
     const side = storeAt("side.", async (author, ref) => wants.has(toHex(author) + ref),
       { accepts: (author) => [...wants].some((k) => k.startsWith(toHex(author))) });
+    /** Take the log `h` of `from` to the side. Answers whether `from` answered. */
     async function toSide(from, h) {
       const k = toHex(h.author) + h.ref;
       await fs.put(`since.${h.tag}`, toJson(Date.now()));
       wants.add(k);
-      await side.sync([from], h.context, "all");
+      const { answered } = await side.sync([from], h.context, "all");
       wants.delete(k);
+      return answered.length > 0;
     }
 
     /** What a retire names the log `h` of `from` by: the hash of its first update, which says
@@ -163,11 +165,13 @@ const Restore = (() => {
       return changed;
     }
 
-    /** Take what `peer` has of the log `here` to the side, if it is another version than that. */
+    /** Take what `peer` has of the log `here` to the side, if it is another version than that.
+     * Answers whether the peer answered. */
     async function compare(peer, here) {
-      await toSide(peer, here);
+      if (!(await toSide(peer, here))) return false;
       const h = await treeIn(side, here), same = h && h.end <= here.end;
       if (same && (await store.topAt(here, h.end)) === toHex(h.top)) await side.drop(h);
+      return true;
     }
 
     /** Page back from `peer` the logs here of retired keys, in `context` or with null in any,
@@ -193,12 +197,13 @@ const Restore = (() => {
         const look = [k, toHex(peer), end, asked].join(".");
         if (thread || !equal(author, me.id) || looked.has(look)) continue;
         has.set(k, (has.get(k) ?? new Map()).set(toHex(peer), end));
-        await store.sync([peer], context, "own");
+        const { answered } = await store.sync([peer], context, "own");
+        if (!answered.length) continue;
         const here = await treeIn(store, { context, author, ref });
         if (!here) continue;
         const of = (await store.signedPosts(here)).posts.filter((p) => p.blen);
         await blobs.fetch([peer], context, of.map((p) => p.bodyHash));
-        if (endsOf(here) && asked) await siding(() => compare(peer, here));
+        if (endsOf(here) && asked && !(await siding(() => compare(peer, here)))) continue;
         looked.add(look);
       }
       await toStart(peer, null);

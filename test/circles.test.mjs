@@ -109,6 +109,22 @@ test("nobody is in without asking: a joiner knocks, any member lets it in, and r
   assert.deepEqual((await service(eve, { op: "circles" })), []);
 });
 
+test("other apps hear how many ask to join, and the view whether its persona has a phrase", async () => {
+  const root = await P.root(await P.newPhrase(new Uint8Array(16).fill(61)), 1000);
+  const [owner, eve] = [await circleNode("owner", { root }), await circleNode("eve")];
+  await mesh(owner, eve);
+  const phrase = async (n) => (await ui(n, { op: "state" })).phrase;
+  assert.deepEqual([await phrase(owner), await phrase(eve)], [true, false]);
+  const id = (await ui(owner, { op: "create", name: "friends" })).circles[0].id;
+  const asking = async () => (await service(owner, { op: "circles" }))[0].asking;
+  assert.equal(await asking(), 0);
+  await ui(eve, { op: "knock", code: await codeOf(owner, id) });
+  await until(async () => (await asking()) === 1, 8000, "the owner's apps hear that eve asks");
+  const { requests: [{ knock }] } = await circleOf(owner, id);
+  await ui(owner, { op: "accept", circle: id, knock });
+  assert.equal(await asking(), 0);
+});
+
 test("a knock whose signature is broken lets nobody in, also where the true one was read", async () => {
   const broken = await appBundle("circles", { patch: ["  if (accepted) await write(",
     "  k.bytes[200] ^= 1;\n  if (accepted) await write("] });

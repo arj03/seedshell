@@ -28,7 +28,7 @@ function byAuthor(lanes, out = new Map()) {
 }
 
 /** Whether `peer` holds the body of one of this node's own posts in the space, picked at
- *  random: null when there is none to ask for. */
+ *  random: null when there is none to ask for, or it fell asleep. */
 async function proves(peer, ctx) {
   const me = (await names.self()).id;
   const mine = (await store.posts(me, ctx)).filter((p) => p.blen);
@@ -36,7 +36,8 @@ async function proves(peer, ctx) {
   const from = Math.floor(Math.random() * mine.length);
   for (const { bodyHash } of [...mine.slice(from), ...mine.slice(0, from)]) {
     if (!(await blobs.pinned(ctx, bodyHash))) continue;
-    return (await blobs.ask(peer, ctx, [bodyHash])).size === 1;
+    const got = await blobs.ask(peer, ctx, [bodyHash]);
+    return asleep.has(toHex(peer)) ? null : got.size === 1;
   }
   return null;
 }

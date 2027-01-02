@@ -17,18 +17,19 @@ const MAX_INDENT = 6;
 let ctx = null, me = null;
 let space = null, open = null;        // the space shown, and the thread open in it
 let chosenSpace = null;               // the space the user chose, if any: else it is the first
+let spaces = [];                      // all of them, as the guest gives them
+const withNews = new Set();           // those of the others with something new
 const profiles = {};                  // author id -> { nick, picture } from persona, or null
-/** The new thread's image, chosen and not posted yet, `{ bytes, thumb }`. */
-const starting = { image: null };
-/** What is being written in a thread: its text, and the title where it edits a start, as they were
- *  when last taken from the form (`keepWords`); the post it answers, or the one of this node's it
- *  edits; and its image. An edit starts from the image its post shows, by reference, `{ hash, size,
- *  thumb }`, and sends it only if it was `touched`. `kept` is the reply an edit came in the way
- *  of, to go on with after it. */
+/** What is being written in a thread, or as a new one: its text, and the title of a start, as
+ *  they were when last taken from the form (`keepWords`); the post it answers, or the one of
+ *  this node's it edits; and its image, `{ bytes, thumb }`. An edit starts from the image its
+ *  post shows, by reference, `{ hash, size, thumb }`, and sends it only if it was `touched`.
+ *  `kept` is the draft this one came in the way of, to go on with after it. */
 const noDraft = () => ({ text: "", title: "", answering: null, editing: null, image: null,
   touched: false, kept: null });
-/** The draft of each thread opened, and that of the one open. */
-const drafts = new Map();
+/** The draft of each thread opened, and under null that of a new one; and that of the one
+ *  open. */
+const drafts = new Map([[null, noDraft()]]);
 let draft = noDraft();
 /** Of the posts of the threads opened since the overview, by link: those that were new, and those
  *  whose Delete was clicked once, as it acts on the second click. */
@@ -36,16 +37,40 @@ const fresh = new Set(), sure = new Set();
 
 const { ask } = app;
 
-/** Do `post`, which writes a post, but not while one is on its way: a member asleep may hold
- *  it up for seconds, and a second click would write it twice. It hears whether one is still
- *  where one was (`stay`). */
+/** Have the guest do `request`, which writes a post, and show its thread if one is still where
+ *  one was. A member asleep may hold it up for seconds, and while it is on its way no other is
+ *  sent, as a second click would write it twice. */
 let posting = false;
-const send = (post) => run(async () => {
+async function write(request) {
   if (posting) return;
+  const here = stay();
+  let thread;
   posting = true;
-  notice("Sending…");
-  try { await post(stay()); } finally { posting = false; }
-});
+  notice("");
+  setNotice("doing", "Sending…");
+  try {
+    ({ thread } = await ask(request));
+  } finally {
+    posting = false;
+    setNotice("doing", "");
+  }
+  if (here()) await runRead(() => showThread(thread));
+}
+/** Write the draft in `thread`, as `request` has it. It leaves the form at once, which is
+ *  free to write on in, and if that fails it comes back, before what was written since. */
+async function sendDraft(thread, request) {
+  if (posting) return;
+  const sent = drafts.get(thread);
+  endDraft(thread);
+  try {
+    await write(request);
+  } catch (e) {
+    keepWords();
+    const since = drafts.get(thread);
+    setDraft(thread, { ...sent, kept: isBlank(since) ? null : since });
+    throw e;
+  }
+}
 
 /** Read the profiles of these authors, and this node's own: whether one changed. Posts show
  *  without them, so one that persona does not answer is left as it was. */
@@ -63,11 +88,15 @@ const nameOf = (id) => (id === me ? "you" : called(id, profiles[id]?.nick));
 /** An author as shown on a post: their picture and name. */
 const who = (id) => el("span", { className: `who ${id === me ? "me" : "peer"}` }, avatar(profiles[id]), nameOf(id));
 
-/** Show one of the panes: the overview, a new thread, one thread, or who keeps the space. What
- *  went wrong before is no word on what it shows. */
+/** Show one of the panes: the overview, where one was in it, a new thread, one thread, or who
+ *  keeps the space. What went wrong before is no word on what it shows. */
+let listTop = 0;
 function pane(name) {
   notice("");
+  const main = $("main");
+  if (!$("threads-pane").hidden) listTop = main.scrollTop;
   for (const p of ["threads-pane", "start-pane", "thread-pane", "copies-pane"]) $(p).hidden = p !== name;
+  if (name === "threads-pane") main.scrollTop = listTop;
 }
 /** Whether the overview is in front, and no thread is on its way to replace it. */
 const atOverview = () => !open && !$("threads-pane").hidden;
@@ -93,22 +122,50 @@ async function showThreads(asking = true) {
   sure.clear();
   const here = stay();
   pane("threads-pane");
-  const { spaces, me: mine } = await ask({ op: "spaces" });
+  const got = await ask({ op: "spaces" });
   if (!here()) return;
-  me = mine;
+  ({ me, spaces } = got);
   drawWho(me, profiles[me]);
   space = (spaces.find((s) => s.context === chosenSpace) ?? spaces[0])?.context ?? null;
-  const pick = $("space");
-  pick.replaceChildren(...spaces.map((s) => el("option", { value: s.context, textContent: `${s.kind === "room" ? "#" : "◯ "}${s.name}` })));
+  withNews.delete(space);
+  drawSpaces();
+  const asks = spaces.filter((s) => s.asking).map((s) =>
+    `${plural(s.asking, "person asks", "people ask")} to join ${s.name}.`);
+  $("asking").textContent = asks.length ? `${asks.join(" ")} Open Circles to answer.` : "";
   if (!space) {
-    pick.append(el("option", { textContent: "join a room, or a circle", disabled: true }));
-    $("threads").replaceChildren(el("li", { className: "empty", textContent: "No space yet: join a room on the Network tab, or install Circles and join a circle." }));
+    wasRead();
+    $("space").append(el("option", { textContent: "join a room, or a circle", disabled: true }));
+    $("threads").replaceChildren(el("li", { className: "empty", textContent: "No space yet: join a room on the Network tab, or create or join a circle in Circles." }));
     await loadProfiles([]);
     return;
   }
-  pick.value = space;
   await listThreads(here);
   if (asking) await ask({ op: "catchUp", space });
+  await seekNews(spaces.map((s) => s.context).filter((s) => s !== space));
+}
+/** Draw the spaces to choose from, and which of the others have something new. */
+function drawSpaces() {
+  $("space").replaceChildren(...spaces.map((s) => {
+    const name = `${s.kind === "room" ? "#" : "◯ "}${s.name}`;
+    const news = withNews.has(s.context) ? " · new" : "";
+    const selected = s.context === space;
+    return el("option", { value: s.context, textContent: name + news, selected });
+  }));
+}
+/** See which of the spaces `of`, others than the one shown, have something new. */
+async function seekNews(of) {
+  const { news } = await ask({ op: "news", spaces: of });
+  for (const s of of) withNews.delete(s);
+  for (const s of news) if (s !== space) withNews.add(s);
+  drawSpaces();
+}
+
+/** Say at the list and in each form when what one writes reaches nobody now. */
+function drawReach({ linked, refused }) {
+  const text = !linked ? "No member is linked now. What you write is kept here until one is."
+    : refused ? "No member linked shares this circle's posts with you. If that lasts, ask one: " +
+      "you may have been removed." : "";
+  for (const p of document.querySelectorAll(".reach")) p.textContent = text;
 }
 
 /** List the space's threads, or with `op` more of them, and again if a profile changed. */
@@ -120,16 +177,18 @@ async function listThreads(here, op = "open") {
 }
 
 /** Draw a space's threads, a card each, and how much of the space is not read yet. */
-function showOpened({ space: listed, count, threads, unread, older, linked }) {
+function showOpened({ space: listed, count, threads, unread, older, linked, refused }) {
+  wasRead();
+  drawReach({ linked, refused });
   listing = { space: listed, count };
   $("older").hidden = !older;
   $("older-text").textContent = !older ? ""
-    : unread ? `Showing the newest threads; ${unread} post${unread === 1 ? " in an older one is" : "s in older ones are"} not read.`
+    : unread ? `Showing the newest threads; ${unread} post${unread === 1 ? " in an older one is" : "s in older ones are"} not here yet.`
     : "Showing the newest threads; members may hold older ones.";
   const list = $("threads");
   list.replaceChildren();
   if (threads.length === 0) {
-    const why = !linked ? "No threads here. No member is linked now, so there may be some you do not see."
+    const why = !linked ? "No threads here. There may be some you do not see."
       : older ? "None of its threads are here yet." : "No threads yet. Start one.";
     list.append(el("li", { className: "empty", textContent: why }));
   }
@@ -147,7 +206,7 @@ function showOpened({ space: listed, count, threads, unread, older, linked }) {
       el("button", { type: "button", className: "title", textContent: t.title }),
       t.snippet ? el("span", { className: "snippet", textContent: t.snippet }) : "",
       el("span", { className: "meta" }, news, avatar(profiles[t.author]), meta.join(" · ")));
-    row.addEventListener("click", () => run(() => showThread(t.thread)));
+    row.addEventListener("click", () => runRead(() => showThread(t.thread)));
     list.append(row);
   }
 }
@@ -185,25 +244,24 @@ let reading = { thread: null, count: 0 };
 /** Whether the thread open was not drawn yet since it was opened. */
 let arriving = false;
 
-/** Whether the user sees this view: the shell may have hidden it, or the browser its tab. */
-const inFront = () => !document.hidden && window.innerWidth > 0;
-
 /** Draw the open thread as held, or with `op` a page more of it, and again if a profile
  *  changed. */
 async function readThread(here, op = "thread") {
   const count = reading.thread === open ? reading.count : 0;
-  const got = await ask({ op, space, thread: open, count, seen: inFront() });
+  const got = await ask({ op, space, thread: open, count, seen: app.isShown() });
   const draw = () => { if (here()) drawThread(got); };
   draw();
   if (await loadProfiles(got.posts.map((p) => p.author))) draw();
 }
 
-function drawThread({ thread, count, posts, older, missing }) {
+function drawThread({ thread, count, posts, older, missing, linked, refused }) {
   reading = { thread, count };
-  pane("thread-pane");
+  if (arriving) pane("thread-pane");
+  wasRead();
+  drawReach({ linked, refused });
   $("older-posts").hidden = !older;
   $("older-posts-text").textContent = !missing ? "Showing the newest posts."
-    : `Showing the newest posts; ${missing} older one${missing === 1 ? " is" : "s are"} not read.`;
+    : `Showing the newest posts; ${missing} older one${missing === 1 ? " is" : "s are"} not here yet.`;
   for (const p of posts) if (p.isNew) fresh.add(p.link);
   const { start, kids, top } = treeOf(posts, thread);
   const lines = (start?.text ?? "").split("\n");
@@ -261,7 +319,7 @@ function postEl(p, text, isStart) {
     meta.append(el("span", { className: "edited", textContent: "answers an older post" }));
   }
   const body = p.deleted ? el("div", { className: "body gone", textContent: "(deleted)" })
-    : p.text === null ? el("div", { className: "body gone", textContent: "(not held)" })
+    : p.text === null ? el("div", { className: "body gone", textContent: "(its text is not here yet)" })
     : el("div", { className: `body${onlyEmoji(text.trim()) ? " big" : ""}`, textContent: text });
   const card = el("div", { className: "card" }, meta, body);
   if (p.image && !p.deleted) card.append(lazyImage(p));
@@ -282,11 +340,7 @@ function deleteButton(link) {
       return;
     }
     sure.delete(link);
-    send(async (here) => {
-      const thread = open;
-      await ask({ op: "delete", space, thread, link });
-      if (here()) await showThread(thread);
-    });
+    run(() => write({ op: "delete", space, thread: open, link }));
   });
   return b;
 }
@@ -370,6 +424,7 @@ const onDevice = (name, device) => (device ? `${name} (${device})` : name);
 const holderName = (h) => onDevice(h.id ? nameOf(h.id) : short(h.peer), h.device);
 
 function drawCopies({ me: mine, device, authors, holders }) {
+  wasRead();
   const own = authors.find((a) => a.id === mine);
   const keeping = holders.filter((h) => h.trees[mine] === "current" && h.proved !== false);
   const older = holders.filter((h) => h.trees[mine] === "older");
@@ -429,7 +484,7 @@ const button = (label, onClick) => {
 function drawReply() {
   const { answering, editing } = draft, form = $("reply"), p = editing ?? answering;
   $("send").textContent = editing ? "Save" : "Reply";
-  $("stop-reply").hidden = !p;
+  $("stop-reply").hidden = !p && !draft.kept;
   $("answering").textContent = editing ? "editing your post"
     : answering ? `answering ${nameOf(answering.author)}` : "";
   $("reply-title").hidden = !editsStart(draft);
@@ -440,14 +495,16 @@ function drawReply() {
 }
 /** Whether a draft edits the start of the thread open, which has its title. */
 const editsStart = (d) => !!d.editing && d.editing.id === open;
-/** Take the draft's words from the form, or put them in it. */
+const isBlank = (d) => !(d.text || d.title || d.image || d.answering || d.editing || d.kept);
+/** The drafts in the two forms, each with its fields. */
+const inForms = () => [[draft, $("reply-title"), $("reply-text")],
+  [drafts.get(null), $("title"), $("text")]];
+/** Take the drafts' words from the forms, or put them in. */
 function keepWords() {
-  draft.text = $("reply-text").value;
-  draft.title = $("reply-title").value;
+  for (const [d, title, text] of inForms()) [d.title, d.text] = [title.value, text.value];
 }
 function putWords() {
-  $("reply-text").value = draft.text;
-  $("reply-title").value = draft.title;
+  for (const [d, title, text] of inForms()) [title.value, text.value] = [d.title, d.text];
 }
 /** Have the form go on with what was being written in `thread`. */
 function openDraft(thread) {
@@ -456,35 +513,39 @@ function openDraft(thread) {
   draft = drafts.get(thread);
   putWords();
 }
-/** Answer `p`, with what is written already, unless that is an edit. */
-function replyTo(p) {
-  if (draft.editing) endDraft(draft);
-  draft.answering = p;
-  drawReply();
-  $("reply-text").focus();
-}
-/** Edit one of this node's posts in the form, under it: its `text`, and a start's title. */
-function editPost(p, text) {
+/** Have `next` be the draft in `thread`, and in its form. */
+function setDraft(thread, next) {
   keepWords();
-  const kept = draft.editing ? draft.kept : { ...draft };
-  Object.assign(draft, noDraft(), { editing: p, image: p.image, text: text ?? "", kept });
-  if (editsStart(draft)) [draft.title] = (p.text ?? "").split("\n");
+  if (draft === drafts.get(thread)) draft = next;
+  drafts.set(thread, next);
   putWords();
+  drawReply();
+  drawAttached("start");
+}
+/** Answer `p`, with what is written already, unless that is an edit, to go on with after. */
+function replyTo(p) {
+  if (draft.editing) setDraft(open, { ...noDraft(), answering: p, kept: draft });
+  else draft.answering = p;
   drawReply();
   $("reply-text").focus();
 }
-/** Be done with draft `d`, sent or given up: back to the reply an edit came in the way of, or to
- *  answering the thread, at its end. */
-function endDraft(d) {
-  Object.assign(d, noDraft(), d.kept);
-  if (d !== draft) return;
-  putWords();
-  drawReply();
+/** Edit one of this node's posts in the form, under it: its `text`, and a start's title. What
+ *  was being written is gone on with after. */
+function editPost(p, text) {
+  if (draft.editing?.link !== p.link) {
+    const next = { ...noDraft(), editing: p, image: p.image, text: text ?? "", kept: draft };
+    if (editsStart(next)) [next.title] = (p.text ?? "").split("\n");
+    setDraft(open, next);
+  }
+  $("reply-text").focus();
 }
+/** Be done with the draft in `thread`, sent or given up: back to the one it came in the way
+ *  of, or to answering the thread, at its end. */
+const endDraft = (thread) => setDraft(thread, drafts.get(thread).kept ?? noDraft());
 
 // ── images and emoji ─────────────────────────────────────────────────────────────────────
 
-const attachedTo = (which) => (which === "start" ? starting : draft);
+const attachedTo = (which) => (which === "start" ? drafts.get(null) : draft);
 /** Draw what is attached to the new thread, or to the reply. */
 function drawAttached(which) {
   const box = $(`${which}-image`);
@@ -525,70 +586,66 @@ $("lightbox").addEventListener("click", closeLightbox);
 
 // ── the rest of what a person does here ──────────────────────────────────────────────────
 
-$("space").addEventListener("change", () => { space = chosenSpace = $("space").value; run(showThreads); });
+$("space").addEventListener("change", () => {
+  space = chosenSpace = $("space").value;
+  $("main").scrollTop = 0;
+  runRead(showThreads);
+});
 // Focus only on a person's own click: a view may not take focus without one.
 $("new").addEventListener("click", (e) => {
-  starting.image = null;
-  drawAttached("start");
   visit++;
   pane("start-pane");
   if (e.isTrusted) $("title").focus();
 });
-$("cancel").addEventListener("click", () => run(showThreads));
-$("copies-btn").addEventListener("click", () => run(showCopies));
-$("copies-back").addEventListener("click", () => run(showThreads));
-$("back").addEventListener("click", () => run(showThreads));
+$("cancel").addEventListener("click", () => {
+  if (drafts.get(null).kept) endDraft(null);
+  else runRead(showThreads);
+});
+$("copies-btn").addEventListener("click", () => runRead(showCopies));
+$("copies-back").addEventListener("click", () => runRead(showThreads));
+$("back").addEventListener("click", () => runRead(showThreads));
 /** Take more of the space, `op` "older" or "all", and draw its threads again. */
-const more = (op) => run(() => listThreads(stay(), op));
+const more = (op) => runRead(() => listThreads(stay(), op));
 $("older-btn").addEventListener("click", () => more("older"));
 $("all").addEventListener("click", () => more("all"));
-$("older-posts-btn").addEventListener("click", () => run(() => readThread(stay(), "olderPosts")));
-$("stop-reply").addEventListener("click", () => endDraft(draft));
+$("older-posts-btn").addEventListener("click", () =>
+  runRead(() => readThread(stay(), "olderPosts")));
+$("stop-reply").addEventListener("click", () => { notice(""); endDraft(open); });
 /** A new image chosen, as the guest takes it: the image and its thumbnail. */
 const attachment = (image) => ({ image: image?.bytes ?? null, thumb: image?.thumb });
 $("start").addEventListener("submit", (e) => {
   e.preventDefault();
-  const title = $("title").value.trim();
+  keepWords();
+  const { text, image } = drafts.get(null), title = drafts.get(null).title.trim();
   if (!title || !space) return;
-  send(async (here) => {
-    const { thread } = await ask({ op: "start", space, title, text: $("text").value, ...attachment(starting.image) });
-    $("title").value = $("text").value = "";
-    starting.image = null;
-    drawAttached("start");
-    if (here()) await showThread(thread);
-  });
+  run(() => sendDraft(null, { op: "start", space, title, text, ...attachment(image) }));
 });
 $("reply").addEventListener("submit", (e) => {
   e.preventDefault();
-  const text = $("reply-text").value.trim(), thread = open, sent = draft;
-  const { answering, editing, image, touched } = sent;
-  const title = editsStart(sent) ? $("reply-title").value.trim() : undefined;
+  keepWords();
+  const text = draft.text.trim(), thread = open;
+  const { answering, editing, image, touched } = draft;
+  const title = editsStart(draft) ? $("reply-title").value.trim() : undefined;
   if (title === "") return notice("A thread needs a title.");
   if ((!text && !image && !title) || !thread) return;
-  send(async (here) => {
-    if (editing) {
-      await ask({ op: "edit", space, thread, link: editing.link, title, text, ...(touched ? attachment(image) : {}) });
-    } else {
-      await ask({ op: "reply", space, thread, parent: answering?.link ?? null, text, ...attachment(image) });
-    }
-    endDraft(sent);
-    if (here()) await showThread(thread);
-  });
+  const request = editing
+    ? { op: "edit", link: editing.link, title, text, ...(touched ? attachment(image) : {}) }
+    : { op: "reply", parent: answering?.link ?? null, text, ...attachment(image) };
+  run(() => sendDraft(thread, { ...request, space, thread }));
 });
 
 // The overview is got to again with each new context, whose peers the guest catches up with by
 // itself, and whenever the view is shown, and the members are asked for news. An open thread
 // is drawn again, as what came while it was hidden is seen only now.
 const refresh = (asking) => {
-  if (ctx && atOverview()) run(() => showThreads(asking));
-  else if (ctx && open) run(() => readThread(stay()));
+  if (ctx && atOverview()) runRead(() => showThreads(asking));
+  else if (ctx && open) runRead(() => readThread(stay()));
 };
 app.onContext((c) => {
   ctx = c;
   refresh(false);
 });
 app.onShown(() => refresh(true));
-document.addEventListener("visibilitychange", () => { if (inFront()) refresh(true); });
 /** Draw what is in front again, as the guest has read something more: once more after that if
  *  it read on meanwhile. */
 let stale = false, redrawing = false;
@@ -605,5 +662,8 @@ async function redraw() {
     }
   } finally { redrawing = false; }
 }
-app.on("changed", (m) => { if (m.space === space) run(redraw); });
+app.on("changed", (m) => {
+  if (m.space === space) runRead(redraw);
+  else if (!withNews.has(m.space)) runRead(() => seekNews([m.space]));
+});
 app.ready();

@@ -72,16 +72,28 @@ const takesAuthor = async (ctx, author) =>
 
 // ---- reading from peers, at once ---------------------------------------------------------------
 
-/** The spaces, in hex, read from each peer since it was linked, by its key in hex. It tells of
- *  what it has taken since. */
+/** Of each peer, by its key in hex, the spaces, in hex, this node has asked to read from it
+ *  since it was linked, and whether it let it, as last asked. One that did tells of what it
+ *  has taken since. */
 const readFrom = new Map();
+/** Whether `peer` let this node read nothing of the space, as last asked. */
+const refuses = (peer, ctx) => readFrom.get(toHex(peer))?.get(toHex(ctx)) === false;
+/** How many members are linked, and whether they all refuse this node their circle: it may
+ *  have been removed, or they know less than it, or have no forum. */
+async function reach(ctx) {
+  const peers = await linkedKeys(ctx);
+  const refused = ctx[0] === CIRCLE && peers.length > 0 && peers.every((p) => refuses(p, ctx));
+  return { linked: peers.length, refused };
+}
 /** Sync `threads` of the space from `peer`, with every log, as that says when each post was
  *  signed: of one not held yet the last `tail` items, and of a lane too. It is passed on, as
  *  the peer has it in the news it `told`, if any. Answers the threads that changed, in hex. */
 async function readPosts(ctx, peer, threads, tail, told) {
-  const { changed, answered } = await store.sync([peer], ctx, "logs", { threads, tail });
-  const hex = toHex(peer);
-  if (answered.length) readFrom.set(hex, (readFrom.get(hex) ?? new Set()).add(toHex(ctx)));
+  const { changed, answered, faults } = await store.sync([peer], ctx, "logs", { threads, tail });
+  const hex = toHex(peer), lets = answered.length > 0;
+  if (!readFrom.has(hex)) readFrom.set(hex, new Map());
+  // One that did not answer has said neither.
+  if (lets || !faults.length) readFrom.get(hex).set(toHex(ctx), lets);
   if (changed.length) news.took(peer, ctx, told);
   return [...new Set(changed.map((c) => toHex(c.thread)))];
 }
@@ -93,7 +105,7 @@ async function readFirst(ctx, threads) {
   const lacks = (await store.threads(ctx)).some((t) =>
     isMine(t) && t.held < t.count && threads.some((th) => equal(th, t.thread)));
   const peers = (await linkedKeys(ctx)).filter((p) =>
-    lacks || !readFrom.get(toHex(p))?.has(toHex(ctx)));
+    lacks || !readFrom.get(toHex(p))?.get(toHex(ctx)));
   const changed = [];
   await eachPeer(peers, async (peer) => {
     changed.push(...(await readPosts(ctx, peer, threads, LOG_TAIL)));
@@ -179,9 +191,11 @@ async function hasOlder(ctx, all) {
 // ---- reading from a peer, as jobs (guest-lib/context.js) ---------------------------------------
 
 /** Have `work()` done with `peer` in the space, after which the view draws it again if that
- *  answers that something came. */
-const later = (peer, ctx, name, work) => todo(peer, `${toHex(ctx)} ${name}`,
-  async () => ((await work()) ? { type: "changed", space: toHex(ctx) } : null));
+ *  answers that something came, or the peer now lets this node read there, or no more. */
+const later = (peer, ctx, name, work) => todo(peer, `${toHex(ctx)} ${name}`, async () => {
+  const before = refuses(peer, ctx), came = await work();
+  return came || refuses(peer, ctx) !== before ? { type: "changed", space: toHex(ctx) } : null;
+});
 /** The same with `list`, of hex, hashes or posts by their texts, `n` at a time. Each job is
  *  named by all it reads, as it takes the place of one of the same name. */
 function fewLater(peer, ctx, name, list, n, work) {

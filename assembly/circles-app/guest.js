@@ -40,7 +40,8 @@
 // in, but those named, which it sends as knocks.
 //
 // The service other apps read, at `guest.app`, in JSON with ids and keys in hex:
-//   { op: "circles" }                  → [{ owner, id, name }], the circles this node is in
+//   { op: "circles" }                  → [{ owner, id, name, asking }], the circles this node is
+//                                        in, and how many ask to join each
 //   { op: "members", circle }          → [{ id, keys: [current peer key], retired: [key] }]
 //   { op: "isMember", circle, peer }   → true | false
 //   { op: "version" }                  → n, which moves whenever any circle's members change
@@ -556,11 +557,13 @@ async function newCode(circle) {
 // ---- the view ------------------------------------------------------------------------------
 
 /** What the view draws: this node's id, its circles with their members, the requests to join
- *  waiting on each, the circles it asked to join, and the keys of the peers linked. */
+ *  waiting on each, the circles it asked to join, and the keys of the peers linked; and
+ *  whether its persona has a `phrase`. */
 async function snapshot() {
   await loadIndex();
-  const mine = await myId();
-  const out = { me: mine, circles: [], joining: [], linked: context.linked, excluded: [...excluded] };
+  const { id, phrase } = await names.self(), mine = toHex(id);
+  const out = { me: mine, phrase, circles: [], joining: [], linked: context.linked,
+    excluded: [...excluded] };
   for (const h of circles.keys()) {
     const circle = fromHex(h);
     const state = await circleState(circle);
@@ -687,7 +690,10 @@ guest.app = async (ask) => {
     const out = [];
     for (const h of circles.keys()) {
       const st = await circleState(fromHex(h));
-      if (st.members.has(me)) out.push({ owner: toHex(st.owner), id: h, name: st.name });
+      if (!st.members.has(me)) continue;
+      const knocks = await heldKnocks(h, st);
+      const asking = knocks.filter(({ k }) => st.is(toHex(k.joiner)) !== "banned").length;
+      out.push({ owner: toHex(st.owner), id: h, name: st.name, asking });
     }
     return out;
   }

@@ -8,11 +8,13 @@ const contextOf = (kind, id) => concat([u8(kind), id]);
 /** Ask the circles service (CIRCLES.md), in JSON. app.json requires it, so it is there. */
 const circles = async (request) => fromJson(await host.call("circles", toJson(request)));
 
-/** The spaces this node can open: the circles it is in, and then the rooms. */
+/** The spaces this node can open: the circles it is in, with how many ask to join each, and
+ *  then the rooms. */
 async function spaces() {
   const out = [];
   for (const c of await circles({ op: "circles" })) {
-    out.push({ kind: "circle", context: "02" + c.id, name: c.name || "circle", members: null });
+    const { asking } = c, name = c.name || "circle";
+    out.push({ kind: "circle", context: "02" + c.id, name, members: null, asking });
   }
   for (const r of context.rooms) {
     const ctx = toHex(contextOf(ROOM, fromHex(r.id)));

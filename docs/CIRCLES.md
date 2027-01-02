@@ -115,9 +115,9 @@ so someone in two circles can be recognised in both.
   or ban names the word of Ann's that made him one, and shows by that which time it is from. An
   admin that wants to leave has to be unmade first.
 - **The one removed is not told.** It may no longer read the circle's lanes, so it is served
-  nothing new, and may go on believing it is a member. That changes nothing, because every
-  other node enforces membership on its own. It may knock again whenever it likes, and a member
-  that holds it in drops the knock.
+  nothing new, and may go on believing it is a member. Every other node enforces membership on
+  its own, so what it writes reaches nobody, and the forum says so once no member linked lets
+  it read. It may knock again whenever it likes, and a member that holds it in drops the knock.
 
 ## The membership rule
 
@@ -266,7 +266,7 @@ Other apps ask at `onApp`, in JSON with ids and keys in hex. Reads only:
 
 | Call | Answer |
 | --- | --- |
-| `circles()` | the circles this node is in: owner, id and name |
+| `circles()` | the circles this node is in: owner, id, name, and how many are `asking` to join |
 | `members(circle)` | each member's id, current peer keys, one for each of its devices, and retired peer keys, after local exclusions |
 | `isMember(circle, peer key)` | whether the persona that has this peer key in use is a member |
 | `version()` | a count that moves whenever any circle's members change on this node, or the names' `version()` moves; it starts anywhere when circles starts |

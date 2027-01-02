@@ -55,7 +55,7 @@ section h2 { font-size: 1.25em; margin: 0 0 0.5em; display: flex; align-items: c
 ul.rows { list-style: none; margin: 0; padding: 0; }
 ul.rows li { display: flex; align-items: center; gap: 0.5em; padding: 0.3em 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
 ul.rows li:first-child { border-top: none; }
-ul.rows li .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.rows li .grow { flex: 1 1 10em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 form.inline { display: flex; gap: 0.4em; flex-wrap: wrap; margin-top: 0.5em; }
 input, select, textarea, button { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 0.3em 0.5em; }
 input, select, textarea { min-width: 0; }

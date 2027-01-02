@@ -14,7 +14,8 @@
 //   app.onContext(fn)              fn(ctx): the node's context
 //   app.onBoot(fn)                 fn(note): the note this app kept with the seed the node
 //                                  booted from, as bytes; at once if already heard
-//   app.onShown(fn)                fn(): the view is in front again, after the shell hid it
+//   app.onShown(fn)                fn(): the view came in front, for its user to see
+//   app.isShown()                  whether it is: the shell hides a view, and keeps it loaded
 //   app.conv({ room } | { to })    which conversation is open (ids in hex), or none; calls
 //                                  started from the shell's call bar go there
 //   app.contact(peer)              ask the shell to make a known peer a contact
@@ -49,6 +50,7 @@ const app = (() => {
 
   /** Listeners: renders by their type. */
   const heard = { types: new Map(), context: null, boot: null, shown: null };
+  let shown = false;
   /** The last context, for `nameOf`. */
   let ctx = null;
   /** The boot note, once heard. It says how the node is now, not what just happened, so a
@@ -90,7 +92,10 @@ const app = (() => {
       else asked?.resolve(msg);
       return;
     }
-    if (msg.type === "shown") heard.shown?.();
+    if (msg.type === "shown") {
+      ({ shown } = msg);
+      if (shown) heard.shown?.();
+    }
     if (msg.type !== "render") return;
     const m = read(bytesOf(msg.payload));
     if (m?.type === "context") {
@@ -110,6 +115,7 @@ const app = (() => {
     onContext: (fn) => { heard.context = fn; },
     onBoot: (fn) => { heard.boot = fn; if (bootNote) fn(bootNote); },
     onShown: (fn) => { heard.shown = fn; },
+    isShown: () => shown,
     conv: (open = {}) => post({ type: "conv", room: open.room, to: open.to }),
     contact: (peer) => post({ type: "contact", peer }),
     open: (url) => post({ type: "open", url: String(url) }),

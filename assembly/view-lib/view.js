@@ -12,8 +12,18 @@ const short = (h, n = 8) => (h ? h.slice(0, n) : "?");
 /** What a key or id is called: its nick, with that start as no nick is anyone's own, or the
  *  start alone. */
 const called = (id, nick) => (nick ? `${nick} (${short(id)})` : short(id));
-const notice = (text) => { $("notice").textContent = text ?? ""; };
+/** The notice line says what is being done for the user, else what came of what they did, and
+ *  else why the view can't read what it shows, until it does (`wasRead`). */
+const notices = { doing: "", done: "", read: "" };
+function setNotice(of, text) {
+  notices[of] = text ?? "";
+  $("notice").textContent = notices.doing || notices.done || notices.read;
+}
+const notice = (text) => setNotice("done", text);
 const run = (fn) => fn().catch((e) => notice(String(e.message || e)));
+/** Run what only reads and draws, which calls `wasRead` as it draws what it read. */
+const runRead = (fn) => fn().catch((e) => setNotice("read", String(e.message || e)));
+const wasRead = () => setNotice("read", "");
 /** Put `text` on the clipboard, from a click. A sandboxed view has no clipboard API, but it
  *  may still copy a selection. */
 function copyText(text) {

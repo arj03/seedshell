@@ -547,7 +547,7 @@ const openApp = (tab, name) => page(tab, `[...document.querySelectorAll("#app-li
 const spaceNames = (tab) => forum(tab, "[...document.getElementById('space').options].map((o) => o.textContent).join(' | ')");
 const spaceShown = (tab) => forum(tab, "document.getElementById('space').selectedOptions[0]?.textContent");
 const pickSpace = (tab, name) => forum(tab, `(() => { const s = document.getElementById('space');
-  s.value = [...s.options].find((o) => o.textContent === ${JSON.stringify(name)}).value; s.dispatchEvent(new Event('change')); })()`);
+  s.value = [...s.options].find((o) => o.textContent.startsWith(${JSON.stringify(name)})).value; s.dispatchEvent(new Event('change')); })()`);
 const threadTitles = (tab) => forum(tab, "[...document.querySelectorAll('#threads .title')].map((e) => e.textContent).join(' | ')");
 const startThread = (tab, title, body) => forum(tab, `${click("new")}; document.getElementById('title').value = ${JSON.stringify(title)};
   document.getElementById('text').value = ${JSON.stringify(body)}; document.getElementById('start').requestSubmit()`);
@@ -1315,11 +1315,30 @@ try {
   await waitFor("D: E's edit replaces its text, marked edited", async () =>
     (await postsShown(D)) === "Anyone here? | Me too!" && (await forum(D, "document.querySelectorAll('#posts .edited').length")) === 1);
   await waitFor("E: and has the reply it was writing again", async () => (await writing(E)) === "Shall w");
-  await reply(E, "Me!");
+  // What is sent leaves the form at once, which E writes on in meanwhile
+  const sendAndWrite = (sent, then) => forum(E, `document.getElementById('reply-text').value = '${sent}';
+    document.getElementById('reply').requestSubmit(); document.getElementById('reply-text').value += '${then}'`);
+  await sendAndWrite("Me!", "And");
   await waitFor("D: E's next reply is a reply again", async () => (await postsShown(D)) === "Anyone here? | Me too! | Me!");
+  await waitFor("E: shows it", async () => (await postsShown(E)).endsWith("| Me!"));
+  check((await writing(E)) === "And", `E: and has what it wrote meanwhile: ${await writing(E)}`);
+  // An edit comes in the way of another, which E then goes on with
+  await onPost(E, "Me too!", "Edit");
+  await forum(E, "document.getElementById('reply-text').value = 'Me three'");
+  await onPost(E, "Me!", "Edit");
+  check((await writing(E)) === "Me!", "E: edits another post");
   await onPost(E, "Me!", "Delete");
   check((await postsShown(E)).endsWith("| Me!"), "E: is asked whether it is sure");
   await onPost(E, "Me!", "Sure? Delete");
+  await waitFor("E: deletes it as it edits it", async () => (await postsShown(E)).endsWith("| (deleted)"));
+  await sendAndWrite("Me four", "!");
+  await waitFor("E: an edit that fails says so, and is back", async () =>
+    /deleted/.test(await forum(E, text("notice"))) && (await writing(E)) === "Me four");
+  await forum(E, click("stop-reply"));
+  check((await writing(E)) === "Me three!", "E: before the edit it went on with meanwhile");
+  await forum(E, click("stop-reply"));
+  check((await writing(E)) === "And", "E: and last the reply");
+  await forum(E, "document.getElementById('reply-text').value = ''");
   await waitFor("D: E deletes it, and it shows deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
   check(await forum(D, "document.getElementById('older').hidden"), "D: the room's threads are all read: no Show all");
 
@@ -1387,6 +1406,14 @@ try {
   await waitFor("E: waits to be let in", async () => /asked to join/.test(await circles(E, text("joining"))));
   const accept = "[...document.querySelectorAll('#circles button')].find((b) => b.textContent === 'Accept')";
   await waitFor("D: hears E ask to join", async () => circles(D, `!!${accept}`));
+  await openApp(D, "Forum");
+  await waitFor("D: and so does one in its forum", async () =>
+    (await forum(D, text("asking"))) === "1 person asks to join friends. Open Circles to answer.");
+  await openApp(D, "Circles");
+  await viewTitled(D, "Circles", `{ const b = [...document.querySelectorAll('#circles button')]
+    .find((b) => b.textContent === 'New code'); b.focus(); b.click(); }`, true);
+  check((await circles(D, "document.activeElement?.textContent")) === "Sure? New code",
+    "D: a button that asks whether D is sure keeps the focus");
   await circles(D, `${accept}.click()`);
   await waitFor("E: is told it is in the circle", async () => /friends.*member/.test(await circles(E, text("circles"))));
   const keeper = await startKeeper();

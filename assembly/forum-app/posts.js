@@ -171,11 +171,12 @@ const PAGE = 30;
 
 /** The space's newest `count` threads held, newest first, from `all`, `store.threads(ctx)`:
  *  each with its start post's title and the start of its text, whether it has an image, its
- *  newest time, how many posts it shows, how many members wrote them and what is new (`newIn`).
- *  Answers them, and whether more are held (`more`). A thread whose start is not held is left out, so a page may
- *  show fewer. Each tree's log names its threads newest first, so the trees' lanes are read in
- *  that order, a share of the page at a time, and merged by the time of their last post until
- *  the page is full: what a page costs does not grow with the space. */
+ *  newest time, how many posts it shows, how many members wrote them and what is new
+ *  (`newIn`). Answers them, and whether more are held (`more`). A thread whose start is not
+ *  held is left out, so a page may show fewer. Each tree's log names its threads newest
+ *  first, so the trees' lanes are read in that order, a share of the page at a time, and
+ *  merged by the time of their last post until the page is full: what a page costs does not
+ *  grow with the space. */
 async function threadsOf(ctx, count, all) {
   const trees = new Map();              // author.ref -> { author, ref, holds, queue, ready }
   for (const t of all) {

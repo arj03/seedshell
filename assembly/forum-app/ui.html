@@ -22,6 +22,8 @@
       <button id="copies-btn" title="Who keeps the posts of this space">Kept by</button>
       <button id="new" class="primary">New thread</button>
     </div>
+    <p id="asking" class="note"></p>
+    <p class="note reach"></p>
     <ul class="threads" id="threads"></ul>
     <p id="older" class="muted" hidden><span id="older-text"></span>
       <button id="older-btn" class="small">Older threads</button>
@@ -36,6 +38,7 @@
       <input id="title" placeholder="title" maxlength="200" />
       <textarea id="text" rows="5" placeholder="what it is about"></textarea>
       <div class="attached" id="start-image"></div>
+      <p class="note reach"></p>
       <div class="tools">
         <button type="button" class="icon" data-emoji="text" title="Emoji" aria-label="Insert an emoji">😀</button>
         <button type="button" class="icon" data-image="start" title="Attach an image" aria-label="Attach an image">📎</button>
@@ -80,6 +83,7 @@
   <input id="reply-title" placeholder="title" aria-label="Title" maxlength="200" hidden />
   <textarea id="reply-text" rows="3" placeholder="reply"></textarea>
   <div class="attached" id="reply-image"></div>
+  <p class="note reach"></p>
   <div class="tools">
     <button type="button" class="icon" data-emoji="reply-text" title="Emoji" aria-label="Insert an emoji">😀</button>
     <button type="button" class="icon" data-image="reply" title="Attach an image" aria-label="Attach an image">📎</button>

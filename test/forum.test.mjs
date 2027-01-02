@@ -149,7 +149,10 @@ test("a post shows an image by reference, fetched only when asked for, with its 
 });
 
 test("who keeps what: a member keeps another's posts whole, images and all, and the author sees it, checked", async () => {
-  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
+  const [ann, bob, cat] = [await full("ann", null, null, { requestMs: 600 }), await full("bob"), await full("cat")];
+  await bob.install(await appBundle("forum", { patch: ["  if (m?.blobs) return await",
+    `  if (m?.blobs && await fs.get("mute")) return new Promise(() => {});
+  if (m?.blobs) return await`] }));
   await alone(ann);
   const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new Uint8Array(200).fill(4)]);
   const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
@@ -193,9 +196,16 @@ test("who keeps what: a member keeps another's posts whole, images and all, and 
   assert.deepEqual([byBob.trees[annId], byBob.proved, byBob.live], ["current", true, true]);
   assert.equal((await copies(cat)).holders.find((h) => h.peer === bob.me).trees[annId], "current");
 
+  // A holder that falls asleep before it is checked has not failed.
+  const proved = async () => (await copies(ann)).holders.find((h) => h.peer === bob.me).proved;
+  await bobFs.put("mute", new Uint8Array(1));
+  assert.equal(await proved(), null);
+  await bobFs.delete("mute");
+  await forum(bob, { op: "open", space: roomSpace });      // awake, he asks ann for news
+
   // A holder that says it keeps the posts whole but has thrown their bodies away fails the check.
   for (const k of await bobFs.list("x.")) if (k !== "x." + hash) await bobFs.delete(k);
-  assert.equal((await copies(ann)).holders.find((h) => h.peer === bob.me).proved, false);
+  assert.equal(await proved(), false);
 
   // Bob, who gets those back, stops keeping them whole.
   await forum(bob, { op: "open", space: roomSpace });

@@ -219,7 +219,7 @@ is nothing beside a view once it is running.
 | `app.on(type, fn)` | `fn(msg)` for each render `{ type, ... }` of that type. |
 | `app.onContext(fn)` | `fn(ctx)` for the context. |
 | `app.nameOf(key)` | What a peer, or this node, is called in the last context: its nick, or the start of its key. |
-| `app.onShown(fn)` | `fn()` each time the view is in front again. The shell hides a view and never loads it again. |
+| `app.onShown(fn)`, `app.isShown()` | `fn()` each time the view comes in front, and whether it is. The shell hides a view, as the browser does its tab, and never loads it again. |
 | `app.conv({ room })`, `app.conv({ to })`, `app.conv()` | The conversation now open, which a call started from the shell is with. An app that never says calls every linked peer. |
 | `app.contact(peer)` | Make a peer a contact, so the link to it outlives any shared room. Only of a peer the node shares a room with or is linked to. |
 | `app.open(url)` | Open a website in a new tab. Only from a click, and the user is shown the whole address and asked first. |
@@ -270,7 +270,7 @@ view can tell a server it names a little at a time, and hears nothing back.
 | view → shell | `{ type: "call", id: integer, bytes: Uint8Array }` | Bytes for the app's own guest, which the shell does not read. |
 | shell → view | `{ type: "answer", id, payload: Uint8Array }` | What the guest answered that call, or `error` in place of `payload` when it failed. |
 | shell → view | `{ type: "render", payload: Uint8Array }` | The context, given as the guest is told it, or what the guest rendered. |
-| shell → view | `{ type: "shown" }` | The view is in front again. |
+| shell → view | `{ type: "shown", shown: boolean }` | Whether the user sees the view: as it loads, and as that changes. |
 | view → shell | `{ type: "conv", room?: hex, to?: hex }` | The conversation now open. |
 | view → shell | `{ type: "contact", peer: hex }` | Make a peer a contact. |
 | view → shell | `{ type: "open", url: string }` | Open an `https:` or `http:` address in a new tab. |

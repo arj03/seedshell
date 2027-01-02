@@ -726,7 +726,10 @@ guest.view = async (request) => {
 guest.app = async (ask) => {
   await load();
   const id = ask.id ? fromHex(ask.id) : null, peer = ask.peer ? fromHex(ask.peer) : null;
-  if (ask.op === "self") return signer();
+  if (ask.op === "self") {
+    const me = signer();
+    return me && { ...me, phrase: !equal(personaOf(me.id).top, myKey) };
+  }
   if (ask.op === "keyOf") return keyOf(id, ask.ref ?? null);
   if (ask.op === "admit") return admit(id, ask.ref);
   if (ask.op === "ends") return ask.groups.map(([of, refs]) => endsOf(personas.get(of), refs));

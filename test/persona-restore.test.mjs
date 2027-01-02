@@ -326,6 +326,27 @@ test("two versions of a key's posts: the author sees both, and the one picked is
   }
 });
 
+test("a version whose holder fell asleep as it was compared is seen at the next review", async () => {
+  let asked = 1;
+  for (let dropped = true; dropped; asked++) {
+    const { net, ra, rb, next, me, retire } = await twoVersions(["A"], ["B"]);
+    await next.store.review([ra.key]);
+    await retire(next, 1);
+    let n = 0;
+    dropped = false;
+    net.tamper = (frame, to) => {
+      if (to !== rb || ++n !== asked) return frame;
+      dropped = true;
+      throw new Error("no answer");
+    };
+    await next.store.review([rb.key]).catch(() => {});
+    net.tamper = null;
+    await next.store.review([rb.key]);
+    assert.equal(me.found[0].versions.length, 2, `request ${asked}`);
+  }
+  assert.ok(asked > 3, "each of its requests was dropped in turn");
+});
+
 test("a crash between any two writes as one version takes the place of another loses neither", async () => {
   let dies = 1;
   for (let died = true; died; dies++) {

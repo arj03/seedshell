@@ -27,17 +27,23 @@ const News = (() => {
     /** There is no more to do with `peer`, so what came from it is here with its texts: pass it
      *  on. And whom a peer that is gone told may not have read it from that: tell all. */
     async function pass(peer) {
-      const again = new Map();
+      const gone = new Map();             // by context, what came from those gone
       for (const [key, n] of [...from]) {
         if (!context.linked.includes(toHex(n.peer))) {
           from.delete(key);
-          again.set(toHex(n.context), n.context);
+          const h = toHex(n.context);
+          gone.set(h, [...(gone.get(h) ?? []), n]);
         } else if (!n.passed && equal(n.peer, peer)) {
           n.passed = true;
           await tell(n.context, n.threads, n.told);
         }
       }
-      for (const context of again.values()) await tell(context, []);
+      for (const of of gone.values()) {
+        const named = new Map(of.flatMap((n) => n.threads).map((t) => [toHex(t), t]));
+        // Where one names none, it is the context that has news.
+        const threads = of.every((n) => n.threads.length) ? [...named.values()] : [];
+        await tell(of[0].context, threads);
+      }
     }
     return { tell, took, pass };
   }

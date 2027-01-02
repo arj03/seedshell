@@ -89,9 +89,9 @@ function showTab(name) {
   }
   // Clear the tab's unread dot.
   tabs[name].btn.classList.remove("unread");
-  // Its view was only hidden, and is not loaded again: it is told that it is shown.
-  if (name === "app") appPanel.querySelector(".app-frame:not(.hidden)")?.contentWindow.postMessage({ type: "shown" }, "*");
+  tellShown();
 }
+document.addEventListener("visibilitychange", tellShown);
 for (const [k, t] of Object.entries(tabs)) {
   t.btn.addEventListener("click", () => showTab(k));
 }
@@ -658,7 +658,7 @@ function unmountView(rec) {
   rec.frame.remove();
   URL.revokeObjectURL(rec.blobUrl);
   rec.frame = rec.blobUrl = null;
-  rec.loaded = false;
+  rec.loaded = rec.shown = false;
   rec.queue.length = 0;
 }
 
@@ -682,9 +682,23 @@ function deliverRender(rec, payload, { fromPeer = false, isContext = false } = {
   }
 }
 
-/** A view loaded: it gets the last context first, once there is one. */
+/** Tell each view loaded whether its user sees it, as that changes: it stays loaded when
+ *  hidden. */
+function tellShown() {
+  const inFront = !document.hidden && tabs.app.btn.classList.contains("active");
+  for (const rec of installedApps.values()) {
+    const shown = inFront && rec.key === activeAppKey;
+    if (!rec.loaded || rec.shown === shown) continue;
+    rec.shown = shown;
+    rec.frame.contentWindow.postMessage({ type: "shown", shown }, "*");
+  }
+}
+
+/** A view loaded: it hears whether it is shown, and gets the last context first, once there is
+ *  one. */
 function viewReady(rec) {
   rec.loaded = true;
+  tellShown();
   if (rec.context) deliverRender(rec, rec.context, { isContext: true });
 }
 
@@ -889,6 +903,7 @@ function setActiveApp(key) {
   }
   activeAppKey = key;
   for (const r of installedApps.values()) r.frame?.classList.toggle("hidden", r !== rec);
+  tellShown();
   appEmpty.classList.add("hidden");
   appStatus.textContent = `${rec.name} ${rec.version}`.trim();
   kept.set(`${STORE}.active`, activeAppKey);
@@ -900,6 +915,7 @@ function setActiveApp(key) {
 function showNoApp() {
   activeAppKey = null;
   for (const r of installedApps.values()) r.frame?.classList.add("hidden");
+  tellShown();
   appEmpty.classList.remove("hidden");
   appStatus.textContent = "no app loaded";
   kept.set(`${STORE}.active`, activeAppKey);

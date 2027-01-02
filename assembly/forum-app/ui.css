@@ -23,6 +23,11 @@ ul.threads li.empty { padding: 0.6em 0; }
 #older { margin-top: 0.6em; }
 #older-posts { margin: 0 0 0.6em; }
 
+/* who asks to join, and that what one writes reaches nobody now */
+.note { margin: 0 0 0.6em; color: var(--warn); font-size: 0.9em; }
+.composer .note { margin: 0; }
+.note:empty { display: none; }
+
 /* composing: a thread, a reply or an edit */
 .composer { display: flex; flex-direction: column; gap: 0.4em; }
 .composer .tools { display: flex; gap: 0.3em; align-items: center; }

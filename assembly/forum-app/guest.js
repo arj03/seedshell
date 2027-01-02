@@ -25,6 +25,16 @@ const views = {
     const me = await names.self();
     return { me: toHex(me.id), spaces: await spaces() };
   },
+  /** Those of `spaces` with something new in the newest threads held. */
+  async news({ spaces }) {
+    const news = [];
+    for (const space of spaces) {
+      const ctx = fromHex(space);
+      const { threads } = await threadsOf(ctx, PAGE, await store.threads(ctx));
+      if (threads.some((t) => t.news)) news.push(space);
+    }
+    return { news };
+  },
   /** List the newest threads held: `count`, the threads the view shows, or a page. It waits
    *  on no peer, and nor does `thread`. */
   async open({ space, count = 0 }) {
@@ -86,7 +96,7 @@ const views = {
       };
     });
     const older = shows.length < all.length || missing > 0;
-    return { space, thread, count: n, posts, missing, older };
+    return { space, thread, count: n, posts, missing, older, ...(await reach(ctx)) };
   },
   /** As `thread` with a page more than `count`: of the posts held, and once those run out,
    *  each member's older ones are read. */
@@ -200,12 +210,12 @@ async function write(ctx, item) {
 /** The space's newest `count` threads held, or a page, as the view lists them, with that
  *  count, which the view asks again from: a thread whose start is not held takes a place but
  *  is not shown. How many posts are unread; whether there are older threads, held or to take;
- *  and how many members are linked. */
+ *  and whom it reaches (`reach`). */
 async function listed(space, ctx, count) {
   const all = await store.threads(ctx), n = Math.max(PAGE, count);
   const { threads, more } = await threadsOf(ctx, n, all);
   return { space, count: n, threads, unread: unread(all),
-    older: more || (await hasOlder(ctx, all)), linked: (await linkedKeys(ctx)).length };
+    older: more || (await hasOlder(ctx, all)), ...(await reach(ctx)) };
 }
 
 /** One of this node's own posts in a thread of a space it is in, as shown. */

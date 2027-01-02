@@ -307,7 +307,7 @@ and node keys and pictures as bytes. No call can change which keys count.
 
 | Call | Answer |
 | --- | --- |
-| `self()` | what this node signs as: `id`, `ref` and `key`, or null |
+| `self()` | what this node signs as: `id`, `ref` and `key`, and whether the persona has a `phrase`; or null |
 | `idOf(peer key)` | the persona that has this key in use, or null. For a peer on a live link |
 | `keyOf(id, ref?)` | the key `ref` names, also a retired one, to check what it signed; by default one in use |
 | `keys(id)` | every key the persona has had, with its `ref`, its device's name and whether it is in use |

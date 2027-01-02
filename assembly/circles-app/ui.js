@@ -35,24 +35,31 @@ async function show(next) {
   draw();
 }
 
-/** Call the guest, and draw the state it answers with, after the change or the error. */
-async function ask(request) {
+/** Do what the user asks for, and draw the state the guest answers with, after the change or
+ *  the error: whether it was done. A member asleep may hold it up for seconds. */
+const ask = (request) => run(async () => {
   notice("");
-  try {
-    const answer = await app.call(request);
-    if (!answer.ok) notice(answer.error);
-    await show(answer.state);
-  } catch (e) {
-    notice(String(e.message || e));
-  }
-}
+  setNotice("doing", "Working…");
+  const answer = await app.call(request).finally(() => setNotice("doing", ""));
+  notice(answer.error);
+  await show(answer.state);
+  return answer.ok;
+});
+/** Read the state again, and draw it. */
+const look = () => runRead(async () => {
+  const answer = await app.call({ op: "state" });
+  await show(answer.state);
+  if (!answer.ok) throw new Error(answer.error);
+});
 
 /** Whom one that asked to join waits for. */
 const waitingFor = () => (state.linked.length ? "waiting for a member to let you in"
   : "nobody is linked now, so join a room that a member is in");
 
 function draw() {
+  wasRead();
   drawWho(state.me, profiles[state.me]);
+  $("no-phrase").hidden = state.phrase;
   const list = $("circles");
   list.replaceChildren();
   if (state.circles.length === 0) list.append(el("section", {}, el("div", { className: "empty", textContent: "No circles yet. Create one, or ask to join one with its code." })));
@@ -60,7 +67,7 @@ function draw() {
   const joining = $("joining");
   joining.replaceChildren();
   for (const id of state.joining) {
-    joining.append(el("li", {}, el("span", { className: "grow muted", textContent: `asked to join ${short(id)}; ${waitingFor()}` })));
+    joining.append(el("li", {}, el("span", { className: "muted", textContent: `asked to join ${short(id)}; ${waitingFor()}` })));
   }
   $("excluded").replaceChildren(...state.excluded.map((id) => el("li", {}, named(id, "grow"),
     el("span", { className: "muted", textContent: "excluded: this node serves them nothing" }),
@@ -145,37 +152,41 @@ function button(text, onClick) {
   b.addEventListener("click", onClick);
   return b;
 }
-/** The button clicked once, by its text and what it is about: so it stays so when a peer's news
- *  has it all drawn again. */
-let sure = null;
+/** The buttons clicked once, by their text and what they are about: so they stay so when a
+ *  peer's news has it all drawn again, until one is clicked twice. */
+const sure = new Set();
 /** A button that acts on its second click: the view's sandbox has no confirm(). */
 function armed(text, about, onClick) {
-  const isSure = sure === text + about;
-  return button(isSure ? `Sure? ${text}` : text, () => {
-    sure = isSure ? null : text + about;
-    if (isSure) onClick();
-    else draw();
+  const key = text + about;
+  const b = button(sure.has(key) ? `Sure? ${text}` : text, () => {
+    if (sure.has(key)) {
+      sure.clear();
+      onClick();
+      return;
+    }
+    sure.add(key);
+    b.textContent = `Sure? ${text}`;
   });
+  return b;
 }
 
-$("create").addEventListener("submit", (e) => {
+$("create").addEventListener("submit", async (e) => {
   e.preventDefault();
   const name = $("name").value.trim();
   if (!name) return;
-  $("name").value = "";
-  ask({ op: "create", name });
+  if (await ask({ op: "create", name })) $("name").value = "";
 });
-$("join").addEventListener("submit", (e) => {
+$("join").addEventListener("submit", async (e) => {
   e.preventDefault();
   const code = $("code").value.trim().toLowerCase();
   if (!code) return;
-  $("code").value = "";
-  ask({ op: "knock", code });
+  // One mistyped stays, to be put right.
+  if (await ask({ op: "knock", code })) $("code").value = "";
 });
 $("refresh").addEventListener("click", () => ask({ op: "refresh" }));
 
-app.onContext((c) => { ctx = c; ask({ op: "state" }); });
-app.on("state", (s) => run(() => show(s)));
+app.onContext((c) => { ctx = c; look(); });
+app.on("state", (s) => runRead(() => show(s)));
 // A nick or a picture may have been set in Persona meanwhile.
-app.onShown(() => { if (ctx) ask({ op: "state" }); });
+app.onShown(() => { if (ctx) look(); });
 app.ready();

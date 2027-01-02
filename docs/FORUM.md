@@ -71,7 +71,12 @@ lost its posts gets them back.
 
 **What is new is shown as such:** the list says how many posts of others are new in a thread since
 its user last saw it on this device. Opened again, it marks those and shows all of them, also
-where that is more than a page, as a post may come long after it was written.
+where that is more than a page, as a post may come long after it was written. The other spaces
+with something new in their newest threads are marked as well.
+
+**Where a post reaches nobody, the forum says so:** when no member is linked, or none of those
+linked lets this node read the circle. It may have been removed, or they do not know yet that it
+is in, or have no forum. What it writes is kept, and read by whoever lets it in again.
 
 **News brings its thread:** a member that writes tells the members linked, each reads the
 thread from it, and tells those linked to it who were not told

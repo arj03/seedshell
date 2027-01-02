@@ -257,6 +257,45 @@ test("a member told of something by one that is gone before it read it has it fr
   await until(async () => (await rank(cat)) === 1, 8000, "and that bob is an admin");
 });
 
+test("one removed is told that no member lets it read, and a thread elsewhere that is new", async () => {
+  const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => person(n)));
+  const part = await link(ann, bob);
+  await meet(cat, ann, bob);
+  const ids = {};
+  for (const name of ["club", "choir"]) {
+    const all = (await circles(ann, { op: "create", name })).circles;
+    ids[name] = all.find((c) => c.name === name).id;
+    for (const n of [bob, cat]) await letIn(n, ids[name], ann);
+  }
+  const club = "02" + ids.club, choir = "02" + ids.choir;
+  const news = async () => (await forum(bob, { op: "news", spaces: [club, choir] })).news;
+  const { thread } = await forum(ann, { op: "start", space: choir, title: "Hello", text: "" });
+  await until(async () => (await news()).join() === choir, 8000, "bob hears of news in the choir alone");
+  await forum(bob, { op: "thread", space: choir, thread, seen: true });
+  assert.deepEqual(await news(), [], "until he sees it");
+
+  const reach = async (space) => {
+    const { linked, refused } = await forum(bob, { op: "open", space });
+    return [linked, refused];
+  };
+  for (const space of [club, choir]) await forum(bob, { op: "catchUp", space });
+  await bob.idle();
+  assert.deepEqual([await reach(club), await reach(choir)], [[2, false], [2, false]]);
+  const bobId = (await circles(bob, { op: "state" })).me;
+  await circles(ann, { op: "kick", circle: ids.choir, id: bobId });
+  await until(async () => !(await has(cat, ids.choir, bob)), 8000, "cat hears that bob is out");
+  const renders = bob.renders.get("forum"), before = renders.length;
+  await forum(bob, { op: "reply", space: choir, thread, text: "Anyone?" });
+  await forum(bob, { op: "catchUp", space: choir, thread });
+  await bob.idle();
+  assert.deepEqual([await reach(club), await reach(choir)], [[2, false], [2, true]]);
+  const drawn = renders.slice(before).map((r) => fromJson(r.bytes));
+  assert.ok(drawn.some((m) => m.type === "changed" && m.space === choir), "and the view draws that");
+  await part();
+  await bob.context();
+  assert.equal((await reach(club))[0], 1);
+});
+
 test("one let in gets what a member has that did not know yet that it is in", async () => {
   const [ann, bob, cat, dan] = await Promise.all(["ann", "bob", "cat", "dan"].map((n) => person(n)));
   const apart = await link(bob, cat);
