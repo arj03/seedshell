@@ -22,7 +22,8 @@ const store = Restore.open({
   mayRead,
   accepts: (author, ctx) => accepts(author, ctx),
 });
-const news = News.open({ send: sendAs(FORUM, "news"), members: (ctx) => linkedKeys(ctx) });
+const sendNews = sendAs(FORUM, "news");
+const news = News.open({ send: sendNews, members: (ctx) => linkedKeys(ctx) });
 /** A circle's members, by context in hex, as of the circles service's version. */
 const circleMembers = new Map();
 /** Whether this node takes `author`'s posts in the space: in a circle, a member's only. */
@@ -248,6 +249,8 @@ async function readTexts(peer, ctx, threads = null) {
       later(peer, ctx, `images ${th}`, async () =>
         readImages(peer, ctx, (await hold(ctx, [th])).images));
     }
+    // Of posts that came before, as the space is caught up on: they are passed on with them.
+    if (got.size && !threads) news.took(peer, ctx);
     return got.size > 0;
   });
   readImages(peer, ctx, images);
@@ -305,6 +308,10 @@ guest.look = async (peer) => {
     if (!members.some((m) => m.key && equal(m.key, peer))) continue;
     now.set(space, kind === "room" ? "" : members.map((m) => toHex(m.id)).sort().join());
     if (before?.get(space) !== now.get(space)) readSpace(peer, ctx);
+    // It may have asked before it was known here to be in, and was refused.
+    if (before && !before.has(space)) {
+      await sendNews(peer, { context: ctx, threads: [], told: [] }).catch(() => {});
+    }
   }
   shared.set(hex, now);
 };

@@ -21,10 +21,12 @@ const guestWith = (netSend = null) => new Function("HOST", "netSend", "toHex", "
   return { oneByOne, once, sendAs, guest, onPeer, setContext, todo, next };`)(
   { deadlineMs: DEADLINE, identity: "" }, netSend, toHex, fromHex, concat, toJson, fromJson,
   new Uint8Array(0), null);
-/** The part of an app that passes news on, for the node `me` linked to `links`, by number. */
+/** The part of an app that passes news on, for the node `me` linked to `links`, by number, as
+ *  that is then. */
 const newsOf = (me, links, send) =>
   new Function("HOST", "context", "toHex", "fromHex", "equal", `${source("news.js")}\nreturn News;`)(
-    { identity: toHex(key(me)) }, { linked: links.map((n) => toHex(key(n))) }, toHex, fromHex,
+    { identity: toHex(key(me)) },
+    { get linked() { return links.map((n) => toHex(key(n))); } }, toHex, fromHex,
     (a, b) => toHex(a) === toHex(b)).open({ send, members: async () => links.map(key) });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const never = () => new Promise(() => {});
@@ -82,6 +84,19 @@ test("news reaches all who are linked by any way, and each is told of it by few"
   const [reached, sent] = await spread(ring(32));
   assert.equal(reached, 32);
   assert.ok(sent < 64, `each with four links: ${sent} messages, no more than one a link`);
+});
+
+test("whom one that is gone told of its news is told again, once, by who has it", async () => {
+  const ann = 0, cat = 2, links = [ann, cat], told = [];
+  const bob = newsOf(1, links, async (peer) => { told.push(peer[0]); });
+  const byAnn = { threads: [key(8)], told: [ann, 1, cat].map((n) => key(n).slice(0, 8)) };
+  bob.took(key(ann), key(9), byAnn);
+  await bob.pass(key(ann));
+  await bob.pass(key(cat));
+  assert.deepEqual(told, [], "ann is there for cat to read from");
+  links.shift();
+  for (let i = 0; i < 2; i++) await bob.pass(key(cat));
+  assert.deepEqual(told, [cat]);
 });
 
 test("a peer asleep is waited for once, until it is heard from", async () => {

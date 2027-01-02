@@ -10,7 +10,7 @@ const News = (() => {
   const startOf = (key) => key.slice(0, 8);
 
   function open({ send, members }) {
-    const from = new Map();             // what came from a peer, and is to be passed on
+    const from = new Map();             // what came from each peer, while that is linked
 
     /** Tell the linked members who were not told, and say who was. */
     async function tell(context, threads, told = [], also = []) {
@@ -25,13 +25,19 @@ const News = (() => {
       from.set(key, { peer, context, threads, told: [...told, startOf(peer)] });
     }
     /** There is no more to do with `peer`, so what came from it is here with its texts: pass it
-     *  on, and what came from peers that are gone. */
+     *  on. And whom a peer that is gone told may not have read it from that: tell all. */
     async function pass(peer) {
+      const again = new Map();
       for (const [key, n] of [...from]) {
-        if (!equal(n.peer, peer) && context.linked.includes(toHex(n.peer))) continue;
-        from.delete(key);
-        await tell(n.context, n.threads, n.told);
+        if (!context.linked.includes(toHex(n.peer))) {
+          from.delete(key);
+          again.set(toHex(n.context), n.context);
+        } else if (!n.passed && equal(n.peer, peer)) {
+          n.passed = true;
+          await tell(n.context, n.threads, n.told);
+        }
       }
+      for (const context of again.values()) await tell(context, []);
     }
     return { tell, took, pass };
   }

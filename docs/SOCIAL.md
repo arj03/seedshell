@@ -139,7 +139,10 @@ nobody keeps one or mends it when a member leaves.
 - **The news itself is not in the message,** and it proves nothing: whoever gets one reads from
   who sent it. One may always be told twice. They then read nothing new, and pass nothing on, so
   who was told is only there to save messages.
-- **A link that drops may take a message with it.** The two catch up as they link again.
+- **Who was told may not have read it,** if Ann closed her laptop first. So once she is gone,
+  Bob tells all the members linked to him. One linked to nobody who has it gets it once it is.
+- **Who was just let in is told too.** It may have asked a member who did not know yet that it
+  is in, and was refused. That member tells it once it knows.
 
 Circles and forum share `assembly/guest-lib/news.js` for this. Each sends under its own protocol,
 one-way, with the members told by the first 8 bytes of their keys:

@@ -356,10 +356,8 @@ async function syncAll(peers) {
 /** The same with `peer` as a job, a round at a time. */
 const readAll = (peer) => todo(peer, "read", async () => {
   const { came, moved } = await round([peer]);
-  if (moved) {
-    await tell([peer]);
-    readAll(peer);
-  }
+  if (came || moved) await tell([peer]);
+  if (moved) readAll(peer);
   return came || moved ? { type: "changed" } : null;
 });
 

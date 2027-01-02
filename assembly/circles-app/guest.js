@@ -75,7 +75,8 @@ const store = Restore.open({
   names,
   mayRead,
 });
-const news = News.open({ send: sendAs(CIRCLES, "news"),
+const sendNews = sendAs(CIRCLES, "news");
+const news = News.open({ send: sendNews,
   members: (circle, also) => membersLinked(circle, also) });
 
 // ---- what this node keeps beside the lanes and bodies -------------------------------------
@@ -332,12 +333,19 @@ async function listedBy(peer) {
  *  that are missing. It is passed on, as the peer has it in the news it `told`, if any.
  *  Answers whether anything moved. */
 async function read(peer, circle, more = true, told) {
+  const before = await membersLinked(circle);
   const came = more && (await store.sync([peer], circle, "all")).changed.length > 0;
   if (came) news.took(peer, circle, told);
   const bodies = await fetchBodies(circle, peer);
+  if (bodies) news.took(peer, circle, told);
   if (came || bodies) changed();
-  const keys = await fetchKeys(circle, peer);
-  return (await adopt(circle)) || came || bodies || keys;
+  const keys = await fetchKeys(circle, peer), adopted = await adopt(circle);
+  // One now known to be in may have asked before, and was refused.
+  for (const p of await membersLinked(circle)) {
+    if (before.some((b) => equal(b, p))) continue;
+    await sendNews(p, { context: circle, threads: [circle], told: [] }).catch(() => {});
+  }
+  return adopted || came || bodies || keys;
 }
 /** The same as a job, after which the view sees how the circles are then. With no `more` it is
  *  another job, so that it never takes the place of one that has. */
