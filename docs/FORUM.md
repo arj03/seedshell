@@ -27,9 +27,10 @@ A **room** works the same without circles: whoever has its name can read and pos
 - A space is a [threadstore](THREADSTORE.md) context, so one author's posts in two spaces never
   share a signature, and each space's are served only to its own readers:
 
-| Space | Context | Read by | Posts taken | | --- | --- | --- | --- | | Room | `[1][room id
-32]` | the room's members, as the context says | everyone's | | Circle | `[2][circle id 32]` |
-the circle's members, as circles says | the members', and this node's own |
+| Space | Context | Read by | Posts taken |
+| --- | --- | --- | --- |
+| Room | `[1][room id 32]` | the room's members, as the context says | everyone's |
+| Circle | `[2][circle id 32]` | the circle's members, as circles says | the members', and this node's own |
 
 - A **thread** is the lanes with its id, one for each device that wrote in it. Its id is the id
   of its first post. It is drawn oldest first (by time, then id), each post with the one it
@@ -123,7 +124,7 @@ The view shows who keeps whose posts. It asks each member linked which lanes it 
 
 ## Requests and storage
 
-The bundle needs `_net`, `identity`, `fs`, `persona` and `circles`. Under the `forum` protocol
+The bundle needs `_net`, `identity`, `fs`, `timer`, `persona` and `circles`. Under the `forum` protocol
 it speaks only threadstore's requests, blobstore's and `news`, with the space as the context. In its
 `fs` scope, beside their keys, it has:
 

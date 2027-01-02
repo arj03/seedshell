@@ -2,12 +2,13 @@
 // context, forwards it to the view, and provides the entrypoints, which dispatch to
 // `guest.peer`, `guest.view`, `guest.app`, `guest.context`, `guest.boot` and `guest.names`.
 
-/** The shell's ops into a guest (browser/app-api.js). */
+/** The shell's ops into a guest (browser/app-api.js), and seedkernel's `wake`. */
 const OP_CONTEXT = "ctx";
 const OP_NEXT = "next";
 const OP_UI = "ui";
 const OP_BOOT = "boot";
 const OP_NAMES = "names";
+const OP_WAKE = "wake";
 
 /** What a handler answers, as bytes: an object for the view through `toJson` (bytes.js), so
  *  any of its values may be bytes; bytes, such as a peer's reply, as they are; or nothing. */
@@ -95,6 +96,7 @@ function linkedIn(room) {
  *    guest.boot(note)            the boot note (app-api.js `boot`). The answer is a render;
  *                                by default `{ type: "boot", note }`, or nothing for an
  *                                empty one.
+ *    guest.wake()                the timer it armed ran out (seedkernel's `timer`).
  *    guest.names()               for an app serving `names`: `{ [key]: nick }` as UTF-8 JSON.
  *
  *  And `guest.defer`: set, every entrypoint defers (seedkernel §12.2, `__deferred`), so a
@@ -110,6 +112,7 @@ const guest = {
   look: () => {},
   context: () => {},
   boot: (note) => (note.length === 0 ? null : { type: "boot", note }),
+  wake: () => {},
   names: () => EMPTY,
   defer: false,
 };
@@ -151,5 +154,6 @@ async function onHost(body) {
   if (op === OP_NEXT) return await next(args);
   if (op === OP_UI) return answer(await guest.view(fromJson(args)));
   if (op === OP_BOOT) return answer(await boot(args));
+  if (op === OP_WAKE) return answer(await guest.wake());
   return op === OP_NAMES ? await guest.names() : EMPTY;
 }

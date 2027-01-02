@@ -6,7 +6,7 @@
   "description": "shared members: circles kept in threadstore lanes, which other apps on the node ask about",
   "protocols": ["circles"],
   "services": ["circles"],
-  "requires": ["_net", "identity", "fs", "persona"],
+  "requires": ["_net", "identity", "fs", "timer", "persona"],
   "guest": [
     "../guest-lib/persona-names.js", "../threadstore/threadstore.js", "../guest-lib/persona-restore.js",
     "../blobstore/blobs.js", "../guest-lib/news.js",

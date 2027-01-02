@@ -277,6 +277,7 @@ const readImages = (peer, ctx, images) => fewLater(peer, ctx, "image", images, 4
 function hasNews(peer, told) {
   const { context: ctx, threads } = told;
   if (!spaceOf(ctx)) return;
+  news.heard(peer, told);
   const named = threads.map(toHex);
   later(peer, ctx, `news ${named}`, async () => {
     if ((ctx[0] === ROOM && (await keeping())) || !(await amIn(ctx))) return false;
@@ -329,6 +330,7 @@ guest.look = async (peer) => {
   }
   shared.set(hex, now);
 };
+guest.wake = () => news.wake();
 /** The rooms may have changed. And Persona may be another now, or start knowing nothing of what
  *  this app found, so it is told. */
 guest.context = async () => {

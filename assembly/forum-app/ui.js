@@ -5,7 +5,7 @@
 // whole space. Authors are named by their persona's profile, nick and picture, which the
 // guest asks of the persona service.
 // It speaks JSON to its guest (forum/guest.js), which keeps the posts and syncs them; a
-// render `{ type: "changed", space }` says a member's push changed a space, which is redrawn.
+// render `{ type: "changed", space }` says that a space changed, which is redrawn.
 // The emoji picker is view-lib/emoji.js, and images are cut down as chat's are (view.js).
 const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 

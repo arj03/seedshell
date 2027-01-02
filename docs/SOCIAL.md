@@ -140,8 +140,9 @@ nobody keeps one or mends it when a member leaves.
   who sent it. One may always be told twice. They then read nothing new, and pass nothing on, so
   who was told is only there to save messages.
 - **Who was told may not have read it,** if Ann closed her laptop first. So once she is gone,
-  Bob tells all the members linked to him of the threads she told of. One linked to nobody who
-  has it gets it once it is.
+  one of those who have it tells the others again. Each waits a random while first, a quarter of
+  a second at most for each peer linked to it, and does not tell whom another told by then. One
+  linked to nobody who has it gets it once it is.
 - **Who was just let in is told too.** It may have asked a member who did not know yet that it
   is in, and was refused. That member tells it once it knows.
 

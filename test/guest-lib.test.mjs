@@ -24,10 +24,12 @@ const guestWith = (netSend = null) => new Function("HOST", "netSend", "toHex", "
 /** The part of an app that passes news on, for the node `me` linked to `links`, by number, as
  *  that is then. */
 const newsOf = (me, links, send) =>
-  new Function("HOST", "context", "toHex", "fromHex", "equal", `${source("news.js")}\nreturn News;`)(
+  new Function("HOST", "context", "toHex", "fromHex", "equal", "host", "u32",
+    `${source("news.js")}\nreturn News;`)(
     { identity: toHex(key(me)) },
     { get linked() { return links.map((n) => toHex(key(n))); } }, toHex, fromHex,
-    (a, b) => toHex(a) === toHex(b)).open({ send, members: async () => links.map(key) });
+    (a, b) => toHex(a) === toHex(b), { call: async () => {} }, (n) => n,
+  ).open({ send, members: async () => links.map(key) });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const never = () => new Promise(() => {});
 const key = (n) => new Uint8Array(32).fill(n);
@@ -86,21 +88,35 @@ test("news reaches all who are linked by any way, and each is told of it by few"
   assert.ok(sent < 64, `each with four links: ${sent} messages, no more than one a link`);
 });
 
+test("of all who have the news of one that is gone, the first to wake tells it again", async () => {
+  const all = Array.from({ length: 32 }, (_, n) => n), sent = [];
+  const nodes = all.map((me) => newsOf(me, all.slice(1).filter((n) => n !== me),
+    async (peer, message) => {
+      sent.push(peer[0]);
+      nodes[peer[0]].heard(key(me), message);
+    }));
+  const byFirst = { threads: [key(8)], told: all.map((n) => key(n).slice(0, 8)) };
+  for (const n of all.slice(1)) nodes[n].took(key(0), key(9), byFirst);
+  for (const n of all.slice(1)) await nodes[n].wake();
+  assert.deepEqual(sent, all.slice(2), "one message to each of the others");
+});
+
 test("whom one that is gone told of its news is told again, once, by who has it", async () => {
   const ann = 0, cat = 2, links = [ann, cat], told = [];
   const bob = newsOf(1, links, async (peer, { context, threads }) => {
     told.push([peer[0], context[0], ...threads.map(([t]) => t)]);
   });
   const all = [ann, 1, cat].map((n) => key(n).slice(0, 8));
-  for (const thread of [7, 8]) bob.took(key(ann), key(9), { threads: [key(thread)], told: all });
-  // Of another context it named a thread, and then none, as where both linked.
-  for (const threads of [[key(7)], []]) bob.took(key(ann), key(10), { threads, told: all });
+  bob.took(key(ann), key(9), { threads: [key(8)], told: all });
+  bob.took(key(ann), key(10), { told: all });
+  bob.heard(key(ann), { context: key(9), threads: [key(8)], told: all });      // she told twice
   await bob.pass(key(ann));
   await bob.pass(key(cat));
   assert.deepEqual(told, [], "ann is there for cat to read from");
   links.shift();
-  for (let i = 0; i < 2; i++) await bob.pass(key(cat));
-  assert.deepEqual(told, [[cat, 9, 7, 8], [cat, 10]], "the threads, or the whole context");
+  await bob.pass(key(cat));
+  for (let i = 0; i < 2; i++) await bob.wake();
+  assert.deepEqual(told, [[cat, 9, 8], [cat, 10]], "the thread, or the whole context");
 });
 
 test("a peer asleep is waited for once, until it is heard from", async () => {

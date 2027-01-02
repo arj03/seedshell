@@ -8,9 +8,13 @@
 
 const News = (() => {
   const startOf = (key) => key.slice(0, 8);
+  const about = ({ context, threads }) => [context, ...threads].map(toHex).join();
+  const TURN_MS = 250;                  // longer than a message takes
 
   function open({ send, members }) {
     const from = new Map();             // what came from each peer, while that is linked
+    const isGone = (n) => !context.linked.includes(toHex(n.peer));
+    let waiting = false;
 
     /** Tell the linked members who were not told, and say who was. */
     async function tell(context, threads, told = [], also = []) {
@@ -21,31 +25,38 @@ const News = (() => {
     }
     /** Something new came from `peer`, by the news it sent if that is given. */
     function took(peer, context, { threads = [], told = [] } = {}) {
-      const key = [peer, context, ...threads].map(toHex).join();
-      from.set(key, { peer, context, threads, told: [...told, startOf(peer)] });
+      const n = { peer, context, threads, told: [...told, startOf(peer)] };
+      from.set(toHex(peer) + about(n), n);
     }
     /** There is no more to do with `peer`, so what came from it is here with its texts: pass it
-     *  on. And whom a peer that is gone told may not have read it from that: tell all. */
+     *  on. Whom a peer that is gone told may not have read it, so it is told again, after a random
+     *  wait, as others have it too and one is enough. */
     async function pass(peer) {
-      const gone = new Map();             // by context, what came from those gone
-      for (const [key, n] of [...from]) {
-        if (!context.linked.includes(toHex(n.peer))) {
-          from.delete(key);
-          const h = toHex(n.context);
-          gone.set(h, [...(gone.get(h) ?? []), n]);
-        } else if (!n.passed && equal(n.peer, peer)) {
-          n.passed = true;
-          await tell(n.context, n.threads, n.told);
-        }
+      for (const n of from.values()) {
+        if (n.passed || isGone(n) || !equal(n.peer, peer)) continue;
+        n.passed = true;
+        await tell(n.context, n.threads, n.told);
       }
-      for (const of of gone.values()) {
-        const named = new Map(of.flatMap((n) => n.threads).map((t) => [toHex(t), t]));
-        // Where one names none, it is the context that has news.
-        const threads = of.every((n) => n.threads.length) ? [...named.values()] : [];
-        await tell(of[0].context, threads);
+      if (waiting || ![...from.values()].some(isGone)) return;
+      waiting = true;
+      await host.call("timer/arm", u32(Math.random() * context.linked.length * TURN_MS));
+    }
+    /** `peer` told the same as another did: whom it told are not told again from here. */
+    function heard(peer, news) {
+      for (const n of from.values()) {
+        if (!equal(n.peer, peer) && about(n) === about(news)) n.spared = news.told;
       }
     }
-    return { tell, took, pass };
+    /** The wait is over. */
+    async function wake() {
+      waiting = false;
+      for (const [key, n] of from) {
+        if (!isGone(n)) continue;
+        from.delete(key);
+        await tell(n.context, n.threads, n.spared);
+      }
+    }
+    return { tell, took, pass, heard, wake };
   }
   return { open };
 })();

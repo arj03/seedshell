@@ -651,6 +651,7 @@ guest.linked = (peer) => {
   });
 };
 guest.look = (peer) => news.pass(peer);
+guest.wake = () => news.wake();
 /** Persona may be another now, or start knowing nothing of what this app found, so it is told. */
 guest.context = async () => {
   await loadIndex();
@@ -671,7 +672,10 @@ guest.peer = async (caller, frame) => {
     todo(caller, `knock ${toHex(await sha256([m.knock]))}`, job);
     return null;
   }
-  if (m?.news?.context.length === 32) readLater(caller, m.news.context, true, m.news);
+  if (m?.news?.context.length === 32) {
+    news.heard(caller, m.news);
+    readLater(caller, m.news.context, true, m.news);
+  }
   if (m?.blobs) return await blobs.onFrame(caller, m.blobs);
   const r = m?.threadstore && (await store.onFrame(caller, m.threadstore));
   return r instanceof Uint8Array ? r : null;

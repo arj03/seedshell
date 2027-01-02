@@ -9,7 +9,7 @@
 //           | { op: "exclude", id, on } | { op: "refresh" }
 //           → { ok, error?, state }
 //           | { op: "profiles", ids } → { ok, error?, profiles: { [id]: { nick, picture } } }
-//   render  { type: "state", ... }, when a peer's push or request changed a circle
+//   render  { type: "state", ... }, when a peer's news or request changed a circle
 const OWNER = 2, ADMIN = 1;
 
 let ctx = null;

@@ -77,10 +77,10 @@ so someone in two circles can be recognised in both.
    first reads the circle from whoever sent it, as they may just have said that she is out.
    Then it keeps the knock and shows it in its view, or drops it if it holds her in already.
    Any other peer drops it.
-3. Any member accepts it: a post in that member's lane, pushed to the members linked and to
-   Eve.
-4. Her node, pushed a circle it does not know, asks that peer which lanes it may read, syncs
-   them, finds its own knock accepted, and takes the circle.
+3. Any member accepts it: a post in that member's lane, of which its node tells the members
+   linked and Eve.
+4. Her node, told of a circle it does not know, syncs it from that peer, finds its own knock
+   accepted, and takes the circle.
 
 - **Nobody is added without asking.** Every member but the owner is in by a knock they signed,
   admins too. The record of it is in the lane of whoever accepted.
@@ -276,7 +276,7 @@ An app that only takes sets of keys has them from `members`, and takes them agai
 `version()` has moved. **Changes are the circles app's own,** from its view or the operator: no
 app call reaches them.
 
-The bundle needs `identity`, `fs`, `_net` and the `persona` service, so a node running it also
+The bundle needs `identity`, `fs`, `timer`, `_net` and the `persona` service, so a node running it also
 runs the persona bundle.
 
 ## Open questions
