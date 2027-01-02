@@ -260,8 +260,9 @@ run     the end of a log or lane, or a page before it:
   with `every`, in all. It is how a node that lost everything finds what it may read, and how
   holders are counted. A sync proves whatever it names.
 - **Who may read** is the application's: `mayRead(peer, context)`, on the key the transport
-  authenticated, and what may not be read is answered as not held. `accepts(author, context)`
-  is the reader's side: whose trees it takes.
+  authenticated, and what may not be read is answered as not held. A READ there is answered
+  with nothing at all, so the asker knows that it has yet to read from that peer.
+  `accepts(author, context)` is the reader's side: whose trees it takes.
 
 ## Storage
 

@@ -132,13 +132,13 @@ async function sawThread(ctx, thread, held) {
   for (const p of held) ends[laneName(p)] = Math.max(ends[laneName(p)] ?? 0, p.index + 1);
   await fs.put(seenKey(ctx, thread), toJson(ends));
 }
-/** How many of `posts`, a thread's as shown, are others' and new to the user, and whether they
+/** Those of `posts`, a thread's as shown, that are others' and new to the user, and whether they
  *  ever `opened` it. */
 async function newIn(ctx, thread, posts) {
   const kept = await fs.get(seenKey(ctx, thread)), ends = kept ? fromJson(kept) : {};
   const me = (await names.self()).id;
   const isNew = (p) => !p.deleted && !equal(p.author, me) && p.index >= (ends[laneName(p)] ?? 0);
-  return { news: posts.filter(isNew).length, opened: !!kept };
+  return { news: posts.filter(isNew), opened: !!kept };
 }
 
 // ---- the list of threads, and a post in a few words ------------------------------------------
@@ -231,12 +231,13 @@ async function threadsOf(ctx, count, all) {
     const posts = inThread(held), start = posts.find((p) => equal(p.id, thread));
     if (!start) continue;
     const image = !start.deleted && readBody(start.body).image;
+    const { news, opened } = await newIn(ctx, k, posts);
     out.push({
       thread: k, title: titleOf(start), snippet: snippetOf(start),
       image: image ? toHex(image.hash) : null, thumb: image ? image.thumb : EMPTY,
       author: toHex(start.author), time, posts: posts.length + missingIn(held),
       authors: new Set(posts.map((p) => toHex(p.author))).size,
-      ...(await newIn(ctx, k, posts)),
+      news: news.length, opened,
     });
   }
   const threads = out.sort((a, b) => b.time - a.time);

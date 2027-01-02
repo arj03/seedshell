@@ -493,6 +493,24 @@ test("a node that cleared its forum starts a thread before it reads anything: it
   assert.deepEqual((await titles(ann, roomSpace)).sort(), ["one", "three", "two"]);
 });
 
+test("a node that cleared its forum, refused at first, reads what it wrote before it writes on", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  // Bob does not say that she may read now, so that she goes by having been refused alone.
+  await bob.install(await appBundle("forum",
+    { patch: [`sendNews = sendAs(FORUM, "news")`, "sendNews = async () => {}"] }));
+  await together([ann, bob]);
+  await forum(ann, { op: "start", space: roomSpace, title: "one", text: "" });
+  await until(async () => (await titles(bob, roomSpace)).join() === "one", 8000, "bob has it");
+  // Bob's shell does not say yet that she is in the room as she reads from him.
+  await alone(bob);
+  await cleared(ann, [ann, bob]);
+  await bob.context({ rooms: [{ id: ROOM, name: "town", members: [ann.me, bob.me] }] });
+  await forum(ann, { op: "start", space: roomSpace, title: "two", text: "" });
+  for (const n of [ann, bob]) {
+    await until(async () => (await titles(n, roomSpace)).sort().join() === "one,two", 8000, `${n.name} has both`);
+  }
+});
+
 test("the list says what is new in a thread: others' posts since its user last saw it here", async () => {
   const [ann, bob, cat] = await Promise.all(["ann", "bob", "cat"].map((n) => full(n)));
   await together([ann, bob, cat]);
@@ -517,6 +535,32 @@ test("the list says what is new in a thread: others' posts since its user last s
   await forum(ann, { op: "edit", space: roomSpace, thread, link, text: "one, edited" });
   await until(async () => (await see(cat)).posts.some((p) => p.edited), 8000, "cat has the edit");
   assert.deepEqual(await news(bob), [0, true], "and an edit is no new post");
+});
+
+test("a thread shows all that is new in it, as such, however far up it goes, and once", async () => {
+  const [ann, bob] = await Promise.all(["ann", "bob"].map((n) => full(n)));
+  await together([ann, bob]);
+  const { thread } = await forum(ann, { op: "start", space: roomSpace, title: "T", text: "" });
+  const read = async (n, seen) => {
+    const { posts, count, older } = await forum(n, { op: "thread", space: roomSpace, thread, seen });
+    return [posts.filter((p) => p.isNew).map((p) => p.text).join(), count, older];
+  };
+  await until(async () => (await titles(bob, roomSpace)).join() === "T", 8000, "bob has it");
+  await read(ann, true);
+  // Each writes by themselves, Bob first, so that what is new to Ann is far up.
+  for (const n of [ann, bob]) await alone(n);
+  for (const text of ["a", "b", "c"]) await forum(bob, { op: "reply", space: roomSpace, thread, text });
+  for (let i = 0; i < 35; i++) await forum(ann, { op: "reply", space: roomSpace, thread, text: `${i}` });
+  assert.equal((await forum(ann, { op: "open", space: roomSpace })).linked, 0);
+  for (const n of [ann, bob]) await n.context({ rooms: [{ id: ROOM, name: "town", members: [ann.me, bob.me] }] });
+  const listed = async (n) => await forum(n, { op: "open", space: roomSpace });
+  await until(async () => (await listed(ann)).threads[0].news === 3, 8000, "ann hears of bob's three");
+  assert.equal((await listed(ann)).linked, 1);
+  assert.deepEqual(await read(ann, false), ["a,b,c", 38, false]);
+  assert.deepEqual(await read(ann, true), ["a,b,c", 38, false], "until she sees them");
+  assert.deepEqual(await read(ann, true), ["", 30, true]);
+  await until(async () => (await listed(bob)).threads[0].posts === 39, 8000, "bob has ann's");
+  assert.deepEqual(await read(bob, true), ["", 30, true], "one never opened is not marked all over");
 });
 
 test("a thread in a circle is read only by its members", async () => {

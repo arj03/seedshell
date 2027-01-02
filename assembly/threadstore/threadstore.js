@@ -419,8 +419,8 @@ const Threadstore = (() => {
         room -= extra + fits * size;
         return fits;
       };
-      const may = await readable(peer, context);
-      for (const t of may ? await trees(context, flags & OWN ? own : null) : []) {
+      if (!(await readable(peer, context))) return EMPTY;
+      for (const t of await trees(context, flags & OWN ? own : null)) {
         const has = asked.get(toHex(treeId(t)));
         // Where the two logs do not meet there is nothing to go on from. An asker who is ahead
         // may still lack posts from before.

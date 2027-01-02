@@ -47,6 +47,10 @@ async function ask(request) {
   }
 }
 
+/** Whom one that asked to join waits for. */
+const waitingFor = () => (state.linked.length ? "waiting for a member to let you in"
+  : "nobody is linked now, so join a room that a member is in");
+
 function draw() {
   drawWho(state.me, profiles[state.me]);
   const list = $("circles");
@@ -56,7 +60,7 @@ function draw() {
   const joining = $("joining");
   joining.replaceChildren();
   for (const id of state.joining) {
-    joining.append(el("li", {}, el("span", { className: "grow muted", textContent: `asked to join ${short(id)}; waiting for a member to let you in` })));
+    joining.append(el("li", {}, el("span", { className: "grow muted", textContent: `asked to join ${short(id)}; ${waitingFor()}` })));
   }
   $("excluded").replaceChildren(...state.excluded.map((id) => el("li", {}, named(id, "grow"),
     el("span", { className: "muted", textContent: "excluded: this node serves them nothing" }),
@@ -76,7 +80,7 @@ function circleCard(c) {
       textContent: "Some of this circle is not here yet, so who is in it may change." }));
   }
   if (!c.in) {
-    const why = c.banned ? "You are banned from this circle." : c.waiting ? "You asked to join again; waiting for a member." : "You are no longer in this circle.";
+    const why = c.banned ? "You are banned from this circle." : c.waiting ? `You asked to join again; ${waitingFor()}.` : "You are no longer in this circle.";
     card.append(el("div", { className: "muted", textContent: why }));
     if (!c.banned && !c.waiting && c.code) card.append(button("Ask to join again", () => ask({ op: "knock", code: c.code })));
     return card;

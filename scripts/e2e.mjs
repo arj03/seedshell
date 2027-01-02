@@ -551,7 +551,7 @@ const pickSpace = (tab, name) => forum(tab, `(() => { const s = document.getElem
 const threadTitles = (tab) => forum(tab, "[...document.querySelectorAll('#threads .title')].map((e) => e.textContent).join(' | ')");
 const startThread = (tab, title, body) => forum(tab, `${click("new")}; document.getElementById('title').value = ${JSON.stringify(title)};
   document.getElementById('text').value = ${JSON.stringify(body)}; document.getElementById('start').requestSubmit()`);
-const openThread = (tab, title) => forum(tab, `[...document.querySelectorAll('#threads li.thread')].find((li) => li.querySelector('.title').textContent === ${JSON.stringify(title)}).click()`);
+const openThread = (tab, title) => forum(tab, `[...document.querySelectorAll('#threads li.thread')].map((li) => li.querySelector('button.title')).find((b) => b.textContent === ${JSON.stringify(title)}).click()`);
 /** The posts' texts, in the order the tree draws them. */
 const postsShown = (tab) => forum(tab, "[...document.querySelectorAll('#posts .post > .card > .body')].map((e) => e.textContent).join(' | ')");
 /** Who wrote each post, as drawn. */
@@ -1307,13 +1307,19 @@ try {
     "D: offers no edit of E's post");
   check(await forum(D, `!!${postOf("Anyone here?")}.querySelector(':scope > .children') && ${postOf("Anyone here?")}.querySelector(':scope > .children').contains(${postOf("Me!")})`),
     "D: draws the answer under the post it answers");
+  const writing = (tab) => forum(tab, "document.getElementById('reply-text').value");
+  await forum(E, "document.getElementById('reply-text').value = 'Shall w'");
   await onPost(E, "Me!", "Edit");
+  check((await writing(E)) === "Me!", "E: edits its post in the form");
   await reply(E, "Me too!");
   await waitFor("D: E's edit replaces its text, marked edited", async () =>
     (await postsShown(D)) === "Anyone here? | Me too!" && (await forum(D, "document.querySelectorAll('#posts .edited').length")) === 1);
+  await waitFor("E: and has the reply it was writing again", async () => (await writing(E)) === "Shall w");
   await reply(E, "Me!");
   await waitFor("D: E's next reply is a reply again", async () => (await postsShown(D)) === "Anyone here? | Me too! | Me!");
   await onPost(E, "Me!", "Delete");
+  check((await postsShown(E)).endsWith("| Me!"), "E: is asked whether it is sure");
+  await onPost(E, "Me!", "Sure? Delete");
   await waitFor("D: E deletes it, and it shows deleted", async () => (await postsShown(D)) === "Anyone here? | Me too! | (deleted)");
   check(await forum(D, "document.getElementById('older').hidden"), "D: the room's threads are all read: no Show all");
 
@@ -1333,11 +1339,33 @@ try {
   await waitFor("E: nothing is new in the thread it saw", async () => (await threadTitles(E)) === "Hello forum" && (await news(E)) === "");
   await reply(D, "Or Sunday?");
   await waitFor("E: the list says that a post is new", async () => (await news(E)) === "1 new");
+  // In a window too low for all of it.
+  await forum(E, "document.getElementById('main').style.maxHeight = '120px'");
   await openThread(E, "Hello forum");
   await waitFor("E: opens it again", async () => (await postsShown(E)).endsWith("| Or Sunday?"));
+  check((await forum(E, "[...document.querySelectorAll('#posts .badge.news')].map((b) => b.closest('.card').querySelector('.body').textContent).join()")) === "Or Sunday?",
+    "E: with the new post marked, and no other");
+  const topIn = (tab, body) => forum(tab, `${postOf(body)}.getBoundingClientRect().top - document.getElementById('main').getBoundingClientRect().top`);
+  const opensAt = await topIn(E, "Or Sunday?");
+  check(opensAt > -1 && opensAt < 120, `E: and in view: ${opensAt}`);
   check((await written(E)) === "I was thi", "E: with what it was writing");
   await forum(E, click("stop-reply"));
-  check((await forum(E, "document.getElementById('reply-text').value")) === "", "E: until it cancels that");
+  check((await writing(E)) === "", "E: until it cancels that");
+  // D answers a post above the one E reads, and then gives the thread another title, and back.
+  await forum(E, "document.activeElement?.blur(); document.getElementById('main').scrollTop = 1e6");
+  const readsAt = await topIn(E, "Or Sunday?");
+  await onPost(D, "Me too!", "Reply");
+  await reply(D, "Good!");
+  await waitFor("E: an answer to a post further up comes", async () => (await postsShown(E)).includes("| Me too! | Good! |"));
+  const stillAt = await topIn(E, "Or Sunday?");
+  check(Math.abs(stillAt - readsAt) < 2, `E: and what it reads stays where it was: ${readsAt}, ${stillAt}`);
+  await forum(E, "document.getElementById('main').style.maxHeight = ''");
+  for (const title of ["Hello all", "Hello forum"]) {
+    await onPost(D, "Anyone here?", "Edit");
+    await forum(D, `document.getElementById('reply-title').value = '${title}'; document.getElementById('reply').requestSubmit()`);
+    await waitFor(`E: D gives the thread the title ${title}`, async () => (await forum(E, text("thread-title"))) === title);
+    await waitFor("D: and is done with that", async () => forum(D, "document.getElementById('reply-title').hidden"));
+  }
   // D renames its persona while E has the thread open: E's forum names D anew once E is back
   // at the overview, with no post of D's
   await persona(D, `document.getElementById('nick').value = 'annie'; document.getElementById('nick').dispatchEvent(new Event('input')); ${click("save")}`);
@@ -1417,7 +1445,7 @@ try {
   await waitFor("D: the room's thread comes back from E", async () => (await threadTitles(D)).includes("Hello forum"), 30000);
   await openThread(D, "Hello forum");
   await waitFor("D: with D's posts, E's edited answer and the one E deleted", async () =>
-    (await postsShown(D)) === "Anyone here? | Me too! | (deleted) | Saturday? | Or Sunday?");
+    (await postsShown(D)) === "Anyone here? | Me too! | Good! | (deleted) | Saturday? | Or Sunday?");
   //     As D's posts were lost here, no app signs until D says what came back is the latest
   const asksOf = async () => persona(D, `${shown("latest")} && ${text("latest-list")}`);
   await waitFor("D: is asked whether that is the latest", async () => /Forum/.test(await asksOf()), 30000);

@@ -69,6 +69,10 @@ Older threads and posts are read when the user asks for them, a page at a time, 
 with **Show all**. What this node's own author wrote is read back to its start, so a node that
 lost its posts gets them back.
 
+**What is new is shown as such:** the list says how many posts of others are new in a thread since
+its user last saw it on this device. Opened again, it marks those and shows all of them, also
+where that is more than a page, as a post may come long after it was written.
+
 **News brings its thread:** a member that writes tells the members linked, each reads the
 thread from it, and tells those linked to it who were not told
 ([SOCIAL](SOCIAL.md#passing-news-on)). **A node has its own posts before it writes,** so
@@ -122,7 +126,7 @@ it speaks only threadstore's requests, blobstore's and `news`, with the space as
 | --- | --- |
 | `keeper` | present on a keeper, once its operator called `keep` |
 | `kw.<context>.<author>` | this node keeps that author's posts in the space |
-| `seen.<context>.<thread>` | `{ "<author>.<ref>": end }`: how far each lane of the thread went as its user last saw it here, for the list to show what is new |
+| `seen.<context>.<thread>` | `{ "<author>.<ref>": end }`: how far each lane of the thread went as its user last saw it here, for the list and the thread to show what is new |
 | `hold.<context>.<peer key>` | `{ at, lanes: [{ author, ref, thread, start, end }], proved }`: what a member last said it holds |
 
 The calls its view makes are in `assembly/forum-app/guest.js`.

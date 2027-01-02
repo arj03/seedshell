@@ -60,13 +60,16 @@ const views = {
     for (const peer of await linkedKeys(ctx)) readSpace(peer, ctx);
     return await listed(space, ctx, count);
   },
-  /** A thread's start and its newest posts, `count` of them or a page; and whether there are
+  /** A thread's start and its newest posts, `count` of them or a page, and as many as it takes
+   *  to show all that are new since its user last saw it, each `isNew`; and whether there are
    *  `older`, held or to take, `missing` of them not here. `seen`: its user sees them. */
   async thread({ space, thread, count = 0, seen = false }) {
-    const ctx = fromHex(space), n = Math.max(PAGE, count);
+    const ctx = fromHex(space);
     const held = (await byThread(ctx, [thread])).get(thread) ?? [], missing = missingIn(held);
+    const all = inThread(held), { news, opened } = await newIn(ctx, thread, all);
+    const marked = new Set(opened ? news : []), first = all.findIndex((p) => marked.has(p));
+    const n = Math.max(PAGE, count, first < 0 ? 0 : all.length - first), recent = all.slice(-n);
     if (seen) await sawThread(ctx, thread, held);
-    const all = inThread(held), recent = all.slice(-n);
     const shows = [...all.filter((p) => isStart(p) && !recent.includes(p)), ...recent];
     const devices = new Map();             // author and ref -> what that device is called
     for (const h of new Set(shows.map((p) => toHex(p.author)))) {
@@ -79,6 +82,7 @@ const views = {
         parent: p.parent.author.some((x) => x) ? toHex(concat([p.parent.author, p.parent.id])) : null,
         text, image: image ? { hash: toHex(image.hash), size: image.size, thumb: image.thumb } : null,
         edited: !!p.edited, deleted: !!p.deleted, device: devices.get(toHex(p.author) + p.ref),
+        isNew: marked.has(p),
       };
     });
     const older = shows.length < all.length || missing > 0;
@@ -195,13 +199,13 @@ async function write(ctx, item) {
 
 /** The space's newest `count` threads held, or a page, as the view lists them, with that
  *  count, which the view asks again from: a thread whose start is not held takes a place but
- *  is not shown. How many posts are unread; and whether there are older threads, held or to
- *  take. */
+ *  is not shown. How many posts are unread; whether there are older threads, held or to take;
+ *  and how many members are linked. */
 async function listed(space, ctx, count) {
   const all = await store.threads(ctx), n = Math.max(PAGE, count);
   const { threads, more } = await threadsOf(ctx, n, all);
   return { space, count: n, threads, unread: unread(all),
-    older: more || (await hasOlder(ctx, all)) };
+    older: more || (await hasOlder(ctx, all)), linked: (await linkedKeys(ctx)).length };
 }
 
 /** One of this node's own posts in a thread of a space it is in, as shown. */

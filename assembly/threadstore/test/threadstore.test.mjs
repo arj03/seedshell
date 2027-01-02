@@ -945,6 +945,8 @@ test("a context is served only to those the app lets read it", async () => {
   allowed.add(hex(member.key));
   await sync(outsider, owner, [T], ctx);
   await sync(outsider, owner, "all", ctx);
+  const answered = async (n) => (await n.store.sync([owner.key], ctx, "logs")).answered.length;
+  assert.deepEqual([await answered(outsider), await answered(member)], [0, 1]);
   assert.deepEqual(await outsider.store.list(owner.key, null), []);
   assert.deepEqual(await outsider.store.authors(ctx), []);
   await assert.rejects(outsider.store.older(owner.key, ctx, [{ author: await idOf(owner), thread: T }], 10).then((n) => { if (!n) throw new Error("nothing"); }), /nothing/);

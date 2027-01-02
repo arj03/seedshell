@@ -20,13 +20,19 @@ let chosenSpace = null;               // the space the user chose, if any: else 
 const profiles = {};                  // author id -> { nick, picture } from persona, or null
 /** The new thread's image, chosen and not posted yet, `{ bytes, thumb }`. */
 const starting = { image: null };
-/** What is being written in a thread: its text, as it was when another was opened; the post it
- *  answers, or the one of this node's it edits; and its image. An edit starts from the image its
- *  post shows, by reference, `{ hash, size, thumb }`, and sends it only if it was `touched`. */
-const noDraft = () => ({ text: "", answering: null, editing: null, image: null, touched: false });
+/** What is being written in a thread: its text, and the title where it edits a start, as they were
+ *  when last taken from the form (`keepWords`); the post it answers, or the one of this node's it
+ *  edits; and its image. An edit starts from the image its post shows, by reference, `{ hash, size,
+ *  thumb }`, and sends it only if it was `touched`. `kept` is the reply an edit came in the way
+ *  of, to go on with after it. */
+const noDraft = () => ({ text: "", title: "", answering: null, editing: null, image: null,
+  touched: false, kept: null });
 /** The draft of each thread opened, and that of the one open. */
 const drafts = new Map();
 let draft = noDraft();
+/** Of the posts of the threads opened since the overview, by link: those that were new, and those
+ *  whose Delete was clicked once, as it acts on the second click. */
+const fresh = new Set(), sure = new Set();
 
 const { ask } = app;
 
@@ -83,6 +89,8 @@ const stay = () => { const at = visit; return () => at === visit; };
 async function showThreads(asking = true) {
   open = null;
   visit++;
+  fresh.clear();
+  sure.clear();
   const here = stay();
   pane("threads-pane");
   const { spaces, me: mine } = await ask({ op: "spaces" });
@@ -112,7 +120,7 @@ async function listThreads(here, op = "open") {
 }
 
 /** Draw a space's threads, a card each, and how much of the space is not read yet. */
-function showOpened({ space: listed, count, threads, unread, older }) {
+function showOpened({ space: listed, count, threads, unread, older, linked }) {
   listing = { space: listed, count };
   $("older").hidden = !older;
   $("older-text").textContent = !older ? ""
@@ -120,7 +128,11 @@ function showOpened({ space: listed, count, threads, unread, older }) {
     : "Showing the newest threads; members may hold older ones.";
   const list = $("threads");
   list.replaceChildren();
-  if (threads.length === 0) list.append(el("li", { className: "empty", textContent: "No threads yet. Start one." }));
+  if (threads.length === 0) {
+    const why = !linked ? "No threads here. No member is linked now, so there may be some you do not see."
+      : older ? "None of its threads are here yet." : "No threads yet. Start one.";
+    list.append(el("li", { className: "empty", textContent: why }));
+  }
   for (const t of threads) {
     const replies = t.posts - 1;
     const meta = [nameOf(t.author), `${replies} repl${replies === 1 ? "y" : "ies"}`];
@@ -131,7 +143,8 @@ function showOpened({ space: listed, count, threads, unread, older }) {
       textContent: t.opened ? `${t.news} new` : "new" });
     const row = el("li", { className: "thread" },
       t.thumb.length ? el("img", { className: "thread-thumb", src: pictureUrl(t.thread + t.image, t.thumb), alt: "" }) : "",
-      el("span", { className: "title", textContent: t.title }),
+      // Its click is the row's: it is a button for the keyboard to get to.
+      el("button", { type: "button", className: "title", textContent: t.title }),
       t.snippet ? el("span", { className: "snippet", textContent: t.snippet }) : "",
       el("span", { className: "meta" }, news, avatar(profiles[t.author]), meta.join(" · ")));
     row.addEventListener("click", () => run(() => showThread(t.thread)));
@@ -156,8 +169,9 @@ function treeOf(posts, thread) {
   return { start, kids, top };
 }
 
-/** Open a thread. */
+/** Open a thread, at the first new post, or go on with the one open. */
 async function showThread(thread) {
+  arriving ||= open !== thread;
   open = thread;
   visit++;
   openDraft(thread);
@@ -168,6 +182,8 @@ async function showThread(thread) {
 
 /** How many of a thread's newest posts are shown, and of which thread: read again as many. */
 let reading = { thread: null, count: 0 };
+/** Whether the thread open was not drawn yet since it was opened. */
+let arriving = false;
 
 /** Whether the user sees this view: the shell may have hidden it, or the browser its tab. */
 const inFront = () => !document.hidden && window.innerWidth > 0;
@@ -188,6 +204,7 @@ function drawThread({ thread, count, posts, older, missing }) {
   $("older-posts").hidden = !older;
   $("older-posts-text").textContent = !missing ? "Showing the newest posts."
     : `Showing the newest posts; ${missing} older one${missing === 1 ? " is" : "s are"} not read.`;
+  for (const p of posts) if (p.isNew) fresh.add(p.link);
   const { start, kids, top } = treeOf(posts, thread);
   const lines = (start?.text ?? "").split("\n");
   $("thread-title").textContent = start?.deleted ? "(deleted)" : lines[0] || "(untitled)";
@@ -203,15 +220,32 @@ function drawThread({ thread, count, posts, older, missing }) {
     }
     return node;
   };
-  // Whoever is writing goes on where they were: the form may sit under a post drawn afresh.
-  const form = $("reply"), field = form.contains(document.activeElement) && document.activeElement;
-  const was = form.getBoundingClientRect().top;
+  const putBack = holdPlace(), form = $("reply"), main = $("main");
   if ($("posts").contains(form)) $("thread-pane").append(form);
   $("posts").replaceChildren(...(start ? [draw(start, 0)] : []), ...top.map((p) => draw(p, 1)));
   drawReply();
-  if (!field) return;
-  if (document.activeElement !== field) field.focus({ preventScroll: true });
-  $("main").scrollTop += form.getBoundingClientRect().top - was;
+  if (!arriving) return putBack();
+  arriving = false;
+  const first = cards().find((c) => fresh.has(c.parentElement.dataset.link));
+  main.scrollTop = first ? main.scrollTop + topOf(first) - topOf(main) : 0;
+}
+
+/** The posts as drawn, each without those under it, from the top down. */
+const cards = () => [...document.querySelectorAll("#posts .post > .card")];
+const cardOf = (link) => cards().find((c) => c.parentElement.dataset.link === link);
+const topOf = (node) => node.getBoundingClientRect().top;
+/** Before the thread is drawn again: what one is at is to stay where it is, which is the form
+ *  while one writes in it, and else the first post in view. Answers how to put it back there. */
+function holdPlace() {
+  const main = $("main"), form = $("reply");
+  const field = form.contains(document.activeElement) && document.activeElement;
+  const inView = (c) => c.getBoundingClientRect().bottom > topOf(main);
+  const link = cards().find(inView)?.parentElement.dataset.link;
+  const at = () => (field ? form : cardOf(link)), was = at() && topOf(at());
+  return () => {
+    if (field && document.activeElement !== field) field.focus({ preventScroll: true });
+    if (at()) main.scrollTop += topOf(at()) - was;
+  };
 }
 
 /** One post: who wrote it and when, its text and image, and what may be done with it. */
@@ -219,6 +253,7 @@ function postEl(p, text, isStart) {
   const node = el("div", { className: `post${p.author === me ? " mine" : ""}${isStart ? " start" : ""}` });
   node.dataset.link = p.link;
   const meta = el("div", { className: "meta" }, who(p.author));
+  if (fresh.has(p.link)) meta.append(el("span", { className: "badge news", textContent: "new" }));
   if (p.device) meta.append(el("span", {}, `(${p.device})`));
   meta.append(el("span", { textContent: when(p.time) }));
   if (p.edited) meta.append(el("span", { className: "edited", textContent: "edited" }));
@@ -231,15 +266,31 @@ function postEl(p, text, isStart) {
   const card = el("div", { className: "card" }, meta, body);
   if (p.image && !p.deleted) card.append(lazyImage(p));
   const actions = el("div", { className: "actions" }, button("Reply", () => replyTo(p)));
-  if (p.author === me && !p.deleted) actions.append(button("Edit", () => editPost(p, text)), button("Delete", () => send(async (here) => {
-    const thread = open;
-    await ask({ op: "delete", space, thread, link: p.link });
-    if (here()) await showThread(thread);
-  })));
+  if (p.author === me && !p.deleted) {
+    actions.append(button("Edit", () => editPost(p, text)), deleteButton(p.link));
+  }
   card.append(actions);
   node.append(card);
   return node;
 }
+/** Delete a post for everyone, on the second click: the view's sandbox has no confirm(). */
+function deleteButton(link) {
+  const b = button(sure.has(link) ? "Sure? Delete" : "Delete", () => {
+    if (!sure.has(link)) {
+      sure.add(link);
+      b.textContent = "Sure? Delete";
+      return;
+    }
+    sure.delete(link);
+    send(async (here) => {
+      const thread = open;
+      await ask({ op: "delete", space, thread, link });
+      if (here()) await showThread(thread);
+    });
+  });
+  return b;
+}
+
 // ── images, fetched only when shown ──────────────────────────────────────────────────────
 // A post names its image by hash and size, and the guest fetches the image from the members
 // only when asked: here, when its place in the thread scrolls into view.
@@ -381,18 +432,29 @@ function drawReply() {
   $("stop-reply").hidden = !p;
   $("answering").textContent = editing ? "editing your post"
     : answering ? `answering ${nameOf(answering.author)}` : "";
-  const node = p && [...document.querySelectorAll("#posts .post")].find((n) => n.dataset.link === p.link);
-  const place = node ? node.querySelector(":scope > .card") : $("thread-pane");
+  $("reply-title").hidden = !editsStart(draft);
+  const place = (p && cardOf(p.link)) ?? $("thread-pane");
   if (form.parentElement !== place) place.append(form);
   form.hidden = false;
   drawAttached("reply");
 }
+/** Whether a draft edits the start of the thread open, which has its title. */
+const editsStart = (d) => !!d.editing && d.editing.id === open;
+/** Take the draft's words from the form, or put them in it. */
+function keepWords() {
+  draft.text = $("reply-text").value;
+  draft.title = $("reply-title").value;
+}
+function putWords() {
+  $("reply-text").value = draft.text;
+  $("reply-title").value = draft.title;
+}
 /** Have the form go on with what was being written in `thread`. */
 function openDraft(thread) {
-  draft.text = $("reply-text").value;
+  keepWords();
   if (!drafts.has(thread)) drafts.set(thread, noDraft());
   draft = drafts.get(thread);
-  $("reply-text").value = draft.text;
+  putWords();
 }
 /** Answer `p`, with what is written already, unless that is an edit. */
 function replyTo(p) {
@@ -401,18 +463,22 @@ function replyTo(p) {
   drawReply();
   $("reply-text").focus();
 }
-/** Edit one of this node's posts in the form, under it. */
+/** Edit one of this node's posts in the form, under it: its `text`, and a start's title. */
 function editPost(p, text) {
-  Object.assign(draft, { answering: null, editing: p, image: p.image, touched: false });
-  $("reply-text").value = text ?? "";
+  keepWords();
+  const kept = draft.editing ? draft.kept : { ...draft };
+  Object.assign(draft, noDraft(), { editing: p, image: p.image, text: text ?? "", kept });
+  if (editsStart(draft)) [draft.title] = (p.text ?? "").split("\n");
+  putWords();
   drawReply();
   $("reply-text").focus();
 }
-/** Be done with draft `d`, sent or given up: back to answering the thread, at its end. */
+/** Be done with draft `d`, sent or given up: back to the reply an edit came in the way of, or to
+ *  answering the thread, at its end. */
 function endDraft(d) {
-  Object.assign(d, noDraft());
+  Object.assign(d, noDraft(), d.kept);
   if (d !== draft) return;
-  $("reply-text").value = "";
+  putWords();
   drawReply();
 }
 
@@ -496,10 +562,12 @@ $("reply").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("reply-text").value.trim(), thread = open, sent = draft;
   const { answering, editing, image, touched } = sent;
-  if ((!text && !image) || !thread) return;
+  const title = editsStart(sent) ? $("reply-title").value.trim() : undefined;
+  if (title === "") return notice("A thread needs a title.");
+  if ((!text && !image && !title) || !thread) return;
   send(async (here) => {
     if (editing) {
-      await ask({ op: "edit", space, thread, link: editing.link, text, ...(touched ? attachment(image) : {}) });
+      await ask({ op: "edit", space, thread, link: editing.link, title, text, ...(touched ? attachment(image) : {}) });
     } else {
       await ask({ op: "reply", space, thread, parent: answering?.link ?? null, text, ...attachment(image) });
     }
